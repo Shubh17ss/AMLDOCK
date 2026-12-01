@@ -76,7 +76,7 @@ public class InternationalFundTransactionService {
     public List<FundTransactionDto> list(Long requestedFirmId, Long branchId) {
         UserPrincipal actor = currentPrincipal();
         Long firmId = resolveTargetFirm(actor, requestedFirmId);
-        Long resolvedBranch = resolveBranch(branchId, firmId);
+        Long resolvedBranch = resolveBranch(actor.pinBranch(branchId), firmId);
         return transactions.findAllScoped(firmId, resolvedBranch).stream().map(this::toDto).toList();
     }
 
@@ -84,7 +84,7 @@ public class InternationalFundTransactionService {
     public FundTransactionDto create(CreateFundTransactionRequest req) {
         UserPrincipal actor = currentPrincipal();
         Long firmId = resolveTargetFirm(actor, req.realEstateFirmId());
-        Long branchId = resolveBranch(req.firmBranchId(), firmId);
+        Long branchId = resolveBranch(actor.pinBranch(req.firmBranchId()), firmId);
         scope.assertWritable(firmId, branchId);
 
         InternationalFundTransaction t = new InternationalFundTransaction();
@@ -249,6 +249,9 @@ public class InternationalFundTransactionService {
                 : actor.realEstateFirmId().equals(t.getRealEstateFirmId());
         if (!sameFirm && !actor.role().seesAllFirms()) {
             throw new ForbiddenException("This transaction belongs to another firm");
+        }
+        if (!actor.reachesBranch(t.getFirmBranchId())) {
+            throw new ForbiddenException("This transaction belongs to another branch");
         }
     }
 

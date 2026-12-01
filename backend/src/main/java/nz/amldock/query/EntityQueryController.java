@@ -31,7 +31,7 @@ public class EntityQueryController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
     public EntityQueryDto raise(@Valid @RequestBody RaiseEntityQueryRequest req) {
         return queries.raise(req.message());
     }

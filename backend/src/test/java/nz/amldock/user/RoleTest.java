@@ -57,4 +57,41 @@ class RoleTest {
             assertThat(actor.canCreate(Role.AML_COMPLIANCE_OFFICER)).isFalse();
         }
     }
+
+    /** The support officer is the compliance officer under another name. */
+    @Test
+    void aSupportOfficerIsAComplianceOfficerInAllButName() {
+        Role so = Role.AML_SUPPORT_OFFICER, co = Role.AML_COMPLIANCE_OFFICER;
+        assertThat(so.privilegeRank()).isEqualTo(co.privilegeRank());
+        assertThat(so.isFirmLevel()).isTrue();
+        assertThat(so.isComplianceOfficer()).isTrue();
+        assertThat(so.canDeleteRecords()).isTrue();
+        assertThat(so.requiresBranch()).isFalse();
+        assertThat(so.creatableRoles()).isEqualTo(co.creatableRoles());
+    }
+
+    /** V74: the specialists are held per branch, and only the auditor spans entities. */
+    @Test
+    void theBranchSpecialistsNeedABranchAndAppointNobody() {
+        for (Role r : new Role[]{Role.AUDIT, Role.FINANCE}) {
+            assertThat(r.requiresFirm()).as("%s firm", r).isTrue();
+            assertThat(r.requiresBranch()).as("%s branch", r).isTrue();
+            assertThat(r.isBranchSpecialist()).isTrue();
+            assertThat(r.isBranchLevel()).as("%s is no line staff", r).isFalse();
+            assertThat(r.seesAllFirms()).isFalse();
+            assertThat(r.creatableRoles()).isEmpty();
+        }
+        assertThat(Role.AUDIT.mayServeSeveralFirms()).isTrue();
+        assertThat(Role.FINANCE.mayServeSeveralFirms()).isFalse();
+        assertThat(Role.SENIOR_MANAGER.canCreate(Role.AUDIT)).isTrue();
+        assertThat(Role.SALES_MANAGER.canCreate(Role.AUDIT)).isFalse();
+    }
+
+    @Test
+    void onlyRootSeesEveryFirm() {
+        for (Role r : Role.values()) {
+            assertThat(r.seesAllFirms()).as(r.name()).isEqualTo(r == Role.ROOT);
+            assertThat(r.requiresFirm()).as(r.name()).isEqualTo(r != Role.ROOT);
+        }
+    }
 }

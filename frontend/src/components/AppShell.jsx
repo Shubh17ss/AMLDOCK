@@ -429,7 +429,8 @@ function roleDisplay(role) {
     case 'AGENT_PA':              return 'Agent workspace';
     case 'ADMIN':                 return 'Branch admin workspace';
     case 'SALES_MANAGER':         return 'Branch oversight';
-    case 'AML_COMPLIANCE_OFFICER':return 'Compliance workspace';
+    case 'AML_COMPLIANCE_OFFICER':
+    case 'AML_SUPPORT_OFFICER':   return 'Compliance workspace';
     case 'SENIOR_MANAGER':        return 'Senior management';
     case 'ROOT':                  return 'Platform administration';
     case 'AUDIT':                 return 'Audit — read only';

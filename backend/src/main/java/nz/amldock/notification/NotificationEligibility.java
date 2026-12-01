@@ -20,11 +20,10 @@ public final class NotificationEligibility {
     /**
      * Whether this role can be a recipient.
      *
-     * <p>The three exclusions are a judgement, not a consequence of read scope — {@code
-     * assertCanRead} genuinely forbids FINANCE, but grants ROOT and AUDIT access to everything.
-     * ROOT is a firm-less platform account with no operational stake in any one deal, and AUDIT
-     * reads the record rather than being alerted by it. Mailing either on every deal in the
-     * platform would be noise, not oversight.
+     * <p>The one exclusion is a judgement, not a consequence of read scope — {@code
+     * assertCanRead} grants ROOT access to everything. ROOT is a firm-less platform account with no operational stake in any one deal: mailing it on
+     * every deal in the platform would be noise, not oversight. AUDIT and FINANCE are eligible for
+     * their own branches but default off — see {@link NotificationDefaults}.
      *
      * <p>Note this cannot be inferred from the preference table's shape: {@code
      * deal_notification_preference.firm_branch_id} is NOT NULL, but so is a compliance officer's
@@ -33,8 +32,11 @@ public final class NotificationEligibility {
      */
     public static boolean isEligible(Role role) {
         return switch (role) {
-            case AGENT, AGENT_PA, ADMIN, SALES_MANAGER, AML_COMPLIANCE_OFFICER, SENIOR_MANAGER -> true;
-            case ROOT, AUDIT, FINANCE -> false;
+            case AGENT, AGENT_PA, ADMIN, SALES_MANAGER, AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER,
+                 SENIOR_MANAGER -> true;
+            // Branch specialists may opt in, but start off (NotificationDefaults).
+            case AUDIT, FINANCE -> true;
+            case ROOT -> false;
         };
     }
 
@@ -45,7 +47,7 @@ public final class NotificationEligibility {
     public static boolean isOwnDealsOnly(Role role) {
         return switch (role) {
             case AGENT, AGENT_PA -> true;
-            case ADMIN, SALES_MANAGER, AML_COMPLIANCE_OFFICER, SENIOR_MANAGER,
+            case ADMIN, SALES_MANAGER, AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER, SENIOR_MANAGER,
                  ROOT, AUDIT, FINANCE -> false;
         };
     }
@@ -56,7 +58,7 @@ public final class NotificationEligibility {
      */
     public static boolean isFirmWide(Role role) {
         return switch (role) {
-            case AML_COMPLIANCE_OFFICER, SENIOR_MANAGER -> true;
+            case AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER, SENIOR_MANAGER -> true;
             case AGENT, AGENT_PA, ADMIN, SALES_MANAGER, ROOT, AUDIT, FINANCE -> false;
         };
     }

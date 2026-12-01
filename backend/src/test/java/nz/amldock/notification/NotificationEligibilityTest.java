@@ -16,7 +16,8 @@ class NotificationEligibilityTest {
 
     private static final Set<Role> ELIGIBLE = EnumSet.of(
             Role.AGENT, Role.AGENT_PA, Role.ADMIN, Role.SALES_MANAGER,
-            Role.AML_COMPLIANCE_OFFICER, Role.SENIOR_MANAGER);
+            Role.AML_COMPLIANCE_OFFICER, Role.AML_SUPPORT_OFFICER, Role.SENIOR_MANAGER,
+            Role.AUDIT, Role.FINANCE);
 
     @Test
     void everyRoleIsClassifiedExplicitly() {
@@ -28,15 +29,23 @@ class NotificationEligibilityTest {
     }
 
     /**
-     * The three exclusions are a judgement rather than a consequence of read scope: assertCanRead
-     * forbids only FINANCE, and hands ROOT and AUDIT everything. If someone later decides the
-     * platform account should be mailed, this test is where that argument has to be had.
+     * The one exclusion is a judgement rather than a consequence of read scope: assertCanRead
+     * hands ROOT everything. If someone later decides the platform account should be mailed, this
+     * test is where that argument has to be had.
      */
     @Test
-    void platformAndSpecialistRolesAreNotRecipients() {
+    void thePlatformAccountIsNotARecipient() {
         assertThat(NotificationEligibility.isEligible(Role.ROOT)).isFalse();
-        assertThat(NotificationEligibility.isEligible(Role.AUDIT)).isFalse();
-        assertThat(NotificationEligibility.isEligible(Role.FINANCE)).isFalse();
+    }
+
+    /** The branch specialists may opt in for their branches; NotificationDefaults starts them off. */
+    @Test
+    void branchSpecialistsAreBranchScopedRecipients() {
+        for (Role role : new Role[]{Role.AUDIT, Role.FINANCE}) {
+            assertThat(NotificationEligibility.isEligible(role)).as("%s eligible", role).isTrue();
+            assertThat(NotificationEligibility.isFirmWide(role)).as("%s firm-wide", role).isFalse();
+            assertThat(NotificationEligibility.isOwnDealsOnly(role)).as("%s own deals", role).isFalse();
+        }
     }
 
     @Test
@@ -49,15 +58,12 @@ class NotificationEligibilityTest {
         }
     }
 
-    /**
-     * Firm-wide is exactly the pair whose app_user.firm_branch_id is NULL *and* who are eligible.
-     * FINANCE is also firm-scoped-without-a-branch and must not be swept in — the same distinction
-     * Role.isFirmLevel draws.
-     */
+    /** Firm-wide is exactly the firm-level staff: the officers under either name, and managers. */
     @Test
     void onlyComplianceOfficersAndSeniorManagersChoosePerBranch() {
         for (Role role : Role.values()) {
-            boolean expected = role == Role.AML_COMPLIANCE_OFFICER || role == Role.SENIOR_MANAGER;
+            boolean expected = role == Role.AML_COMPLIANCE_OFFICER || role == Role.AML_SUPPORT_OFFICER
+                    || role == Role.SENIOR_MANAGER;
             assertThat(NotificationEligibility.isFirmWide(role))
                     .as("%s firm-wide", role)
                     .isEqualTo(expected);

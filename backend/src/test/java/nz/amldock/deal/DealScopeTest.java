@@ -51,11 +51,16 @@ class DealScopeTest {
     }
 
     @Test
-    void rootAndAuditUseTheFiltersAsGiven() {
+    void rootUsesTheFiltersAsGiven() {
         assertThat(DealScope.forActor(user(Role.ROOT), OTHER_FIRM, null))
                 .isEqualTo(new DealScope(null, OTHER_FIRM, null));
-        assertThat(DealScope.forActor(user(Role.AUDIT), null, null))
-                .isEqualTo(new DealScope(null, null, null));
+    }
+
+    /** An auditor is held per branch (V74): it reads its session's branch, like branch staff. */
+    @Test
+    void anAuditorIsPinnedToItsSessionsBranch() {
+        assertThat(DealScope.forActor(user(Role.AUDIT), null, OTHER_BRANCH))
+                .isEqualTo(new DealScope(null, null, BRANCH));
     }
 
     @Test

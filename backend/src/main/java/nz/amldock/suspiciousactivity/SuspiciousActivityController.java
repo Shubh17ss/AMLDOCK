@@ -36,20 +36,20 @@ public class SuspiciousActivityController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public SuspiciousActivityDto create(@Valid @RequestBody CreateSuspiciousActivityRequest req) {
         return activities.create(req);
     }
 
     @PostMapping("/{id}/upload-url")
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public UploadUrlResponse presignUpload(@PathVariable Long id,
                                            @Valid @RequestBody SuspiciousActivityUploadUrlRequest req) {
         return activities.presignUpload(id, req);
     }
 
     @PostMapping("/{id}/confirm")
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public SuspiciousActivityDto confirmUpload(@PathVariable Long id) {
         return activities.confirmUpload(id);
     }
@@ -62,7 +62,7 @@ public class SuspiciousActivityController {
     @DeleteMapping("/{id}")
     // Mirrors Role.canDeleteRecords(), which the service re-checks. A SpEL annotation cannot call
     // the enum cleanly, so the outer gate stays a literal list — as DocumentReviewController's does.
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public ResponseEntity<Void> delete(@PathVariable Long id) {
         activities.delete(id);
         return ResponseEntity.noContent().build();

@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -59,24 +60,55 @@ public class NotificationPreferenceService {
      * Preferences are keyed by branch, so they always belong to one entity, and an officer serving
      * two has two grids — each answering for what they are in that entity.
      */
-    private record Placement(User user, Role role, Long firmId, Long branchId) {
+    /**
+     * Where a user sits in one entity: their firm-level {@code role} (with no branch seats), or
+     * their branch seats, each with its own role — one account may be an agent in one branch and
+     * finance in another (V74). For a branch-seated user {@code role} is just the first seat's,
+     * for display.
+     */
+    private record Placement(User user, Role role, Long firmId, Map<Long, Role> branchRoles) {
         static Placement of(User u, FirmMembership m) {
-            return new Placement(u, m.getRole(), m.getRealEstateFirmId(), m.getFirmBranchId());
+            return m.getFirmBranchId() == null
+                    ? new Placement(u, m.getRole(), m.getRealEstateFirmId(), Map.of())
+                    : new Placement(u, m.getRole(), m.getRealEstateFirmId(),
+                            Map.of(m.getFirmBranchId(), m.getRole()));
+        }
+
+        boolean firmWide() {
+            return branchRoles.isEmpty() && NotificationEligibility.isFirmWide(role);
+        }
+
+        /** The role this user holds for {@code branchId}'s deals, or null for none. */
+        Role roleAt(Long branchId) {
+            return firmWide() ? role : branchRoles.get(branchId);
         }
     }
 
-    /** The caller as their session places them: the token's role, entity and branch. */
+    /** The caller as their session places them: the token's entity, every seat they hold in it. */
     private Placement me() {
         UserPrincipal p = currentPrincipal();
         User u = users.findById(p.id()).orElseThrow(() -> new NotFoundException("User not found"));
-        return new Placement(u, p.role(), p.realEstateFirmId(), p.firmBranchId());
+        if (p.realEstateFirmId() == null) return new Placement(u, p.role(), null, Map.of());
+        return placementIn(u, p.realEstateFirmId()).orElseGet(() ->
+                new Placement(u, p.role(), p.realEstateFirmId(),
+                        p.firmBranchId() == null ? Map.of() : Map.of(p.firmBranchId(), p.role())));
     }
 
     /** {@code u} as a member of {@code firmId}; a user who is not one reads as missing. */
     private Placement in(User u, Long firmId) {
-        return memberships.findByUserIdAndRealEstateFirmId(u.getId(), firmId)
-                .map(m -> Placement.of(u, m))
+        return placementIn(u, firmId)
                 .orElseThrow(() -> new NotFoundException("User " + u.getId() + " not found"));
+    }
+
+    private java.util.Optional<Placement> placementIn(User u, Long firmId) {
+        List<FirmMembership> active = memberships.findByUserIdAndRealEstateFirmIdOrderByIdAsc(u.getId(), firmId)
+                .stream().filter(FirmMembership::isActive).toList();
+        if (active.isEmpty()) return java.util.Optional.empty();
+        FirmMembership firmSeat = active.stream().filter(m -> m.getFirmBranchId() == null).findFirst().orElse(null);
+        if (firmSeat != null) return java.util.Optional.of(Placement.of(u, firmSeat));
+        Map<Long, Role> seats = new LinkedHashMap<>();
+        active.forEach(m -> seats.put(m.getFirmBranchId(), m.getRole()));
+        return java.util.Optional.of(new Placement(u, active.get(0).getRole(), firmId, seats));
     }
 
     /* ---------- reads ---------- */
@@ -152,14 +184,14 @@ public class NotificationPreferenceService {
 
     private NotificationPreferenceGridDto apply(Placement target,
                                                 UpdateNotificationPreferencesRequest req) {
-        if (!NotificationEligibility.isEligible(target.role())) {
-            throw new BadRequestException(
-                    "The " + target.role() + " role does not receive deal notifications");
-        }
         Long actorId = currentPrincipal().id();
 
         for (UpdateNotificationPreferencesRequest.Entry e : req.preferences()) {
             assertBranchInScope(target, e.firmBranchId());
+            Role role = target.roleAt(e.firmBranchId());
+            if (!NotificationEligibility.isEligible(role)) {
+                throw new BadRequestException("The " + role + " role does not receive deal notifications");
+            }
 
             DealNotificationPreference row = preferences
                     .findByAppUserIdAndFirmBranchIdAndEventType(
@@ -222,14 +254,14 @@ public class NotificationPreferenceService {
         FirmBranch branch = branches.findById(branchId)
                 .orElseThrow(() -> new BadRequestException("Branch " + branchId + " not found"));
 
-        if (NotificationEligibility.isFirmWide(target.role())) {
+        if (target.firmWide()) {
             if (!branch.getRealEstateFirmId().equals(target.firmId())) {
                 throw new BadRequestException("Branch does not belong to this user's firm");
             }
             return;
         }
-        if (!branchId.equals(target.branchId())) {
-            throw new BadRequestException("Branch-level staff can only be notified about their own branch");
+        if (!target.branchRoles().containsKey(branchId)) {
+            throw new BadRequestException("Branch-level staff can only be notified about their own branches");
         }
     }
 
@@ -240,16 +272,17 @@ public class NotificationPreferenceService {
     }
 
     /**
-     * The branches a user chooses between: their own if they have one, every active branch of their
-     * firm if they are firm-level.
+     * The branches a user chooses between: every branch they hold a seat in, every active branch of
+     * their firm if they are firm-level.
      */
     private List<FirmBranch> branchesFor(Placement user) {
-        if (NotificationEligibility.isFirmWide(user.role())) {
+        if (user.firmWide()) {
             return branches.findAllByRealEstateFirmIdOrderByNameAsc(user.firmId())
                     .stream().filter(FirmBranch::isActive).toList();
         }
-        if (user.branchId() == null) return List.of();
-        return branches.findById(user.branchId()).map(List::of).orElse(List.of());
+        return branches.findAllById(user.branchRoles().keySet()).stream()
+                .sorted(java.util.Comparator.comparing(FirmBranch::getName))
+                .toList();
     }
 
     /**
@@ -257,10 +290,6 @@ public class NotificationPreferenceService {
      * caller always sees an effective answer.
      */
     private NotificationPreferenceGridDto grid(Placement user, List<FirmBranch> scope) {
-        if (!NotificationEligibility.isEligible(user.role())) {
-            return new NotificationPreferenceGridDto(user.user().getId(), user.user().getFullName(),
-                    user.user().getEmail(), user.role(), List.of());
-        }
 
         Map<String, DealNotificationPreference> stored = new HashMap<>();
         for (DealNotificationPreference p : preferences.findByAppUserId(user.user().getId())) {
@@ -269,6 +298,8 @@ public class NotificationPreferenceService {
 
         List<NotificationPreferenceDto> entries = new ArrayList<>();
         for (FirmBranch branch : scope) {
+            Role role = user.roleAt(branch.getId());
+            if (!NotificationEligibility.isEligible(role)) continue;
             for (DealNotificationEvent event : DealNotificationEvent.values()) {
                 DealNotificationPreference p = stored.get(key(branch.getId(), event));
                 entries.add(new NotificationPreferenceDto(
@@ -276,7 +307,7 @@ public class NotificationPreferenceService {
                         branch.getName(),
                         event,
                         p != null ? p.isEnabled()
-                                  : NotificationDefaults.defaultEnabled(user.role(), event),
+                                  : NotificationDefaults.defaultEnabled(role, event),
                         p != null ? NotificationPreferenceDto.EXPLICIT
                                   : NotificationPreferenceDto.DEFAULT));
             }

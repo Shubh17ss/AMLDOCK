@@ -28,9 +28,10 @@ public final class MembershipFixture {
     public final FirmMembershipRepository repo = mock(FirmMembershipRepository.class);
 
     public MembershipFixture() {
-        lenient().when(repo.findByUserIdAndRealEstateFirmId(any(), any())).thenAnswer(inv ->
-                rows.stream().filter(m -> m.getUserId().equals(inv.getArgument(0))
-                        && m.getRealEstateFirmId().equals(inv.getArgument(1))).findFirst());
+        lenient().when(repo.findByUserIdAndRealEstateFirmIdOrderByIdAsc(any(), any())).thenAnswer(inv ->
+                sorted(rows.stream().filter(m -> m.getUserId().equals(inv.getArgument(0))
+                        && m.getRealEstateFirmId().equals(inv.getArgument(1))).toList()));
+        lenient().when(repo.findSeat(any(), any(), any())).thenCallRealMethod();
         lenient().when(repo.findByUserIdOrderByIdAsc(any())).thenAnswer(inv ->
                 sorted(rows.stream().filter(m -> m.getUserId().equals(inv.getArgument(0))).toList()));
         lenient().when(repo.findByUserIdAndActiveTrueOrderByIdAsc(any())).thenAnswer(inv ->

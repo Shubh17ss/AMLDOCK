@@ -32,14 +32,13 @@ import java.util.List;
 public class NotificationPreferenceController {
 
     /**
-     * AUDIT is here to read the matrix but never appears on a write below. That is intent, not
-     * enforcement: {@code AuditReadOnlyFilter} rejects every non-GET to /api/** for read-only roles
-     * as a servlet filter, before any @PreAuthorize is evaluated.
+     * The firm-wide matrix is Settings, which AUDIT does not see: an auditor manages only its own
+     * preferences, through {@code /me}.
      */
     private static final String READ_MATRIX_ROLES =
-            "hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','SENIOR_MANAGER','AUDIT')";
+            "hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')";
     private static final String WRITE_MATRIX_ROLES =
-            "hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','SENIOR_MANAGER')";
+            "hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')";
 
     private final NotificationPreferenceService service;
 

@@ -13,7 +13,7 @@ import { listBranches, listFirms } from '../../api/firms.js';
 import { useFirmRef } from '../../hooks/useFirmRef.js';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { useDashboardScope } from '../../dashboard/DashboardScope.jsx';
-import { creatableRoles, isFirmLevel, roleLabel } from '../../auth/roles.js';
+import { canManageMember, creatableRoles, roleLabel } from '../../auth/roles.js';
 import { CreateUserDialog } from '../../components/CreateUserDialog.jsx';
 import { SearchField, matchesSearch } from '../../components/SearchField.jsx';
 import { InstantSwitch } from '../../components/InstantSwitch.jsx';
@@ -50,15 +50,14 @@ export function UsersAdminPage() {
     [usersQ.data, search],
   );
 
-  // The API already scopes the list (ROOT: everyone, firm-level: their own entity). These
-  // mirror UserService.assertCanManage so we don't offer controls the API will reject.
+  // The API already scopes the list (ROOT: everyone, firm-level: their own entity). This mirrors
+  // UserService.assertCanManage so we don't offer controls the API will reject — including that a
+  // senior manager may manage compliance and support officers. Nobody removes themselves.
   const isRoot = currentUser?.role === 'ROOT';
-  const canManage = (u) => (isRoot
-    ? u.role !== 'ROOT'
-    : isFirmLevel(currentUser?.role) && !isFirmLevel(u.role));
+  const canManage = (u) => canManageMember(currentUser, u) && u.id !== currentUser?.userId;
 
   const updateMut = useMutation({
-    mutationFn: ({ id, payload, firmId }) => updateUser(id, payload, firmId),
+    mutationFn: ({ id, payload, firmId, membershipId }) => updateUser(id, payload, firmId, membershipId),
   });
 
   /**
@@ -70,7 +69,9 @@ export function UsersAdminPage() {
    */
   const toggleActive = async (u, active) => {
     try {
-      await updateMut.mutateAsync({ id: u.id, payload: { active }, firmId: u.realEstateFirmId });
+      await updateMut.mutateAsync({
+        id: u.id, payload: { active }, firmId: u.realEstateFirmId, membershipId: u.membershipId,
+      });
       await qc.invalidateQueries({ queryKey: ['users'] });
     } catch (err) {
       // Matching the delete handler on this page. The switch returns to the server's value on its
@@ -80,7 +81,7 @@ export function UsersAdminPage() {
     }
   };
   const deleteMut = useMutation({
-    mutationFn: (u) => deleteUser(u.id, u.realEstateFirmId),
+    mutationFn: (u) => deleteUser(u.id, u.realEstateFirmId, u.membershipId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
     onError: (err) => window.alert(err.response?.data?.message || 'Failed to delete user'),
   });
@@ -124,14 +125,15 @@ export function UsersAdminPage() {
           <TableBody>
             {rows.map((u) => (
               <UserRow
-                key={u.id}
+                // One row per seat: someone in several branches is listed once in each.
+                key={u.membershipId ?? `user-${u.id}`}
                 user={u}
                 canResetPassword={isRoot && u.role === 'ROOT'}
                 canDelete={canManage(u)}
                 // Mirrors the server: whoever may manage a user may suspend them, and nobody may
                 // suspend themselves (UserService.update refuses it — a firm whose only compliance
                 // officer switched their own account off would have nobody left to switch it on).
-                canToggleActive={canManage(u) && u.id !== currentUser?.userId}
+                canToggleActive={canManage(u)}
                 firmName={u.realEstateFirmId
                   ? (firmsById.get(u.realEstateFirmId)?.name ?? `#${u.realEstateFirmId}`)
                   : null}

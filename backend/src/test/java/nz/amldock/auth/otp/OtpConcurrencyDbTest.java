@@ -43,7 +43,7 @@ import static org.mockito.Mockito.when;
  * at once, and the request throttle.
  *
  * <p>Needs the dev Postgres (like the other {@code @SpringBootTest} classes). It creates one
- * disabled AUDIT user with a random address and deletes it afterwards; its codes cascade with it.
+ * disabled ROOT user with a random address and deletes it afterwards; its codes cascade with it.
  */
 @SpringBootTest(properties = "JWT_SECRET=test-only-secret-test-only-secret-0123456789")
 @ActiveProfiles("dev")
@@ -65,7 +65,8 @@ class OtpConcurrencyDbTest {
         User u = new User();
         u.setEmail("otp-race-" + UUID.randomUUID() + "@test.invalid");
         u.setFullName("OTP race test");
-        u.setRole(Role.AUDIT);
+        // ROOT: the one role with no firm to set up. Disabled, so it can't sign in either way.
+        u.setRole(Role.ROOT);
         // Disabled: it exists only for this test and must not be able to sign in.
         u.setActive(false);
         user = users.saveAndFlush(u);

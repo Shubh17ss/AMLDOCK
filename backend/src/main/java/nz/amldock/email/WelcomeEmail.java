@@ -96,6 +96,7 @@ public class WelcomeEmail {
         return switch (role) {
             case ROOT -> "Platform Administrator";
             case AML_COMPLIANCE_OFFICER -> "AML Compliance Officer";
+            case AML_SUPPORT_OFFICER -> "AML Support Officer";
             case SENIOR_MANAGER -> "Senior Manager";
             case SALES_MANAGER -> "Sales Manager";
             case AGENT -> "Agent";

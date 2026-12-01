@@ -15,7 +15,7 @@ class NotificationDefaultsTest {
     @Test
     void everyEligibleRoleIsOnForEveryEvent() {
         for (Role role : Role.values()) {
-            if (!NotificationEligibility.isEligible(role)) continue;
+            if (!NotificationEligibility.isEligible(role) || role.isBranchSpecialist()) continue;
             for (DealNotificationEvent event : DealNotificationEvent.values()) {
                 assertThat(NotificationDefaults.defaultEnabled(role, event))
                         .as("%s / %s should default on", role, event)
@@ -30,10 +30,22 @@ class NotificationDefaultsTest {
      */
     @Test
     void ineligibleRolesAreOffWhateverTheEvent() {
-        for (Role role : new Role[]{Role.ROOT, Role.AUDIT, Role.FINANCE}) {
+        for (Role role : new Role[]{Role.ROOT}) {
             for (DealNotificationEvent event : DealNotificationEvent.values()) {
                 assertThat(NotificationDefaults.defaultEnabled(role, event))
                         .as("%s / %s must be off", role, event)
+                        .isFalse();
+            }
+        }
+    }
+
+    /** Auditors and finance are told only if they ask: eligible, but every event starts off. */
+    @Test
+    void branchSpecialistsStartOff() {
+        for (Role role : new Role[]{Role.AUDIT, Role.FINANCE}) {
+            for (DealNotificationEvent event : DealNotificationEvent.values()) {
+                assertThat(NotificationDefaults.defaultEnabled(role, event))
+                        .as("%s / %s should default off", role, event)
                         .isFalse();
             }
         }

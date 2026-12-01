@@ -8,13 +8,11 @@ import {
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { deleteUser, listUsers, updateUser } from '../../api/users.js';
-import { roleLabel } from '../../auth/roles.js';
+import { canManageMember, roleLabel } from '../../auth/roles.js';
 import { CreateUserDialog } from '../../components/CreateUserDialog.jsx';
 import { tokens } from '../../theme/theme.js';
 import { emailFieldProps, isBadEmail } from '../../utils/email.js';
 
-// Firm-level peers can't be edited or deleted from a firm view (matches the backend rule).
-const PROTECTED_ROLES = new Set(['SENIOR_MANAGER', 'AML_COMPLIANCE_OFFICER']);
 
 /**
  * Users belonging to a single firm, with add / edit (name+email) / delete.
@@ -28,18 +26,17 @@ export function FirmUsersCard({ firmId, currentUser, title = 'Firm users' }) {
 
   const rows = (usersQ.data ?? []).filter((u) => u.realEstateFirmId === firmId);
 
-  // ROOT may manage every user in a firm (any role). Firm-level managers can't touch their
-  // senior-manager / compliance peers or their own account; a sales manager can't touch peers.
+  // Mirrors UserService.assertCanManage (see canManageMember): ROOT manages anyone in a firm; a
+  // senior manager may manage compliance and support officers but no other firm-level peer; a
+  // sales manager only the branch staff below them. Nobody manages their own row from here.
   const isProtected = (u) => {
     if (currentUser?.role === 'ROOT') return false;
-    if (PROTECTED_ROLES.has(u.role)) return true;
     if (u.id === currentUser?.userId) return true;
-    if (currentUser?.role === 'SALES_MANAGER' && u.role === 'SALES_MANAGER') return true;
-    return false;
+    return !canManageMember(currentUser, u);
   };
 
   const deleteMut = useMutation({
-    mutationFn: (id) => deleteUser(id, firmId),
+    mutationFn: (u) => deleteUser(u.id, firmId, u.membershipId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['users'] }),
     onError: (err) => window.alert(err.response?.data?.message || 'Failed to delete user'),
   });
@@ -69,7 +66,7 @@ export function FirmUsersCard({ firmId, currentUser, title = 'Firm users' }) {
               {rows.map((u) => {
                 const protectedRow = isProtected(u);
                 return (
-                  <TableRow key={u.id}>
+                  <TableRow key={u.membershipId ?? `user-${u.id}`}>
                     <TableCell>{u.fullName}</TableCell>
                     <TableCell>{u.email}</TableCell>
                     <TableCell><Chip size="small" label={roleLabel(u.role)} /></TableCell>
@@ -88,7 +85,7 @@ export function FirmUsersCard({ firmId, currentUser, title = 'Firm users' }) {
                             <Tooltip title="Delete user">
                               <IconButton size="small" color="error"
                                 onClick={() => {
-                                  if (window.confirm(`Delete ${u.email}? This cannot be undone.`)) deleteMut.mutate(u.id);
+                                  if (window.confirm(`Delete ${u.email}? This cannot be undone.`)) deleteMut.mutate(u);
                                 }}>
                                 <DeleteOutlineIcon fontSize="small" />
                               </IconButton>
@@ -134,7 +131,8 @@ function EditUserDialog({ target, firmId, onClose }) {
   }, [target?.id]);
 
   const mut = useMutation({
-    mutationFn: () => updateUser(target.id, { fullName: form.fullName, email: form.email }, firmId),
+    mutationFn: () => updateUser(target.id, { fullName: form.fullName, email: form.email }, firmId,
+      target.membershipId),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['users'] }); setError(null); onClose(); },
     onError: (err) => setError(err.response?.data?.message || 'Failed to update user'),
   });

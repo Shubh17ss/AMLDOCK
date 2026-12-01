@@ -105,4 +105,26 @@ class AuditReadOnlyFilterTest {
     void anonymousRequestsAreLeftToSpringSecurity() throws Exception {
         assertThat(passes("POST", "/api/auth/otp/request", "/api/auth/otp/request")).isTrue();
     }
+
+    /** An auditor in several branches or entities moves between its seats like anyone else. */
+    @Test
+    void auditMaySwitchBetweenItsSeats() throws Exception {
+        signInAs(Role.AUDIT);
+        assertThat(passes("POST", "/api/auth/switch-entity", "/api/auth/switch-entity")).isTrue();
+        assertThat(passes("POST", "/api/auth/mobile/switch-entity", "/api/auth/mobile/switch-entity")).isTrue();
+    }
+
+    /** Settings is the auditor's own: profile, email and notification preferences, by their method. */
+    @Test
+    void auditMayChangeItsOwnSettingsOnly() throws Exception {
+        signInAs(Role.AUDIT);
+        assertThat(passes("PATCH", "/api/users/me", "/api/users/me")).isTrue();
+        assertThat(passes("POST", "/api/users/me/email-change", "/api/users/me/email-change")).isTrue();
+        assertThat(passes("PUT", "/api/notification-preferences/me", "/api/notification-preferences/me")).isTrue();
+        // Anybody else's, or the same path by another method, stays shut.
+        assertThat(passes("PUT", "/api/notification-preferences/user/9",
+                "/api/notification-preferences/user/9")).isFalse();
+        assertThat(passes("PATCH", "/api/users/9", "/api/users/9")).isFalse();
+        assertThat(passes("POST", "/api/users/me", "/api/users/me")).isFalse();
+    }
 }

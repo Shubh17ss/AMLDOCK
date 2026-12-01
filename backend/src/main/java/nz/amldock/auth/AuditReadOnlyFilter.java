@@ -34,11 +34,27 @@ import java.util.Set;
 public class AuditReadOnlyFilter extends OncePerRequestFilter {
 
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
-    /** Session endpoints: they change the caller's own sign-in, never a record. Matched exactly. */
+    /**
+     * Endpoints that change only the caller themselves, never a record. Matched exactly.
+     * <ul>
+     *   <li>Session: sign-in, refresh, sign-out, and switching between the caller's own seats — an
+     *       auditor in several branches or entities moves between them like anyone else.</li>
+     * </ul>
+     * Plus {@link #EXEMPT_SELF_SERVICE}: their own profile, email change and deal-notification
+     * preferences. Settings is the one section an auditor may change, and only as it applies to them.
+     */
     private static final Set<String> EXEMPT_PATHS = Set.of(
             "/api/auth/otp/request", "/api/auth/otp/verify",
             "/api/auth/admin/login", "/api/auth/admin/verify",
-            "/api/auth/refresh", "/api/auth/logout");
+            "/api/auth/refresh", "/api/auth/logout",
+            "/api/auth/switch-entity",
+            "/api/auth/mobile/otp/verify", "/api/auth/mobile/refresh",
+            "/api/auth/mobile/logout", "/api/auth/mobile/switch-entity");
+    /** The caller's own settings, each by the one method that changes it. */
+    private static final Set<String> EXEMPT_SELF_SERVICE = Set.of(
+            "PATCH /api/users/me",
+            "POST /api/users/me/email-change", "POST /api/users/me/email-change/verify",
+            "PUT /api/notification-preferences/me");
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
@@ -60,6 +76,8 @@ public class AuditReadOnlyFilter extends OncePerRequestFilter {
                 && principal.role().isReadOnly();
         if (!readOnly) return false;
 
-        return !EXEMPT_PATHS.contains(request.getServletPath());
+        String path = request.getServletPath();
+        return !EXEMPT_PATHS.contains(path)
+                && !EXEMPT_SELF_SERVICE.contains(request.getMethod() + " " + path);
     }
 }

@@ -62,12 +62,12 @@ public interface DealNotificationPreferenceRepository
              WHERE u.is_active
                AND b.is_active
                AND f.is_active
-               AND m.role IN ('AGENT','AGENT_PA','ADMIN','SALES_MANAGER',
-                              'AML_COMPLIANCE_OFFICER','SENIOR_MANAGER')
+               AND m.role IN ('AGENT','AGENT_PA','ADMIN','SALES_MANAGER','AUDIT','FINANCE',
+                              'AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')
                AND (
-                     (m.role IN ('ADMIN','SALES_MANAGER','AGENT','AGENT_PA')
+                     (m.role IN ('ADMIN','SALES_MANAGER','AGENT','AGENT_PA','AUDIT','FINANCE')
                         AND m.firm_branch_id = b.id)
-                  OR m.role IN ('AML_COMPLIANCE_OFFICER','SENIOR_MANAGER')
+                  OR m.role IN ('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')
                    )
                AND (m.role NOT IN ('AGENT','AGENT_PA')
                     OR u.id = :dealCreatorId

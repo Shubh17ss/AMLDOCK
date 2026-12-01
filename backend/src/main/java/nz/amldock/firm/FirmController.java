@@ -64,7 +64,7 @@ public class FirmController {
     }
 
     @PatchMapping("/{ref}")
-    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
     public FirmDto update(@PathVariable String ref, @RequestBody UpdateFirmRequest req) {
         RealEstateFirm f = firms.update(firms.resolve(ref), req);
         audit.record(AuditAction.FIRM_UPDATED, "RealEstateFirm", f.getId(), "Updated firm " + f.getName());
@@ -77,7 +77,7 @@ public class FirmController {
     }
 
     @PostMapping("/{ref}/branches")
-    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
     public BranchDto createBranch(@PathVariable String ref, @Valid @RequestBody CreateBranchRequest req) {
         FirmBranch b = branches.create(firms.resolve(ref), req);
         audit.record(AuditAction.BRANCH_CREATED, "FirmBranch", b.getId(),
