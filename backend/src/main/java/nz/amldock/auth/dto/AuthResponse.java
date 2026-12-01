@@ -6,7 +6,7 @@ import java.util.List;
 
 /**
  * The signed-in account, as the session sees it. Role, firm and branch are those of the membership
- * the session is in ({@code activeMembershipId}; null for ROOT and AUDIT, who have none), so
+ * the session is in ({@code activeMembershipId}; null for ROOT, which has none), so
  * everything the client derives from them follows an entity switch. {@code memberships} lists every
  * entity the account is active in — more than one only for compliance officers and senior managers.
  */

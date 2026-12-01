@@ -38,10 +38,11 @@ public record DealScope(Long creatorId, Long firmId, Long branchId) {
                 creator = actor.id();
                 firm = actor.realEstateFirmId();
             }
-            case ADMIN, SALES_MANAGER -> branch = actor.firmBranchId();
-            case AML_COMPLIANCE_OFFICER, SENIOR_MANAGER -> firm = actor.realEstateFirmId();
-            // Both see every firm, so the caller's filters stand as given.
-            case ROOT, AUDIT -> { /* honour passed filters verbatim */ }
+            // An auditor reads its session's branch; one seated in several switches between them.
+            case ADMIN, SALES_MANAGER, AUDIT -> branch = actor.firmBranchId();
+            case AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER, SENIOR_MANAGER -> firm = actor.realEstateFirmId();
+            // Sees every firm, so the caller's filters stand as given.
+            case ROOT -> { /* honour passed filters verbatim */ }
             // Finance works in the fund register, not the CDD workspace. Stated rather than left
             // to fall through, which would have handed over every deal.
             case FINANCE -> throw new ForbiddenException("Deals are outside the finance role");

@@ -52,7 +52,7 @@ public class FirmService {
     @Transactional(readOnly = true)
     public List<RealEstateFirm> listVisible() {
         UserPrincipal principal = currentPrincipal();
-        // Everyone except ROOT and AUDIT is scoped to their own firm.
+        // Everyone except ROOT is scoped to their own firm.
         if (principal != null && !principal.role().seesAllFirms() && principal.realEstateFirmId() != null) {
             return firms.findById(principal.realEstateFirmId())
                     .map(List::of)

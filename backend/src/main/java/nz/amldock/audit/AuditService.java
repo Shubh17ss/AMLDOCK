@@ -153,7 +153,7 @@ public class AuditService {
     /**
      * Restricts the trail to actors the caller is allowed to see.
      *
-     * ROOT and AUDIT see the platform. A firm-level caller sees only entries recorded by users
+     * ROOT sees the platform. A firm-level caller sees only entries recorded by users
      * of their own reporting entity; if that firm somehow has no users, the disjunction is
      * deliberately impossible rather than absent, so an empty set can never widen the result.
      */

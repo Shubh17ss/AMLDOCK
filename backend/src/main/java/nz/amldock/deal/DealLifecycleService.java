@@ -228,7 +228,7 @@ public class DealLifecycleService {
     public static boolean canUploadDocuments(DealStatus status, Role role) {
         return switch (role) {
             case AGENT, AGENT_PA -> status == EDITABLE_STATUS;
-            case ADMIN, SALES_MANAGER, AML_COMPLIANCE_OFFICER, SENIOR_MANAGER ->
+            case ADMIN, SALES_MANAGER, AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER, SENIOR_MANAGER ->
                     REVIEWER_EDITABLE_STATUSES.contains(status);
             case ROOT, AUDIT, FINANCE -> false;
         };
@@ -335,22 +335,24 @@ public class DealLifecycleService {
     static boolean canCreateDeal(Role role) {
         return isDealAuthor(role)
                 || role == Role.SALES_MANAGER
-                || role == Role.AML_COMPLIANCE_OFFICER
+                || role.isComplianceOfficer()
                 || role == Role.SENIOR_MANAGER;
     }
 
     /** Firm-level reviewers. A deal is no longer tied to one of them — any will do. */
     public static boolean isDecider(Role role) {
-        return role == Role.AML_COMPLIANCE_OFFICER || role == Role.SENIOR_MANAGER;
+        return role.isComplianceOfficer() || role == Role.SENIOR_MANAGER;
     }
 
     /**
      * Read scope:
      *   AGENT / AGENT_PA           → own deals only
-     *   ADMIN / SALES_MANAGER      → any deal in their branch
+     *   ADMIN / SALES_MANAGER /
+     *     AUDIT                    → any deal in their branch (AUDIT reads only — see AuditReadOnlyFilter)
      *   AML_COMPLIANCE_OFFICER /
+     *     AML_SUPPORT_OFFICER /
      *     SENIOR_MANAGER           → any deal in their firm
-     *   ROOT / AUDIT               → all deals (AUDIT reads only — see AuditReadOnlyFilter)
+     *   ROOT                       → all deals
      *   FINANCE                    → none; deals are outside its section
      */
     public void assertCanRead(Deal deal, UserPrincipal actor, Long branchFirmId) {
@@ -366,17 +368,17 @@ public class DealLifecycleService {
                 // firm kept reading the old firm's deals (NV-07).
                 assertSameFirm(actor, branchFirmId);
             }
-            case ADMIN, SALES_MANAGER -> {
+            case ADMIN, SALES_MANAGER, AUDIT -> {
                 if (actor.firmBranchId() == null || !actor.firmBranchId().equals(deal.getFirmBranchId())) {
                     throw new ForbiddenException("Not your branch's deal");
                 }
             }
-            case AML_COMPLIANCE_OFFICER, SENIOR_MANAGER -> {
+            case AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER, SENIOR_MANAGER -> {
                 if (branchFirmId == null || !branchFirmId.equals(actor.realEstateFirmId())) {
                     throw new ForbiddenException("Not your firm's deal");
                 }
             }
-            case ROOT, AUDIT -> { /* all access */ }
+            case ROOT -> { /* all access */ }
             // Stated rather than left to fall through this switch, which would have granted
             // everything.
             case FINANCE -> throw new ForbiddenException("Deals are outside the finance role");

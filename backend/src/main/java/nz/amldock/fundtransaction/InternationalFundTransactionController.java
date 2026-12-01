@@ -36,20 +36,20 @@ public class InternationalFundTransactionController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','FINANCE')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','FINANCE')")
     public FundTransactionDto create(@Valid @RequestBody CreateFundTransactionRequest req) {
         return transactions.create(req);
     }
 
     @PostMapping("/{id}/upload-url")
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','FINANCE')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','FINANCE')")
     public UploadUrlResponse presignUpload(@PathVariable Long id,
                                           @Valid @RequestBody FundTransactionUploadUrlRequest req) {
         return transactions.presignUpload(id, req);
     }
 
     @PostMapping("/{id}/confirm")
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','FINANCE')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','FINANCE')")
     public FundTransactionDto confirmUpload(@PathVariable Long id) {
         return transactions.confirmUpload(id);
     }
@@ -62,7 +62,7 @@ public class InternationalFundTransactionController {
     @DeleteMapping("/{id}")
     // Mirrors Role.canDeleteRecords(), which the service re-checks. A SpEL annotation cannot call
     // the enum cleanly, so the outer gate stays a literal list — as DocumentReviewController's does.
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public ResponseEntity<Void> delete(@PathVariable Long id) {
         transactions.delete(id);
         return ResponseEntity.noContent().build();

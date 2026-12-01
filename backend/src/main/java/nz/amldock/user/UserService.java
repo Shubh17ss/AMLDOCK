@@ -65,9 +65,10 @@ public class UserService {
     }
 
     /**
-     * An account as seen from one reporting entity: the account, and its membership there. The
-     * membership is null for ROOT and AUDIT, who belong to none, and — in an unfiltered platform
-     * listing — names the account's home entity.
+     * An account as seen from one seat in a reporting entity: the account, and that membership. The
+     * membership is null for ROOT, who belongs to none, and — in an unfiltered platform listing —
+     * names the account's home. An account seated in several branches of an entity is listed once
+     * per branch.
      *
      * <p>Role, branch and active-ness are the membership's: an officer serving two entities is
      * listed in each with that entity's role, and switched off in one without the other.
@@ -95,13 +96,11 @@ public class UserService {
      * branch selected in the UI. The tier scope always applies first, so the filter can only ever
      * shrink what the actor is already permitted to see:
      * <ul>
-     *   <li>ROOT / AUDIT see every account. Without a firm, one row per account, in its home entity;
-     *       with one, that entity's members plus the firm-less platform accounts (ROOT, AUDIT) —
-     *       without which an auditor, who belongs to no reporting entity by design, vanished from
-     *       Settings › Users the moment an entity was picked;</li>
+     *   <li>ROOT sees every account. Without a firm, one row per account, in its home entity;
+     *       with one, that entity's members plus the firm-less platform accounts (ROOT);</li>
      *   <li>firm-level staff see their own entity's members;</li>
      *   <li>a sales manager sees their own branch's;</li>
-     *   <li>agents, branch admins and FINANCE don't see the user register.</li>
+     *   <li>agents, branch admins, AUDIT and FINANCE don't see the user register.</li>
      * </ul>
      * A selected <b>branch</b> keeps that branch's members <em>and</em> the entity's branchless
      * firm-level staff, who oversee the branch without sitting inside it.
@@ -125,15 +124,23 @@ public class UserService {
                 .toList();
     }
 
-    /** Every account once, each in its home entity. ROOT and AUDIT, who have none, as themselves. */
+    /** Every account once, at its home seat. ROOT, who has none, as itself. */
     private List<Member> everyAccount() {
         List<User> all = users.findAll(BY_ID);
         Map<Long, List<FirmMembership>> byUser = membershipRepo
                 .findByUserIdIn(all.stream().map(User::getId).toList()).stream()
                 .collect(Collectors.groupingBy(FirmMembership::getUserId));
-        return all.stream().map(u -> new Member(u, byUser.getOrDefault(u.getId(), List.of()).stream()
-                        .filter(m -> m.getRealEstateFirmId().equals(u.getRealEstateFirmId()))
-                        .findFirst().orElse(null)))
+        return all.stream().map(u -> {
+                    List<FirmMembership> own = byUser.getOrDefault(u.getId(), List.of());
+                    return new Member(u, own.stream()
+                            .filter(m -> m.getRealEstateFirmId().equals(u.getRealEstateFirmId())
+                                    && Objects.equals(m.getFirmBranchId(), u.getFirmBranchId()))
+                            .findFirst()
+                            .or(() -> own.stream()
+                                    .filter(m -> m.getRealEstateFirmId().equals(u.getRealEstateFirmId()))
+                                    .findFirst())
+                            .orElse(null));
+                })
                 .toList();
     }
 
@@ -169,28 +176,60 @@ public class UserService {
      * does. Anyone out of scope is a 404, not a 403: ids are sequential, and a different answer
      * would say which ones exist.
      *
-     * <p>{@code firmId} picks the entity for ROOT and AUDIT; without it, the account's home.
+     * <p>{@code firmId} picks the entity for ROOT; without it, the account's home.
      * Everyone else always sees the user as a member of their own entity.
      */
     @Transactional(readOnly = true)
     public Member findVisibleById(UserPrincipal actor, Long id, Long firmId) {
+        return findVisibleById(actor, id, firmId, null);
+    }
+
+    /** As above, at the seat {@code membershipId} names when the user holds several in the entity. */
+    @Transactional(readOnly = true)
+    public Member findVisibleById(UserPrincipal actor, Long id, Long firmId, Long membershipId) {
         User u = findById(id);
         Role role = actor.role();
         if (role.seesAllFirms()) {
             if (u.getRole().seesAllFirms()) return new Member(u, null);
             Long firm = firmId != null ? firmId : u.getRealEstateFirmId();
-            return memberships.in(u.getId(), firm).map(m -> new Member(u, m))
-                    .orElseThrow(() -> new NotFoundException("User " + id + " not found"));
+            return new Member(u, seatOf(actor, u, firm, membershipId));
         }
-        FirmMembership m = memberships.in(u.getId(), actor.realEstateFirmId()).orElse(null);
-        boolean visible = m != null
-                && (role.isFirmLevel()
-                    || (role == Role.SALES_MANAGER && actor.firmBranchId() != null
-                        && actor.firmBranchId().equals(m.getFirmBranchId())));
+        FirmMembership m;
+        try {
+            m = seatOf(actor, u, actor.realEstateFirmId(), membershipId);
+        } catch (NotFoundException | BadRequestException e) {
+            throw new NotFoundException("User " + id + " not found");
+        }
+        boolean visible = role.isFirmLevel()
+                || (role == Role.SALES_MANAGER && actor.firmBranchId() != null
+                    && actor.firmBranchId().equals(m.getFirmBranchId()));
         if (!visible) {
             throw new NotFoundException("User " + id + " not found");
         }
         return new Member(u, m);
+    }
+
+    /**
+     * The one membership of {@code u} in {@code firmId} a request acts on: the one
+     * {@code membershipId} names; else their only one there; else, for a sales manager, the one in
+     * their own branch. A user seated in several branches needs naming, or the request would act on
+     * whichever branch happened to come first.
+     */
+    private FirmMembership seatOf(UserPrincipal actor, User u, Long firmId, Long membershipId) {
+        List<FirmMembership> rows = memberships.in(u.getId(), firmId);
+        if (membershipId != null) {
+            return rows.stream().filter(m -> m.getId().equals(membershipId)).findFirst()
+                    .orElseThrow(() -> new NotFoundException("User " + u.getId() + " not found"));
+        }
+        if (rows.isEmpty()) throw new NotFoundException("User " + u.getId() + " not found");
+        if (rows.size() == 1) return rows.get(0);
+        if (actor.role() == Role.SALES_MANAGER) {
+            return rows.stream().filter(m -> Objects.equals(m.getFirmBranchId(), actor.firmBranchId()))
+                    .findFirst()
+                    .orElseThrow(() -> new NotFoundException("User " + u.getId() + " not found"));
+        }
+        throw new BadRequestException(u.getEmail()
+                + " belongs to several branches here — say which membership (membershipId)");
     }
 
     /**
@@ -371,6 +410,11 @@ public class UserService {
      */
     @Transactional
     public Member update(UserPrincipal actor, Long id, Long firmId, UpdateUserRequest req) {
+        return update(actor, id, firmId, null, req);
+    }
+
+    @Transactional
+    public Member update(UserPrincipal actor, Long id, Long firmId, Long membershipId, UpdateUserRequest req) {
         User u = findById(id);
         boolean isRoot = actor.role() == Role.ROOT;
         Long contextFirm = isRoot
@@ -378,8 +422,7 @@ public class UserService {
                         : firmId != null ? firmId : u.getRealEstateFirmId())
                 : actor.realEstateFirmId();
         FirmMembership m = u.getRole().seesAllFirms() ? null
-                : memberships.in(u.getId(), contextFirm)
-                        .orElseThrow(() -> new NotFoundException("User " + id + " not found"));
+                : seatOf(actor, u, contextFirm, membershipId);
         assertCanManage(actor, new Member(u, m));
 
         if (changes(req.fullName(), u.getFullName()) || changesEmail(req.email(), u.getEmail())) {
@@ -470,6 +513,11 @@ public class UserService {
      */
     @Transactional
     public void delete(UserPrincipal actor, Long id, Long firmId) {
+        delete(actor, id, firmId, null);
+    }
+
+    @Transactional
+    public void delete(UserPrincipal actor, Long id, Long firmId, Long membershipId) {
         // Held here too, not only on the controller: a sales manager may manage their branch's
         // agents but not off-board them, by suspending or by deleting.
         if (actor.role() == Role.SALES_MANAGER) {
@@ -484,8 +532,7 @@ public class UserService {
                 ? (firmId != null ? firmId : u.getRealEstateFirmId())
                 : actor.realEstateFirmId();
         FirmMembership m = u.getRole().seesAllFirms() ? null
-                : memberships.in(u.getId(), contextFirm)
-                        .orElseThrow(() -> new NotFoundException("User " + id + " not found"));
+                : seatOf(actor, u, contextFirm, membershipId);
         assertCanManage(actor, new Member(u, m));
         if (actor.id().equals(u.getId())) {
             throw new BadRequestException("You can't delete your own account");
@@ -515,9 +562,10 @@ public class UserService {
     /**
      * Who an actor may edit/delete, judged on the target's membership in the actor's entity:
      *   ROOT        → anyone, except another ROOT account.
-     *   firm-level  → members of their own firm, except firm-level peers (their own account is fine).
-     *                 The firm-scoped mirror of the ROOT rule: peers appoint each other but can't
-     *                 edit or remove one another, so no single officer can unseat the other.
+     *   firm-level  → members of their own firm, except firm-level peers (their own account is fine),
+     *                 with one exception: a senior manager may manage compliance and support
+     *                 officers. Officers can't manage senior managers or each other, and nobody
+     *                 but ROOT manages a senior manager — so no officer can unseat their manager.
      *   everyone else → no one.
      */
     private void assertCanManage(UserPrincipal actor, Member target) {
@@ -532,9 +580,12 @@ public class UserService {
             if (target.firmId() == null || !target.firmId().equals(actor.realEstateFirmId())) {
                 throw new ForbiddenException("This user is not in your firm");
             }
-            if (target.role().isFirmLevel() && !actor.id().equals(u.getId())) {
-                throw new ForbiddenException(
-                        "Senior managers and compliance officers can't be edited or deleted here");
+            boolean managerOverOfficer = actor.role() == Role.SENIOR_MANAGER
+                    && target.role().isComplianceOfficer();
+            if (target.role().isFirmLevel() && !actor.id().equals(u.getId()) && !managerOverOfficer) {
+                throw new ForbiddenException(target.role() == Role.SENIOR_MANAGER
+                        ? "Senior managers can only be edited or deleted by a platform administrator"
+                        : "Compliance and support officers can only be edited or deleted by a senior manager");
             }
             return;
         }
@@ -604,13 +655,7 @@ public class UserService {
             return; // ROOT assigns firm freely (validateFirmLinkage still checks the firm exists & is active)
         }
         if (creator.role().isFirmLevel()) {
-            // An auditor spans every reporting entity, so only ROOT can appoint one. Said plainly
-            // here — otherwise this falls into the firm check below and reports the wrong reason.
-            if (targetRole == Role.AUDIT) {
-                throw new ForbiddenException(
-                        "Auditors see every reporting entity, so only a platform administrator may create one");
-            }
-            // Creating a firm-level peer, a FINANCE user or a SALES_MANAGER — either way, inside
+            // Creating a firm-level peer, an AUDIT/FINANCE seat or branch staff — either way, inside
             // the creator's own firm. This is the whole difference between them and ROOT.
             if (firmId == null || !firmId.equals(creator.realEstateFirmId())) {
                 throw new ForbiddenException("You can only create users within your own firm");
@@ -628,9 +673,9 @@ public class UserService {
 
     /**
      * Per-tier linkage rules, driven entirely by Role.requiresFirm()/requiresBranch():
-     *   ROOT / AUDIT                                     → firmId null, branchId null
-     *   AML_COMPLIANCE_OFFICER / SENIOR_MANAGER / FINANCE → firmId required, branchId null
-     *   SALES_MANAGER / AGENT / AGENT_PA / ADMIN          → firmId required, branchId required
+     *   ROOT                                                      → firmId null, branchId null
+     *   AML_COMPLIANCE_OFFICER / AML_SUPPORT_OFFICER / SENIOR_MANAGER → firmId required, branchId null
+     *   SALES_MANAGER / AGENT / AGENT_PA / ADMIN / AUDIT / FINANCE  → firmId required, branchId required
      */
     private void validateFirmLinkage(Role role, Long firmId, Long branchId) {
         if (!role.requiresFirm()) {

@@ -574,7 +574,7 @@ public class DocumentService {
     /** Roles that may manage documents beyond their own uploads (confirm on behalf of another). */
     private static boolean canManageDocuments(Role role) {
         return role == Role.ROOT
-                || role == Role.AML_COMPLIANCE_OFFICER
+                || role.isComplianceOfficer()
                 || role == Role.SENIOR_MANAGER
                 || role == Role.SALES_MANAGER
                 || role == Role.ADMIN;

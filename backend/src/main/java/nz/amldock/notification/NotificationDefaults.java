@@ -35,6 +35,10 @@ public final class NotificationDefaults {
         if (!NotificationEligibility.isEligible(role)) {
             return false;
         }
+        // The branch specialists read the record rather than work it: told only if they ask.
+        if (role == Role.AUDIT || role == Role.FINANCE) {
+            return false;
+        }
         return switch (event) {
             case DEAL_CREATED, DEAL_STATUS_CHANGED -> true;
         };

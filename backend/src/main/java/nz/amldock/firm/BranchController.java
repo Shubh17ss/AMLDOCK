@@ -37,7 +37,7 @@ public class BranchController {
     }
 
     @PatchMapping("/{ref}")
-    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
     public BranchDto update(@PathVariable String ref, @RequestBody UpdateBranchRequest req) {
         FirmBranch b = branches.update(branches.resolve(ref), req);
         audit.record(AuditAction.BRANCH_UPDATED, "FirmBranch", b.getId(), "Updated branch " + b.getName());

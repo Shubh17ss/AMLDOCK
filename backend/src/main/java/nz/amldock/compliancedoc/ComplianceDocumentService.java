@@ -89,7 +89,7 @@ public class ComplianceDocumentService {
         }
         UserPrincipal actor = currentPrincipal();
         Long firmId = resolveTargetFirm(actor, req.realEstateFirmId());
-        Long branchId = resolveBranch(req.firmBranchId(), firmId);
+        Long branchId = resolveBranch(actor.pinBranch(req.firmBranchId()), firmId);
         scope.assertWritable(firmId, branchId);
 
         int nextVersion = (firmId == null
@@ -155,8 +155,10 @@ public class ComplianceDocumentService {
      * branch's revisions; no branch selected shows the whole firm register.
      */
     @Transactional(readOnly = true)
-    public List<ComplianceDocumentDto> list(ComplianceDocCategory category, Long requestedFirmId, Long branchId) {
-        Long firmId = resolveTargetFirm(currentPrincipal(), requestedFirmId);
+    public List<ComplianceDocumentDto> list(ComplianceDocCategory category, Long requestedFirmId, Long requestedBranchId) {
+        UserPrincipal actor = currentPrincipal();
+        Long firmId = resolveTargetFirm(actor, requestedFirmId);
+        Long branchId = actor.pinBranch(requestedBranchId);
         List<ComplianceDocument> rows = firmId == null
                 ? docs.findAllByCategoryAndRealEstateFirmIdIsNullAndStatusOrderByVersionNoDesc(category, DocumentStatus.ACTIVE)
                 : docs.findAllByCategoryAndRealEstateFirmIdAndStatusOrderByVersionNoDesc(category, firmId, DocumentStatus.ACTIVE);
@@ -208,8 +210,10 @@ public class ComplianceDocumentService {
      * handed to the audit lookup are already scope-safe.
      */
     @Transactional(readOnly = true)
-    public List<AuditLogDto> activity(ComplianceDocCategory category, Long requestedFirmId, Long branchId) {
-        Long firmId = resolveTargetFirm(currentPrincipal(), requestedFirmId);
+    public List<AuditLogDto> activity(ComplianceDocCategory category, Long requestedFirmId, Long requestedBranchId) {
+        UserPrincipal actor = currentPrincipal();
+        Long firmId = resolveTargetFirm(actor, requestedFirmId);
+        Long branchId = actor.pinBranch(requestedBranchId);
         List<ComplianceDocument> rows = firmId == null
                 ? docs.findAllByCategoryAndRealEstateFirmIdIsNull(category)
                 : docs.findAllByCategoryAndRealEstateFirmId(category, firmId);
@@ -254,6 +258,9 @@ public class ComplianceDocumentService {
                 : actor.realEstateFirmId().equals(doc.getRealEstateFirmId());
         if (!sameFirm && !actor.role().seesAllFirms()) {
             throw new ForbiddenException("This document belongs to another firm");
+        }
+        if (!actor.reachesBranch(doc.getFirmBranchId())) {
+            throw new ForbiddenException("This document belongs to another branch");
         }
     }
 

@@ -54,19 +54,23 @@ public class UserController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','SENIOR_MANAGER','SALES_MANAGER','AUDIT')")
+    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER','SALES_MANAGER')")
     public List<UserDto> list(@AuthenticationPrincipal UserPrincipal principal,
                               @RequestParam(required = false) Long firmId,
                               @RequestParam(required = false) Long branchId) {
         return users.findVisible(principal, firmId, branchId).stream().map(UserDto::from).toList();
     }
 
-    /** {@code firmId} picks the entity ROOT and AUDIT see the user in; ignored for everyone else. */
+    /**
+     * {@code firmId} picks the entity ROOT sees the user in; ignored for everyone else.
+     * {@code membershipId} picks the seat when the user holds several in that entity.
+     */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','SENIOR_MANAGER','SALES_MANAGER','AUDIT')")
+    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER','SALES_MANAGER')")
     public UserDto get(@AuthenticationPrincipal UserPrincipal principal, @PathVariable Long id,
-                       @RequestParam(required = false) Long firmId) {
-        return UserDto.from(users.findVisibleById(principal, id, firmId));
+                       @RequestParam(required = false) Long firmId,
+                       @RequestParam(required = false) Long membershipId) {
+        return UserDto.from(users.findVisibleById(principal, id, firmId, membershipId));
     }
 
     @PostMapping
@@ -103,21 +107,22 @@ public class UserController {
 
     /** {@code firmId} picks the entity ROOT edits the user in; see UserService.update. */
     @PatchMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','SENIOR_MANAGER','SALES_MANAGER')")
+    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER','SALES_MANAGER')")
     public UserDto update(@AuthenticationPrincipal UserPrincipal principal,
                           @PathVariable Long id, @RequestParam(required = false) Long firmId,
+                          @RequestParam(required = false) Long membershipId,
                           @RequestBody UpdateUserRequest req,
                           HttpServletResponse response) {
         // Read before the update, because the service mutates the managed entities in place —
         // after the call these would report the new values and every comparison below would be false.
         UserService.Member existing = users.findVisibleById(principal, id,
-                req.realEstateFirmId() != null ? req.realEstateFirmId() : firmId);
+                req.realEstateFirmId() != null ? req.realEstateFirmId() : firmId, membershipId);
         Role before = existing.role();
         boolean wasActive = existing.active();
         String previousEmail = existing.user().getEmail();
         int tokenVersionBefore = existing.user().getTokenVersion();
 
-        UserService.Member m = users.update(principal, id, firmId, req);
+        UserService.Member m = users.update(principal, id, firmId, membershipId, req);
         User u = m.user();
         // The edit ended the user's sessions (role or branch changed). If that user is the caller,
         // which only ROOT editing themselves can reach, give this browser a fresh session rather
@@ -150,12 +155,13 @@ public class UserController {
 
     /** Off-boarding, like suspending: root, compliance officers and senior managers only. */
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
     public ResponseEntity<Void> delete(@AuthenticationPrincipal UserPrincipal principal,
                                        @PathVariable Long id,
-                                       @RequestParam(required = false) Long firmId) {
+                                       @RequestParam(required = false) Long firmId,
+                                       @RequestParam(required = false) Long membershipId) {
         User u = users.findById(id);
-        users.delete(principal, id, firmId);
+        users.delete(principal, id, firmId, membershipId);
         audit.record(AuditAction.USER_DELETED, "User", id, "Deleted user " + u.getEmail());
         return ResponseEntity.noContent().build();
     }

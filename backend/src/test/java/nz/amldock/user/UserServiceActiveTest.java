@@ -181,7 +181,7 @@ class UserServiceActiveTest {
 
         assertThatThrownBy(() -> service.update(amlco, 51L, null, setActive(false)))
                 .isInstanceOf(ForbiddenException.class)
-                .hasMessageContaining("can't be edited or deleted");
+                .hasMessageContaining("only be edited or deleted by a platform administrator");
     }
 
     /**
