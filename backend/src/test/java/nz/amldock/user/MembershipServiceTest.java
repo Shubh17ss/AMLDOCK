@@ -80,9 +80,9 @@ class MembershipServiceTest {
 
         service.join(u, Role.AML_COMPLIANCE_OFFICER, FIRM_B, null, false);
 
-        assertThat(service.activeIn(5L, FIRM_A)).get().extracting(FirmMembership::getRole)
+        assertThat(service.activeIn(5L, FIRM_A, null)).get().extracting(FirmMembership::getRole)
                 .isEqualTo(Role.SENIOR_MANAGER);
-        assertThat(service.activeIn(5L, FIRM_B)).get().extracting(FirmMembership::getRole)
+        assertThat(service.activeIn(5L, FIRM_B, null)).get().extracting(FirmMembership::getRole)
                 .isEqualTo(Role.AML_COMPLIANCE_OFFICER);
     }
 
@@ -114,7 +114,7 @@ class MembershipServiceTest {
 
         assertThatThrownBy(() -> service.join(u, Role.AML_COMPLIANCE_OFFICER, FIRM_B, null, false))
                 .isInstanceOf(ApiException.class)
-                .hasMessageContaining("Only compliance officers and senior managers");
+                .hasMessageContaining("Only compliance officers, support officers, senior managers and auditors");
     }
 
     /** Naming the other entity is ROOT's privilege; a firm's officer learns only that there is one. */

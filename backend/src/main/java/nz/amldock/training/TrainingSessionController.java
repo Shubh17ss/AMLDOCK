@@ -49,13 +49,13 @@ public class TrainingSessionController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public TrainingSessionDto create(@Valid @RequestBody CreateTrainingSessionRequest req) {
         return sessions.create(req);
     }
 
     @PatchMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public TrainingSessionDto update(@PathVariable Long id,
                                      @Valid @RequestBody UpdateTrainingSessionRequest req) {
         return sessions.update(id, req);
@@ -64,7 +64,7 @@ public class TrainingSessionController {
     @DeleteMapping("/{id}")
     // Mirrors Role.canDeleteRecords(), which the service re-checks. A SpEL annotation cannot call
     // the enum cleanly, so the outer gate stays a literal list — as DocumentReviewController's does.
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public ResponseEntity<Void> delete(@PathVariable Long id) {
         sessions.delete(id);
         return ResponseEntity.noContent().build();
@@ -75,7 +75,7 @@ public class TrainingSessionController {
      * the session, so it is not self-declared — staff have no write on their own row.
      */
     @PostMapping("/{id}/attendees/{userId}/completion")
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public TrainingSessionDto setAttendeeCompletion(@PathVariable Long id,
                                                     @PathVariable Long userId,
                                                     @RequestParam boolean completed) {

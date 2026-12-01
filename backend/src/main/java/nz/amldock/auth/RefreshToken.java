@@ -22,7 +22,7 @@ public class RefreshToken {
 
     /**
      * The reporting entity this session is in. Renewing keeps it there, whatever the account's home
-     * has become since. Null for ROOT and AUDIT, and for tokens older than V68.
+     * has become since. Null for ROOT, and for tokens older than V68.
      */
     @Column(name = "membership_id")
     private Long membershipId;

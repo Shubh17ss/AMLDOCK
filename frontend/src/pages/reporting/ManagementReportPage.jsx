@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Box, Button, CircularProgress, LinearProgress, Stack, Typography } from '@mui/material';
 import FileDownloadOutlinedIcon from '@mui/icons-material/FileDownloadOutlined';
 import { useAuth } from '../../auth/AuthContext.jsx';
+import { isBranchSpecialist } from '../../auth/roles.js';
 import { useDashboardScope } from '../../dashboard/DashboardScope.jsx';
 import { useCurrency } from '../../dashboard/useCurrency.js';
 import { useToast } from '../../components/ToastProvider.jsx';
@@ -67,13 +68,26 @@ export function ManagementReportPage() {
   const [branchId, setBranchId] = useState(ALL_BRANCHES);
   const [exporting, setExporting] = useState(false);
 
+  // AUDIT and FINANCE report over the branches they hold that role in within this entity — their
+  // seats, not the entity's every branch — and "all" means all of theirs. The server holds the same
+  // line (ManagementReportService), refusing any other branch.
+  const specialist = isBranchSpecialist(user?.role);
+  const reportBranches = useMemo(() => {
+    if (!specialist) return branchOptions;
+    const mine = (user?.memberships ?? [])
+      .filter((m) => m.realEstateFirmId === firm?.id && m.role === user.role && m.firmBranchId != null);
+    return mine.map((m) => branchOptions.find((b) => b.id === m.firmBranchId)
+      ?? { id: m.firmBranchId, name: m.firmBranchName });
+  }, [specialist, user, firm?.id, branchOptions]);
+  const allLabel = specialist ? 'All my branches' : 'All branches';
+
   // Another entity has other branches: start again from the whole firm.
   useEffect(() => { setBranchId(ALL_BRANCHES); }, [firm?.id]);
 
   const win = useMemo(() => resolveWindow(preset, custom), [preset, custom]);
   const branch = branchId === ALL_BRANCHES
     ? null
-    : (branchOptions.find((b) => String(b.id) === branchId) ?? null);
+    : (reportBranches.find((b) => String(b.id) === branchId) ?? null);
   const params = win && firm?.id
     ? { firmId: firm.id, branchId: branch?.id, from: win.from, to: win.to, tz }
     : null;
@@ -93,7 +107,7 @@ export function ManagementReportPage() {
 
   const generating = queries.some((q) => q.isFetching);
   const complete = queries.every((q) => q.data && !q.isPlaceholderData);
-  const branchName = branch ? branch.name : 'All branches';
+  const branchName = branch ? branch.name : allLabel;
   const windowLong = describeWindow(win);
   const windowShort = describeWindowShort(win);
 
@@ -156,7 +170,8 @@ export function ManagementReportPage() {
         onCustom={setCustom}
         branchId={branchId}
         onBranch={setBranchId}
-        branches={branchOptions}
+        branches={reportBranches}
+        allLabel={allLabel}
         status={generating && (
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
             <LinearProgress sx={{ width: 96, height: 3, borderRadius: 2 }} />

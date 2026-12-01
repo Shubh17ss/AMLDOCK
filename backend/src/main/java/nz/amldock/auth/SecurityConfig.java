@@ -70,26 +70,27 @@ public class SecurityConfig {
                         // AuditReadOnlyFilter — not these matchers — is what stops it writing.
                         .requestMatchers("/api/compliance-documents", "/api/compliance-documents/**",
                                 "/api/document-reviews", "/api/document-reviews/**")
-                        .hasAnyRole("ROOT", "AML_COMPLIANCE_OFFICER", "SENIOR_MANAGER", "AUDIT")
+                        .hasAnyRole("ROOT", "AML_COMPLIANCE_OFFICER", "AML_SUPPORT_OFFICER", "SENIOR_MANAGER", "AUDIT")
                         // Reporting > International Fund Transaction Register — the one section
                         // FINANCE works in.
                         .requestMatchers("/api/international-fund-transactions",
                                 "/api/international-fund-transactions/**")
-                        .hasAnyRole("ROOT", "AML_COMPLIANCE_OFFICER", "SENIOR_MANAGER", "AUDIT", "FINANCE")
-                        // Reporting > Management Reports — firm-level reading of deals, owners and
-                        // training, so no FINANCE and no branch staff.
+                        .hasAnyRole("ROOT", "AML_COMPLIANCE_OFFICER", "AML_SUPPORT_OFFICER", "SENIOR_MANAGER", "AUDIT", "FINANCE")
+                        // Reporting > Management Reports — firm-level staff over their firm; AUDIT and
+                        // FINANCE over the branches they hold seats in (ManagementReportService).
+                        // No branch line staff.
                         .requestMatchers("/api/reports", "/api/reports/**")
-                        .hasAnyRole("ROOT", "AML_COMPLIANCE_OFFICER", "SENIOR_MANAGER", "AUDIT")
+                        .hasAnyRole("ROOT", "AML_COMPLIANCE_OFFICER", "AML_SUPPORT_OFFICER", "SENIOR_MANAGER", "AUDIT", "FINANCE")
                         // Reporting > Suspicious Activity Register — deliberately no FINANCE.
                         .requestMatchers("/api/suspicious-activities",
                                 "/api/suspicious-activities/**")
-                        .hasAnyRole("ROOT", "AML_COMPLIANCE_OFFICER", "SENIOR_MANAGER", "AUDIT")
+                        .hasAnyRole("ROOT", "AML_COMPLIANCE_OFFICER", "AML_SUPPORT_OFFICER", "SENIOR_MANAGER", "AUDIT")
                         // AML Training > Providers. Sessions are deliberately NOT listed here:
                         // branch staff need to read their own assignments and mark them
                         // complete, so those endpoints are gated per method instead.
                         .requestMatchers("/api/training-providers",
                                 "/api/training-providers/**")
-                        .hasAnyRole("ROOT", "AML_COMPLIANCE_OFFICER", "SENIOR_MANAGER", "AUDIT")
+                        .hasAnyRole("ROOT", "AML_COMPLIANCE_OFFICER", "AML_SUPPORT_OFFICER", "SENIOR_MANAGER", "AUDIT")
                         .anyRequest().authenticated()
                 )
                 // Throttle the public sign-in endpoints before anything else touches the request.

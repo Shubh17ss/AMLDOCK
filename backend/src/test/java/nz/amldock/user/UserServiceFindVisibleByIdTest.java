@@ -86,11 +86,15 @@ class UserServiceFindVisibleByIdTest {
     }
 
     @Test
-    void rootAndAuditReadAnyone() {
+    void rootReadsAnyone() {
         assertThat(service.findVisibleById(actor(Role.ROOT, null, null), AGENT_B20, null).user().getId())
                 .isEqualTo(AGENT_B20);
-        assertThat(service.findVisibleById(actor(Role.AUDIT, null, null), AGENT_A10, null).user().getId())
-                .isEqualTo(AGENT_A10);
+    }
+
+    /** Settings › Users is not an auditor's: it manages only its own settings. */
+    @Test
+    void anAuditorReadsNobodyThroughThisEndpoint() {
+        assertHidden(actor(Role.AUDIT, FIRM_A, BRANCH_10), AGENT_A10);
     }
 
     @Test

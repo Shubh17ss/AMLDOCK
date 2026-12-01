@@ -33,13 +33,13 @@ public class DocumentReviewController {
     }
 
     @PutMapping
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public DocumentReviewDto setReviewDate(@Valid @RequestBody SetReviewDateRequest req) {
         return reviews.setReviewDate(req);
     }
 
     @PostMapping("/complete")
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public DocumentReviewDto markComplete(@Valid @RequestBody CompleteReviewRequest req) {
         return reviews.markComplete(req);
     }

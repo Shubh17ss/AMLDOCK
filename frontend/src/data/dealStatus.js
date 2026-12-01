@@ -72,7 +72,7 @@ export const isEditable = (s) => s === 'NEW';
 const REVIEWER_EDITABLE = ['NEW', 'REVIEW', 'ON_HOLD'];
 
 export const canEditContent = (status, role) =>
-  (role === 'AML_COMPLIANCE_OFFICER' || role === 'SENIOR_MANAGER')
+  (role === 'AML_COMPLIANCE_OFFICER' || role === 'AML_SUPPORT_OFFICER' || role === 'SENIOR_MANAGER')
     ? REVIEWER_EDITABLE.includes(status)
     : isEditable(status);
 
@@ -85,7 +85,7 @@ export const canEditContent = (status, role) =>
  */
 export const canUploadDocuments = (status, role) => {
   if (role === 'AGENT' || role === 'AGENT_PA') return isEditable(status);
-  if (['ADMIN', 'SALES_MANAGER', 'AML_COMPLIANCE_OFFICER', 'SENIOR_MANAGER'].includes(role)) {
+  if (['ADMIN', 'SALES_MANAGER', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER'].includes(role)) {
     return REVIEWER_EDITABLE.includes(status);
   }
   return false;

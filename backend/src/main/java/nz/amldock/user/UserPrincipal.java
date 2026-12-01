@@ -22,6 +22,23 @@ public record UserPrincipal(
                 u.getRealEstateFirmId(), u.getFirmBranchId(), u.isActive());
     }
 
+    /**
+     * The branch a register request acts on. The branch specialists (AUDIT, FINANCE) are held to
+     * their session's branch whatever was asked for; everyone else's request stands, to be checked
+     * against their firm as before.
+     */
+    public Long pinBranch(Long requestedBranchId) {
+        return role.isBranchSpecialist() ? firmBranchId : requestedBranchId;
+    }
+
+    /**
+     * Whether a record tagged with {@code recordBranchId} is within reach. Firm-wide records (no
+     * branch) are; a branch specialist reaches no other branch's.
+     */
+    public boolean reachesBranch(Long recordBranchId) {
+        return !role.isBranchSpecialist() || recordBranchId == null || recordBranchId.equals(firmBranchId);
+    }
+
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
         return List.of(new SimpleGrantedAuthority("ROLE_" + role.name()));

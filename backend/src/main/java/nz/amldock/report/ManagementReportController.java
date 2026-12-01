@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/reports/management")
-@PreAuthorize("hasAnyRole('ROOT','AUDIT','AML_COMPLIANCE_OFFICER','SENIOR_MANAGER')")
+@PreAuthorize("hasAnyRole('ROOT','AUDIT','FINANCE','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
 public class ManagementReportController {
 
     private final ManagementReportService reports;

@@ -11,12 +11,14 @@ import nz.amldock.report.dto.OwnerTypeReportDto;
 import nz.amldock.report.dto.PropertyTypeReportDto;
 import nz.amldock.report.dto.ReportOverviewDto;
 import nz.amldock.report.dto.TrainingReportDto;
+import nz.amldock.user.MembershipService;
 import nz.amldock.user.UserPrincipal;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.ZoneId;
+import java.util.Set;
 
 /**
  * Reporting › Management Reports: one firm's (or one branch's) deals, owners and training,
@@ -26,8 +28,14 @@ import java.time.ZoneId;
  * is still being counted, and a slow section holds up only itself. Every request resolves and
  * checks its scope the same way, here, before any query runs.
  *
- * <p>Firm-level reading only: compliance officers and senior managers for their own firm, ROOT and
- * AUDIT for whichever firm they name. FINANCE does not get the report, nor do branch staff.
+ * <p>Who reads it, and over what:
+ * <ul>
+ *   <li>ROOT: whichever firm it names;</li>
+ *   <li>compliance and support officers, senior managers: their own firm, or one branch of it;</li>
+ *   <li>AUDIT and FINANCE: their session's firm, over every branch they hold that role in there,
+ *       or one of those branches.</li>
+ * </ul>
+ * Branch line staff do not get it.
  */
 @Service
 public class ManagementReportService {
@@ -35,12 +43,14 @@ public class ManagementReportService {
     private final ManagementReportQuery query;
     private final RealEstateFirmRepository firms;
     private final FirmBranchRepository branches;
+    private final MembershipService memberships;
 
     public ManagementReportService(ManagementReportQuery query, RealEstateFirmRepository firms,
-                                   FirmBranchRepository branches) {
+                                   FirmBranchRepository branches, MembershipService memberships) {
         this.query = query;
         this.firms = firms;
         this.branches = branches;
+        this.memberships = memberships;
     }
 
     @Transactional(readOnly = true)
@@ -73,30 +83,53 @@ public class ManagementReportService {
         // narrows the others in ways that do not suit a firm report (an agent to their own deals,
         // a sales manager to their branch), and a widened controller list should fail closed.
         switch (actor.role()) {
-            case ROOT, AUDIT, AML_COMPLIANCE_OFFICER, SENIOR_MANAGER -> { }
+            case ROOT, AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER, SENIOR_MANAGER, AUDIT, FINANCE -> { }
             default -> throw new ForbiddenException("The management report is not available to your role");
         }
 
-        // Pins the firm for officers and managers; ROOT and AUDIT keep the firm they asked for.
-        DealScope deals = DealScope.forActor(actor, params.firmId(), params.branchId());
-        Long firmId = deals.firmId();
+        Long firmId;
+        Set<Long> branchIds;
+        if (actor.role().isBranchSpecialist()) {
+            // Their session's firm, over the branches they hold this role in there. The request's
+            // firm is ignored, as it is for every firm-pinned role; a branch outside their seats is
+            // refused rather than quietly widened or emptied.
+            firmId = actor.realEstateFirmId();
+            Set<Long> mine = firmId == null ? Set.of()
+                    : memberships.activeBranches(actor.id(), firmId, actor.role());
+            if (mine.isEmpty()) {
+                throw new ForbiddenException("You have no active branch in this reporting entity");
+            }
+            if (params.branchId() != null && !mine.contains(params.branchId())) {
+                throw new ForbiddenException("That branch is not one of yours");
+            }
+            branchIds = params.branchId() != null ? Set.of(params.branchId()) : mine;
+        } else {
+            // Pins the firm for officers and managers; ROOT keeps the firm it asked for.
+            DealScope asked = DealScope.forActor(actor, params.firmId(), params.branchId());
+            firmId = asked.firmId();
+            branchIds = asked.branchId() == null ? null : Set.of(asked.branchId());
+        }
         if (firmId == null) {
             throw new BadRequestException("Choose a reporting entity to report on");
         }
-        RealEstateFirm firm = firms.findById(firmId)
+        final Long reportFirm = firmId;
+        RealEstateFirm firm = firms.findById(reportFirm)
                 .orElseThrow(() -> new NotFoundException("Reporting entity not found"));
         // The deal queries would merely come back empty for another firm's branch, but the owner and
         // training queries filter on the firm and the branch separately, so it is checked once here.
-        if (deals.branchId() != null) {
-            branches.findById(deals.branchId())
-                    .filter(b -> firmId.equals(b.getRealEstateFirmId()))
-                    .orElseThrow(() -> new NotFoundException("Branch not found"));
+        if (branchIds != null) {
+            for (Long branchId : branchIds) {
+                branches.findById(branchId)
+                        .filter(b -> reportFirm.equals(b.getRealEstateFirmId()))
+                        .orElseThrow(() -> new NotFoundException("Branch not found"));
+            }
         }
+        DealScope deals = new DealScope(null, reportFirm, null);
 
         ReportWindow window = ReportWindow.parse(params.from(), params.to(), params.tz(),
                 defaultZone(firm.getCountry()));
         query.limitStatementTime();
-        return new ReportScope(deals, firmId, deals.branchId(), window);
+        return new ReportScope(deals, reportFirm, branchIds, window);
     }
 
     /** Where a firm's day starts when the client does not say. NZ and AU are the only countries. */

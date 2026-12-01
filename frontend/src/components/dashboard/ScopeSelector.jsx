@@ -61,10 +61,13 @@ export function ScopeSelector({ stacked = false }) {
     return () => { alive.current = false; };
   }, []);
   const switchToEntity = async (m) => {
+    if (!m) return;   // the seat the session is already in
     setEntitySwitch({ phase: 'switching', branchName: m.realEstateFirmName });
     try {
       await switchEntity(m.id);
-      selectScope({ id: m.realEstateFirmId, name: m.realEstateFirmName, country: m.country }, null);
+      // A branch seat brings its branch; a firm-level seat leaves it to be chosen in the new entity.
+      selectScope({ id: m.realEstateFirmId, name: m.realEstateFirmName, country: m.country },
+        m.firmBranchId ? { id: m.firmBranchId, name: m.firmBranchName } : null);
       navigate(DASHBOARD_PATH, { replace: true });
       if (alive.current) setEntitySwitch({ phase: 'done', branchName: m.realEstateFirmName });
     } catch (e) {
@@ -80,7 +83,7 @@ export function ScopeSelector({ stacked = false }) {
   };
 
   const showsEntity = isRoot || multiEntity;
-  const canChange = isRoot || branchSelectable;
+  const canChange = isRoot || branchSelectable || multiEntity;
   const Icon = showsEntity ? BusinessRoundedIcon : StorefrontRoundedIcon;
   const primary = showsEntity ? (firm?.name ?? 'Choose reporting entity') : (branch?.name ?? 'Choose branch');
   const secondary = showsEntity ? (branch?.name ?? 'Choose branch') : 'Branch';

@@ -13,6 +13,7 @@ import { listBranches } from '../../api/firms.js';
 import { useDashboardScope } from '../../dashboard/DashboardScope.jsx';
 import { flagClass } from '../../data/countries.js';
 import { roleLabel } from '../../auth/roles.js';
+import { useAuth } from '../../auth/AuthContext.jsx';
 import { tokens, fonts } from '../../theme/theme.js';
 
 const norm = (s) => (s ?? '').toLowerCase();
@@ -28,16 +29,17 @@ const HEADER_SX = {
 };
 
 /**
- * Centred picker behind ScopeSelector. ROOT and AUDIT get every active entity with its branches
- * beneath it; an officer serving several entities gets theirs, the current one with its branches
- * and the others to switch into; everyone else gets their own entity's branches only, with no
- * entity shown. A search at the top narrows the list by name.
+ * Centred picker behind ScopeSelector. ROOT gets every active entity with its branches beneath it;
+ * an officer serving several entities gets theirs, the current one with its branches and the
+ * others to switch into; someone seated in several branches (of one entity, or an auditor's across
+ * entities) gets those seats to switch between; everyone else gets their own entity's branches
+ * only, with no entity shown. A search at the top narrows the list by name.
  *
  * It only reports the pick — `onPick(firm, branch)`, firm null for non-ROOT, or
  * `onPickEntity(membership)` to move to another entity — and closes. Applying it is ScopeSelector's.
  */
 export function ScopePickerDialog({ open, onClose, onPick, onPickEntity }) {
-  const { isRoot, multiEntity, firm, branch } = useDashboardScope();
+  const { isRoot, multiEntity, branchLevel, firm, branch } = useDashboardScope();
   const showsEntity = isRoot || multiEntity;
   const [search, setSearch] = useState('');
 
@@ -99,7 +101,10 @@ export function ScopePickerDialog({ open, onClose, onPick, onPickEntity }) {
         {isRoot && (
           <EntityList query={norm(search.trim())} onPick={(f, b) => { onClose(); onPick(f, b); }} open={open} />
         )}
-        {!isRoot && multiEntity && (
+        {!isRoot && multiEntity && branchLevel && (
+          <SeatList query={norm(search.trim())} onPickEntity={(m) => { onClose(); onPickEntity(m); }} />
+        )}
+        {!isRoot && multiEntity && !branchLevel && (
           <MembershipList
             query={norm(search.trim())}
             onPick={(b) => { onClose(); onPick(null, b); }}
@@ -175,6 +180,50 @@ function EntityList({ query, onPick, open }) {
                 onClick={() => onPick(f, b)}
               />
             ))}
+          </List>
+        </li>
+      ))}
+    </List>
+  );
+}
+
+/**
+ * Someone seated in several branches: each seat — entity, branch and role — grouped by entity.
+ * The session is in one seat; picking another re-issues the session for it, since the server
+ * authorises by the session's branch.
+ */
+function SeatList({ query, onPickEntity }) {
+  const { user } = useAuth();
+  const { memberships } = useDashboardScope();
+  const rows = memberships.filter((m) => !query
+    || norm(m.realEstateFirmName).includes(query) || norm(m.firmBranchName).includes(query));
+  if (rows.length === 0) return <Empty text="No matches" />;
+
+  const byFirm = [];
+  for (const m of rows) {
+    let g = byFirm.find((x) => x.firmId === m.realEstateFirmId);
+    if (!g) byFirm.push(g = { firmId: m.realEstateFirmId, name: m.realEstateFirmName, country: m.country, seats: [] });
+    g.seats.push(m);
+  }
+
+  return (
+    <List disablePadding>
+      {byFirm.map((g) => (
+        <li key={g.firmId}>
+          <List disablePadding>
+            <EntityHeader name={g.name} country={g.country} />
+            {g.seats.map((m) => {
+              const current = m.id === user?.activeMembershipId;
+              return (
+                <BranchRow
+                  key={m.id}
+                  name={`${m.firmBranchName ?? 'Whole entity'} · ${roleLabel(m.role)}`}
+                  inactive={m.readOnly}
+                  selected={current}
+                  onClick={() => (current ? onPickEntity(null) : onPickEntity(m))}
+                />
+              );
+            })}
           </List>
         </li>
       ))}

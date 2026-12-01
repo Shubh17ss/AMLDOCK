@@ -10,18 +10,28 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Which reporting entities an account belongs to, and in what role. See FirmMembership and
  * V68__firm_membership.sql.
  *
- * <p>The one rule: an account may be active in several entities only if it is firm-level staff
- * (compliance officer or senior manager) in every one of them. Anyone else is active in at most
- * one, and has to be switched off there before they can be added anywhere else. The old row stays,
- * inactive, so the deals and the audit trail they left in that entity still name the same person.
+ * <p>A membership is a <em>seat</em>: the firm-level seat (branch null) or one branch's seat. An
+ * account holds at most one row per seat (V74), each with its own role.
+ *
+ * <p>The rules:
+ * <ul>
+ *   <li>Within one entity an account is either firm-level staff (one firm seat) or holds branch
+ *       seats — as many branches as it is added to — never both.</li>
+ *   <li>Across entities, an account may be active in several only if every role it holds
+ *       {@link Role#mayServeSeveralFirms() may}: firm-level staff and auditors. Anyone else has to
+ *       be switched off in one entity before they can be added to another. The old row stays,
+ *       inactive, so the deals and the audit trail they left there still name the same person.</li>
+ * </ul>
  *
  * <p>Also keeps the account row in step with its memberships ({@link #syncAccount}): app_user's
  * role, firm and branch name the home membership, and its {@code is_active} means "active
@@ -51,22 +61,49 @@ public class MembershipService {
         return memberships.findByUserIdAndActiveTrueOrderByIdAsc(userId);
     }
 
+    /** Every row of the account in this entity, oldest first. */
     @Transactional(readOnly = true)
-    public Optional<FirmMembership> in(Long userId, Long firmId) {
-        if (firmId == null) return Optional.empty();
-        return memberships.findByUserIdAndRealEstateFirmId(userId, firmId);
+    public List<FirmMembership> in(Long userId, Long firmId) {
+        if (firmId == null) return List.of();
+        return memberships.findByUserIdAndRealEstateFirmIdOrderByIdAsc(userId, firmId);
     }
 
+    /** The row at exactly this seat: the firm seat when {@code branchId} is null. */
     @Transactional(readOnly = true)
-    public Optional<FirmMembership> activeIn(Long userId, Long firmId) {
-        return in(userId, firmId).filter(FirmMembership::isActive);
+    public Optional<FirmMembership> seat(Long userId, Long firmId, Long branchId) {
+        if (firmId == null) return Optional.empty();
+        return memberships.findSeat(userId, firmId, branchId);
+    }
+
+    /**
+     * The account's active row in this entity, preferring the seat at {@code branchId}: what a
+     * renewed session in this entity should hold.
+     */
+    @Transactional(readOnly = true)
+    public Optional<FirmMembership> activeIn(Long userId, Long firmId, Long branchId) {
+        List<FirmMembership> active = in(userId, firmId).stream().filter(FirmMembership::isActive).toList();
+        return active.stream().filter(m -> Objects.equals(m.getFirmBranchId(), branchId)).findFirst()
+                .or(() -> active.stream().findFirst());
+    }
+
+    /**
+     * The branches of {@code firmId} the account is active in as {@code role}: the reach of a
+     * branch specialist (FINANCE, AUDIT) across its seats, e.g. for the management report.
+     */
+    @Transactional(readOnly = true)
+    public Set<Long> activeBranches(Long userId, Long firmId, Role role) {
+        Set<Long> out = new LinkedHashSet<>();
+        for (FirmMembership m : in(userId, firmId)) {
+            if (m.isActive() && m.getRole() == role && m.getFirmBranchId() != null) out.add(m.getFirmBranchId());
+        }
+        return out;
     }
 
     /**
      * The membership a new session for this account starts in: its home, or failing that its
      * first active one — preferring, either way, an entity that is itself still active, so an
-     * officer serving two entities isn't dropped into the read-only one. Empty for ROOT and
-     * AUDIT, and for an account active nowhere.
+     * officer serving two entities isn't dropped into the read-only one. Empty for ROOT, and
+     * for an account active nowhere.
      */
     @Transactional(readOnly = true)
     public Optional<FirmMembership> sessionStart(User u) {
@@ -98,20 +135,22 @@ public class MembershipService {
     @Transactional
     public Joined join(User u, Role role, Long firmId, Long branchId, boolean revealEntity) {
         users.findByIdForUpdate(u.getId());
-        FirmMembership m = memberships.findByUserIdAndRealEstateFirmId(u.getId(), firmId).orElse(null);
+        Long seatBranch = role.requiresBranch() ? branchId : null;
+        FirmMembership m = memberships.findSeat(u.getId(), firmId, seatBranch).orElse(null);
         boolean existed = m != null;
         if (existed && m.isActive()) {
-            throw new ApiException(HttpStatus.CONFLICT,
-                    u.getEmail() + " is already a member of this reporting entity");
+            throw new ApiException(HttpStatus.CONFLICT, u.getEmail() + (seatBranch == null
+                    ? " is already a member of this reporting entity"
+                    : " is already a member of this branch"));
         }
-        assertMayBeActive(u, firmId, role, revealEntity);
+        assertMayBeActive(u, firmId, role, existed ? m.getId() : null, revealEntity);
         if (!existed) {
             m = new FirmMembership();
             m.setUserId(u.getId());
             m.setRealEstateFirmId(firmId);
         }
         m.setRole(role);
-        m.setFirmBranchId(branchId);
+        m.setFirmBranchId(seatBranch);
         m.setActive(true);
         memberships.save(m);
         syncAccount(u);
@@ -123,7 +162,7 @@ public class MembershipService {
     public void setActive(User u, FirmMembership m, boolean active, boolean revealEntity) {
         users.findByIdForUpdate(u.getId());
         if (active && !m.isActive()) {
-            assertMayBeActive(u, m.getRealEstateFirmId(), m.getRole(), revealEntity);
+            assertMayBeActive(u, m.getRealEstateFirmId(), m.getRole(), m.getId(), revealEntity);
         }
         m.setActive(active);
         memberships.save(m);
@@ -137,9 +176,19 @@ public class MembershipService {
     @Transactional
     public void change(User u, FirmMembership m, Role role, Long branchId, boolean revealEntity) {
         users.findByIdForUpdate(u.getId());
-        if (m.isActive() && role != m.getRole()) {
-            assertMayBeActive(u, m.getRealEstateFirmId(), role, revealEntity);
+        Long seatBranch = role.requiresBranch() ? branchId : null;
+        if (!Objects.equals(seatBranch, m.getFirmBranchId())) {
+            memberships.findSeat(u.getId(), m.getRealEstateFirmId(), seatBranch)
+                    .filter(other -> !other.getId().equals(m.getId()))
+                    .ifPresent(other -> {
+                        throw new ApiException(HttpStatus.CONFLICT, u.getEmail()
+                                + " already has a membership there — change or remove that one instead");
+                    });
         }
+        if (m.isActive() && role != m.getRole()) {
+            assertMayBeActive(u, m.getRealEstateFirmId(), role, m.getId(), revealEntity);
+        }
+        branchId = seatBranch;
         m.setRole(role);
         m.setFirmBranchId(branchId);
         memberships.save(m);
@@ -163,14 +212,20 @@ public class MembershipService {
         List<FirmMembership> active = memberships.findByUserIdAndActiveTrueOrderByIdAsc(u.getId());
         if (active.isEmpty()) {
             u.setActive(false);
-            memberships.findByUserIdAndRealEstateFirmId(u.getId(), u.getRealEstateFirmId())
+            List<FirmMembership> here = in(u.getId(), u.getRealEstateFirmId());
+            here.stream().filter(m -> Objects.equals(m.getFirmBranchId(), u.getFirmBranchId())).findFirst()
+                    .or(() -> here.stream().findFirst())
                     .ifPresent(m -> copyToAccount(u, m));
             return;
         }
         u.setActive(true);
         FirmMembership home = active.stream()
-                .filter(m -> m.getRealEstateFirmId().equals(u.getRealEstateFirmId()))
+                .filter(m -> m.getRealEstateFirmId().equals(u.getRealEstateFirmId())
+                        && Objects.equals(m.getFirmBranchId(), u.getFirmBranchId()))
                 .findFirst()
+                .or(() -> active.stream()
+                        .filter(m -> m.getRealEstateFirmId().equals(u.getRealEstateFirmId()))
+                        .findFirst())
                 .orElse(active.get(0));
         copyToAccount(u, home);
     }
@@ -210,7 +265,7 @@ public class MembershipService {
             if (m.isActive() || m.getDeactivationSource() != source) continue;
             User u = users.findByIdForUpdate(m.getUserId())
                     .orElseThrow(() -> new NotFoundException("User " + m.getUserId() + " not found"));
-            if (blockingMembership(u, m.getRealEstateFirmId(), m.getRole()).isPresent()) continue;
+            if (blockingMembership(u, m.getRealEstateFirmId(), m.getRole(), m.getId()).isPresent()) continue;
             m.activate();
             memberships.save(m);
             syncAccount(u);
@@ -221,34 +276,46 @@ public class MembershipService {
 
     /* ---------- the rule ---------- */
 
-    /** The active membership elsewhere that stops one in {@code firmId} as {@code role}, if any. */
-    private Optional<FirmMembership> blockingMembership(User u, Long firmId, Role role) {
+    /**
+     * The active membership that stops one in {@code firmId} as {@code role}, if any. {@code selfId}
+     * is the row being switched on or changed, which never blocks itself.
+     */
+    private Optional<FirmMembership> blockingMembership(User u, Long firmId, Role role, Long selfId) {
         List<FirmMembership> others = memberships.findByUserIdAndActiveTrueOrderByIdAsc(u.getId())
                 .stream()
-                .filter(o -> !o.getRealEstateFirmId().equals(firmId))
+                .filter(o -> selfId == null || !o.getId().equals(selfId))
                 .toList();
-        if (others.isEmpty()) return Optional.empty();
-        if (role.isFirmLevel() && others.stream().allMatch(o -> o.getRole().isFirmLevel())) {
-            return Optional.empty();
-        }
-        return Optional.of(others.stream()
-                .filter(o -> !role.isFirmLevel() || !o.getRole().isFirmLevel())
-                .findFirst()
-                .orElse(others.get(0)));
+        // Same entity: firm-level staff hold the one firm seat; branch seats may be many, but the
+        // two kinds never mix.
+        Optional<FirmMembership> mixed = others.stream()
+                .filter(o -> o.getRealEstateFirmId().equals(firmId))
+                .filter(o -> o.getRole().isFirmLevel() != role.isFirmLevel())
+                .findFirst();
+        if (mixed.isPresent()) return mixed;
+        // Other entities: allowed only when this role and every role held elsewhere may span them.
+        return others.stream()
+                .filter(o -> !o.getRealEstateFirmId().equals(firmId))
+                .filter(o -> !role.mayServeSeveralFirms() || !o.getRole().mayServeSeveralFirms())
+                .findFirst();
     }
 
-    private void assertMayBeActive(User u, Long firmId, Role role, boolean revealEntity) {
-        Optional<FirmMembership> found = blockingMembership(u, firmId, role);
+    private void assertMayBeActive(User u, Long firmId, Role role, Long selfId, boolean revealEntity) {
+        Optional<FirmMembership> found = blockingMembership(u, firmId, role, selfId);
         if (found.isEmpty()) return;
         FirmMembership blocking = found.get();
+        if (blocking.getRealEstateFirmId().equals(firmId)) {
+            throw new ApiException(HttpStatus.CONFLICT, u.getEmail() + " is already active here as "
+                    + blocking.getRole() + ". A firm-wide role and a branch role can't be held in the"
+                    + " same reporting entity — remove that one first.");
+        }
         String where = revealEntity
                 ? firms.findById(blocking.getRealEstateFirmId()).map(RealEstateFirm::getName)
                         .orElse("another reporting entity")
                 : "another reporting entity";
-        String why = role.isFirmLevel()
+        String why = role.mayServeSeveralFirms()
                 ? u.getEmail() + " is active as " + blocking.getRole() + " in " + where
-                        + ". Only compliance officers and senior managers can belong to more than one"
-                        + " reporting entity — deactivate them there first."
+                        + ". Only compliance officers, support officers, senior managers and auditors"
+                        + " can belong to more than one reporting entity — deactivate them there first."
                 : u.getEmail() + " is active in " + where
                         + ". Deactivate them there before adding them here.";
         throw new ApiException(HttpStatus.CONFLICT, why);

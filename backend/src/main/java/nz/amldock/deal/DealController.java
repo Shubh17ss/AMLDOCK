@@ -51,11 +51,11 @@ public class DealController {
      * deal on the broker's behalf rather than bounce it back over a typo.
      */
     private static final String EDITOR_ROLES =
-            "hasAnyRole('AGENT','AGENT_PA','ADMIN','AML_COMPLIANCE_OFFICER','SENIOR_MANAGER')";
+            "hasAnyRole('AGENT','AGENT_PA','ADMIN','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')";
 
     /** Firm-level reviewers. A deal is not assigned to one of them — any will do. */
     private static final String REVIEWER_ROLES =
-            "hasAnyRole('AML_COMPLIANCE_OFFICER','SENIOR_MANAGER')";
+            "hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')";
 
     private final DealService deals;
     private final DealListService dealList;
@@ -106,7 +106,7 @@ public class DealController {
      */
     @PostMapping
     @PreAuthorize("hasAnyRole('AGENT','AGENT_PA','ADMIN','SALES_MANAGER',"
-            + "'AML_COMPLIANCE_OFFICER','SENIOR_MANAGER')")
+            + "'AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
     public DealDto create(@Valid @RequestBody CreateDealRequest req) {
         Deal d = deals.create(req);
         audit.record(AuditAction.DEAL_CREATED, "Deal", d.getId(),
@@ -142,7 +142,7 @@ public class DealController {
      * gets as far as asking.
      */
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AGENT','AGENT_PA','ADMIN')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','AGENT','AGENT_PA','ADMIN')")
     public ResponseEntity<Void> delete(@DealRef("id") Long id) {
         deals.delete(id);
         return ResponseEntity.noContent().build();

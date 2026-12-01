@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../auth/AuthContext.jsx';
-import { isBranchLevel, requiresFirm, seesAllFirms } from '../auth/roles.js';
+import { requiresBranch, requiresFirm, seesAllFirms } from '../auth/roles.js';
 import { getFirm, listFirms, listBranches } from '../api/firms.js';
 import { readSavedScope, writeSavedScope } from './scopeStorage.js';
 
@@ -57,11 +57,11 @@ export function DashboardScopeProvider({ children }) {
   const [firm, setFirm] = useState(saved.firm);
   const [branch, setBranch] = useState(saved.branch);
 
-  // Role buckets. AUDIT reads every entity, so it gets ROOT's entity switcher — the read-only
-  // guarantee is enforced server-side by AuditReadOnlyFilter, not by pinning the scope.
+  // Role buckets. Branch-held roles — line staff and the AUDIT/FINANCE specialists — are pinned to
+  // their session's branch; one seated in several moves between seats by switching the session.
   const role = user?.role;
   const isRoot = seesAllFirms(role);
-  const branchLevel = isBranchLevel(role);
+  const branchLevel = requiresBranch(role);
   const firmLevel = !isRoot && !branchLevel && requiresFirm(role);
   // Derived from state, not from role alone. A branch-level user whose record names no branch has
   // nothing to pin, and the server already supports them: DealService.create's firm-level arm lets
@@ -72,10 +72,10 @@ export function DashboardScopeProvider({ children }) {
 
   const currentFirmId = isRoot ? (firm?.id ?? null) : user?.realEstateFirmId;
 
-  // The entities this account is active in. More than one only for a compliance officer or senior
-  // manager serving several; for them the entity becomes a choice too, made by switching the
-  // session (AuthContext.switchEntity) rather than by setting state here — the server authorises
-  // by the session's entity, so the scope cannot get ahead of it.
+  // The seats this account is active in: several for an officer serving several entities, or for
+  // anyone seated in several branches. Moving between them is made by switching the session
+  // (AuthContext.switchEntity) rather than by setting state here — the server authorises by the
+  // session's entity and branch, so the scope cannot get ahead of it.
   const memberships = useMemo(() => user?.memberships ?? [], [user]);
   const multiEntity = !isRoot && memberships.length > 1;
 

@@ -387,7 +387,7 @@ class ManagementReportDbTest {
     }
 
     @Test
-    void financeAndBranchStaffAreTurnedAway() {
+    void financeWithoutASeatAndBranchStaffAreTurnedAway() {
         signIn(officer, officerEmail, Role.FINANCE, firm);
         assertThatThrownBy(() -> reports.overview(window(null, null))).isInstanceOf(ForbiddenException.class);
         signIn(agent, "agent@test.invalid", Role.SALES_MANAGER, firm, branchA);

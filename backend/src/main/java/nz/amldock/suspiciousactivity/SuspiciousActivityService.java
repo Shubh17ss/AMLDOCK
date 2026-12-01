@@ -77,7 +77,7 @@ public class SuspiciousActivityService {
     public List<SuspiciousActivityDto> list(Long requestedFirmId, Long branchId) {
         UserPrincipal actor = currentPrincipal();
         Long firmId = resolveTargetFirm(actor, requestedFirmId);
-        Long resolvedBranch = resolveBranch(branchId, firmId);
+        Long resolvedBranch = resolveBranch(actor.pinBranch(branchId), firmId);
         return activities.findAllScoped(firmId, resolvedBranch).stream().map(this::toDto).toList();
     }
 
@@ -85,7 +85,7 @@ public class SuspiciousActivityService {
     public SuspiciousActivityDto create(CreateSuspiciousActivityRequest req) {
         UserPrincipal actor = currentPrincipal();
         Long firmId = resolveTargetFirm(actor, req.realEstateFirmId());
-        Long branchId = resolveBranch(req.firmBranchId(), firmId);
+        Long branchId = resolveBranch(actor.pinBranch(req.firmBranchId()), firmId);
         scope.assertWritable(firmId, branchId);
 
         SuspiciousActivity s = new SuspiciousActivity();
@@ -265,6 +265,9 @@ public class SuspiciousActivityService {
                 : actor.realEstateFirmId().equals(s.getRealEstateFirmId());
         if (!sameFirm && !actor.role().seesAllFirms()) {
             throw new ForbiddenException("This entry belongs to another firm");
+        }
+        if (!actor.reachesBranch(s.getFirmBranchId())) {
+            throw new ForbiddenException("This entry belongs to another branch");
         }
     }
 

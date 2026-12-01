@@ -320,7 +320,7 @@ public class AuthService {
         }
     }
 
-    /** A session: the account, and the membership it is in (null for ROOT and AUDIT). */
+    /** A session: the account, and the membership it is in (null for ROOT). */
     private record Session(User user, FirmMembership membership) {}
 
     /**
@@ -359,7 +359,7 @@ public class AuthService {
     public AuthResponse me(UserPrincipal principal) {
         User u = users.findById(principal.id())
                 .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "User not found"));
-        return toAuthResponse(u, sessionIn(u, principal.realEstateFirmId()));
+        return toAuthResponse(u, sessionIn(u, principal.realEstateFirmId(), principal.firmBranchId()));
     }
 
     /**
@@ -377,19 +377,19 @@ public class AuthService {
      */
     @Transactional
     public AuthResponse reissueSession(User u, UserPrincipal current, HttpServletResponse response) {
-        FirmMembership m = sessionIn(u, current.realEstateFirmId());
+        FirmMembership m = sessionIn(u, current.realEstateFirmId(), current.firmBranchId());
         issueCookies(u, m, response);
         return toAuthResponse(u, m);
     }
 
-    /** Where a new session starts: the home membership, or the first active one. Null for ROOT/AUDIT. */
+    /** Where a new session starts: the home membership, or the first active one. Null for ROOT. */
     private FirmMembership sessionStart(User u) {
         return memberships.sessionStart(u).orElse(null);
     }
 
     /** The active membership in {@code firmId}, else where a new session would start. */
-    private FirmMembership sessionIn(User u, Long firmId) {
-        return memberships.activeIn(u.getId(), firmId).orElseGet(() -> sessionStart(u));
+    private FirmMembership sessionIn(User u, Long firmId, Long branchId) {
+        return memberships.activeIn(u.getId(), firmId, branchId).orElseGet(() -> sessionStart(u));
     }
 
     @Transactional
@@ -412,7 +412,7 @@ public class AuthService {
      * Signs an access token and stores a new hashed refresh token for the user. Role, firm and
      * branch come from the membership the session is in, so every check downstream — the
      * {@code @PreAuthorize} roles, DealScope, the firm and branch guards — answers for that entity.
-     * ROOT and AUDIT have no membership and are described by their account.
+     * ROOT has no membership and is described by its account.
      */
     private TokenPair mintTokens(User u, FirmMembership m) {
         Role role = m == null ? u.getRole() : m.getRole();

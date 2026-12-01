@@ -145,9 +145,10 @@ export function AppRoutes() {
         ))}
 
         {/* Reporting › Management Reports — the firm's deals, owners and training over a window.
-            Firm-level reading: no FINANCE and no branch staff, as on the server. */}
+            Firm-level staff over their firm; AUDIT and FINANCE over the branches they hold seats
+            in; no branch line staff — as on the server. */}
         <Route path={MANAGEMENT_REPORTS_PATH} element={
-          <ProtectedRoute roles={SECTION_READ_ROLES}>
+          <ProtectedRoute roles={FINANCE_SECTION_ROLES}>
             {flat(
               <Suspense fallback={<LinearProgress sx={{ maxWidth: 240, height: 3, borderRadius: 2 }} />}>
                 <ManagementReportPage />

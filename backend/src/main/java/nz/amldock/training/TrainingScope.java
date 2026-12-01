@@ -11,6 +11,7 @@ import nz.amldock.user.UserRepository;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -72,9 +73,16 @@ final class TrainingScope {
             }
             // Judged on their membership in this record's entity, not their account's home: an
             // officer serving two entities can be assigned training in either.
-            FirmMembership m = firmId == null ? null
-                    : memberships.findByUserIdAndRealEstateFirmId(userId, firmId)
-                            .filter(FirmMembership::isActive).orElse(null);
+            // Their seat at this record's branch if they have one, else their firm-level seat, else
+            // any seat in the entity (which the branch check below then refuses).
+            List<FirmMembership> seats = firmId == null ? List.of()
+                    : memberships.findByUserIdAndRealEstateFirmIdOrderByIdAsc(userId, firmId).stream()
+                            .filter(FirmMembership::isActive).toList();
+            FirmMembership m = seats.stream()
+                    .filter(s -> branchId != null && branchId.equals(s.getFirmBranchId())).findFirst()
+                    .or(() -> seats.stream().filter(s -> s.getFirmBranchId() == null).findFirst())
+                    .or(() -> seats.stream().findFirst())
+                    .orElse(null);
             if (m == null) {
                 if (!u.getRole().isBranchLevel() && !u.getRole().isFirmLevel()) {
                     throw new BadRequestException(u.getEmail() + " cannot be assigned training");

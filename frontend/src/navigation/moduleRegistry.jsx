@@ -174,17 +174,23 @@ export const CDD_GROUP = MODULE_GROUPS.find((g) => g.slug === 'cdd');
 /**
  * Groups a role may see in the sidebar / dashboard hub.
  *
- *   ROOT / AML CO / Senior Manager → the whole workspace
- *   AUDIT                          → the whole workspace, read-only (canAccessAllModules)
- *   FINANCE                        → Reporting, narrowed to its one module
- *   everyone else                  → the CDD section
+ *   ROOT / AML CO / AML SO / Senior Manager → the whole workspace
+ *   AUDIT                                   → the whole workspace but Settings, read-only — its
+ *                                             own settings are on the Profile page
+ *   FINANCE                                 → Reporting, narrowed to its modules
+ *   everyone else                           → the CDD section
  */
 export function visibleGroupsFor(role) {
   // Item-level `roles` narrows within a visible section; applied to every branch below.
   const allowed = (g) => ({ ...g, items: g.items.filter((i) => !i.roles || i.roles.includes(role)) });
 
   // A section whose items are all role-narrowed away is not shown as an empty heading.
-  if (canAccessAllModules(role)) return MODULE_GROUPS.map(allowed).filter((g) => g.items.length > 0);
+  if (canAccessAllModules(role)) {
+    return MODULE_GROUPS
+      .filter((g) => !(role === 'AUDIT' && g.slug === 'settings'))
+      .map(allowed)
+      .filter((g) => g.items.length > 0);
+  }
   if (role === 'FINANCE') {
     return MODULE_GROUPS
       .filter((g) => g.slug === 'reporting')
@@ -193,7 +199,7 @@ export function visibleGroupsFor(role) {
   return MODULE_GROUPS.filter((g) => g.slug === 'cdd').map(allowed);
 }
 
-/** The routes FINANCE may open: the Reporting landing plus its module. */
+/** The routes FINANCE may open: the Reporting landing plus its modules. */
 export const FINANCE_PATHS = [
   MODULE_GROUPS.find((g) => g.slug === 'reporting').to,
   ...MODULE_GROUPS.find((g) => g.slug === 'reporting').items

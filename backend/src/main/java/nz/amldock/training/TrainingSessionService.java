@@ -229,7 +229,7 @@ public class TrainingSessionService {
 
     /** May write training records: create and edit sessions and courses, record attendance. */
     static boolean isTrainingManager(Role role) {
-        return role == Role.ROOT || role == Role.AML_COMPLIANCE_OFFICER || role == Role.SENIOR_MANAGER;
+        return role == Role.ROOT || role.isComplianceOfficer() || role == Role.SENIOR_MANAGER;
     }
 
     /**

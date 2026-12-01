@@ -22,7 +22,9 @@ public record UserDto(
         Long firmBranchId,
         boolean active,
         Instant createdAt,
-        boolean existingAccount
+        boolean existingAccount,
+        /** The seat this row describes; an account in several branches is listed once per branch. */
+        Long membershipId
 ) {
     public static UserDto from(UserService.Member m) {
         return from(m, false);
@@ -30,6 +32,7 @@ public record UserDto(
 
     public static UserDto from(UserService.Member m, boolean existingAccount) {
         return new UserDto(m.user().getId(), m.user().getEmail(), m.user().getFullName(), m.role(),
-                m.firmId(), m.branchId(), m.active(), m.user().getCreatedAt(), existingAccount);
+                m.firmId(), m.branchId(), m.active(), m.user().getCreatedAt(), existingAccount,
+                m.membership() == null ? null : m.membership().getId());
     }
 }

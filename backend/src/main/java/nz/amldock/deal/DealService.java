@@ -370,7 +370,7 @@ public class DealService {
         // twice is how the compliance officer's copy would later drift from the manager's.
         // Scoped to their own firm because that is exactly what DealScope lists for them — this
         // lets them delete what they can see, and nothing else.
-        if (actor.role() == Role.SENIOR_MANAGER || actor.role() == Role.AML_COMPLIANCE_OFFICER) {
+        if (actor.role() == Role.SENIOR_MANAGER || actor.role().isComplianceOfficer()) {
             Long dealFirmId = firmOf(d);
             if (dealFirmId == null || !dealFirmId.equals(actor.realEstateFirmId())) {
                 throw new ForbiddenException("You can only delete deals within your own firm");

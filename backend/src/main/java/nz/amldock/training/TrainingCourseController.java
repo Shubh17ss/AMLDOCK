@@ -57,13 +57,13 @@ public class TrainingCourseController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public TrainingCourseDto create(@Valid @RequestBody CreateTrainingCourseRequest req) {
         return courses.create(req);
     }
 
     @PatchMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public TrainingCourseDto update(@PathVariable Long id,
                                     @Valid @RequestBody UpdateTrainingCourseRequest req) {
         return courses.update(id, req);
@@ -72,7 +72,7 @@ public class TrainingCourseController {
     @DeleteMapping("/{id}")
     // Mirrors Role.canDeleteRecords(), which the service re-checks. A SpEL annotation cannot call
     // the enum cleanly, so the outer gate stays a literal list — as DocumentReviewController's does.
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public ResponseEntity<Void> delete(@PathVariable Long id) {
         courses.delete(id);
         return ResponseEntity.noContent().build();
@@ -107,14 +107,14 @@ public class TrainingCourseController {
     /* ---------- content files ---------- */
 
     @PostMapping("/{id}/files/upload-url")
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public UploadUrlResponse presignUpload(@PathVariable Long id,
                                            @Valid @RequestBody TrainingCourseFileUploadUrlRequest req) {
         return courses.presignUpload(id, req);
     }
 
     @PostMapping("/{id}/files/{fileId}/confirm")
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public TrainingCourseFileDto confirmUpload(@PathVariable Long id, @PathVariable Long fileId) {
         return courses.confirmUpload(id, fileId);
     }
@@ -126,7 +126,7 @@ public class TrainingCourseController {
     }
 
     @DeleteMapping("/{id}/files/{fileId}")
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
     public ResponseEntity<Void> deleteFile(@PathVariable Long id, @PathVariable Long fileId) {
         courses.deleteFile(id, fileId);
         return ResponseEntity.noContent().build();

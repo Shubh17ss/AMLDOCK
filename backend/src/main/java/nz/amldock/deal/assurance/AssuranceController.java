@@ -40,7 +40,7 @@ public class AssuranceController {
      * @param assurance filter on the latest version's verdict: AWAITING, ASSURED or ACTION_REQUIRED
      */
     @GetMapping("/api/assurance")
-    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','SENIOR_MANAGER','ROOT','AUDIT')")
+    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER','ROOT','AUDIT')")
     public PageResponse<AssuranceDealDto> list(@RequestParam(required = false) Long firmId,
                                                @RequestParam(required = false) Long branchId,
                                                @RequestParam(required = false) Instant from,
@@ -54,7 +54,7 @@ public class AssuranceController {
     }
 
     @PutMapping("/api/deals/{dealId}/versions/{versionNo}/assurance")
-    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
     public AssuranceVersionDto update(@DealRef Long dealId, @PathVariable Integer versionNo,
                                       @Valid @RequestBody UpdateAssuranceRequest req) {
         return assurance.update(dealId, versionNo, req);

@@ -10,7 +10,9 @@ export const ALL_BRANCHES = 'all';
  * or one branch. Both are the report's own, and leave the sidebar's scope alone.
  */
 /** @param status shown at the end of the row, e.g. that the report is being generated */
-export function ReportToolbar({ preset, onPreset, custom, onCustom, branchId, onBranch, branches, status }) {
+export function ReportToolbar({
+  preset, onPreset, custom, onCustom, branchId, onBranch, branches, status, allLabel = 'All branches',
+}) {
   const inverted = preset === CUSTOM && custom.from && custom.to && custom.from > custom.to;
 
   return (
@@ -61,7 +63,7 @@ export function ReportToolbar({ preset, onPreset, custom, onCustom, branchId, on
           onChange={(e) => onBranch(e.target.value)}
           sx={{ width: { xs: '100%', sm: 240 } }}
         >
-          <MenuItem value={ALL_BRANCHES}>All branches</MenuItem>
+          <MenuItem value={ALL_BRANCHES}>{allLabel}</MenuItem>
           {branches.map((b) => (
             <MenuItem key={b.id} value={String(b.id)}>
               {b.name}{b.active === false ? ' (deactivated)' : ''}

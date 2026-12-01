@@ -17,8 +17,8 @@ import java.time.Instant;
  * One account's place in one reporting entity: the role it holds there, its branch (branch-level
  * roles only) and whether it is switched on. See V68__firm_membership.sql.
  *
- * <p>ROOT and AUDIT have none — they belong to no entity. Everyone else has one per entity they
- * have ever been added to; which of those may be active together is {@link MembershipService}'s rule.
+ * <p>ROOT has none — it belongs to no entity. Everyone else has one per seat they have ever held:
+ * the firm-level seat of an entity, or a branch of it (V74); which of those may be active together is {@link MembershipService}'s rule.
  */
 @Entity
 @Table(name = "firm_membership")

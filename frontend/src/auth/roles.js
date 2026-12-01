@@ -4,6 +4,7 @@
 export const ROLES = [
   'ROOT',
   'AML_COMPLIANCE_OFFICER',
+  'AML_SUPPORT_OFFICER',
   'SENIOR_MANAGER',
   'SALES_MANAGER',
   'AGENT',
@@ -16,6 +17,7 @@ export const ROLES = [
 export const ROLE_LABELS = {
   ROOT: 'Platform Administrator',
   AML_COMPLIANCE_OFFICER: 'AML Compliance Officer',
+  AML_SUPPORT_OFFICER: 'AML Support Officer',
   SENIOR_MANAGER: 'Senior Manager',
   SALES_MANAGER: 'Sales Manager',
   AGENT: 'Agent',
@@ -34,6 +36,7 @@ export function roleLabel(role) {
 export const PRIVILEGE_RANK = {
   ROOT: 4,
   AML_COMPLIANCE_OFFICER: 3,
+  AML_SUPPORT_OFFICER: 3,
   SENIOR_MANAGER: 3,
   SALES_MANAGER: 2,
   // Specialists rank alongside the sales manager so ROOT and firm-level staff may appoint them.
@@ -46,11 +49,16 @@ export const PRIVILEGE_RANK = {
 };
 
 // Tier helpers (match the backend firm/branch linkage rules).
-const FIRM_LEVEL = new Set(['AML_COMPLIANCE_OFFICER', 'SENIOR_MANAGER']);
+// AML_SUPPORT_OFFICER is the compliance officer under another name: every rule naming one names both.
+const FIRM_LEVEL = new Set(['AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER']);
 const BRANCH_LEVEL = new Set(['SALES_MANAGER', 'AGENT', 'AGENT_PA', 'ADMIN']);
 
 export const isFirmLevel = (role) => FIRM_LEVEL.has(role);
 export const isBranchLevel = (role) => BRANCH_LEVEL.has(role);
+export const isComplianceOfficer = (role) =>
+  role === 'AML_COMPLIANCE_OFFICER' || role === 'AML_SUPPORT_OFFICER';
+/** AUDIT and FINANCE: held per branch, working one branch (the session's) at a time. */
+export const isBranchSpecialist = (role) => role === 'AUDIT' || role === 'FINANCE';
 
 // Mirrors Role.canCreate: strictly-lower rank, plus firm-level staff appointing firm-level
 // peers within their own reporting entity. The specialists manage nobody.
@@ -63,32 +71,55 @@ export function canCreateRole(role, target) {
 export function creatableRoles(role) {
   return ROLES.filter((target) => canCreateRole(role, target));
 }
-export const requiresFirm = (role) => FIRM_LEVEL.has(role) || BRANCH_LEVEL.has(role) || role === 'FINANCE';
-export const requiresBranch = (role) => BRANCH_LEVEL.has(role);
+export const requiresFirm = (role) => Boolean(role) && role !== 'ROOT';
+export const requiresBranch = (role) => BRANCH_LEVEL.has(role) || isBranchSpecialist(role);
+
+/**
+ * Whether `actor` may edit, suspend or remove `target` (a user row: { userId, role }). Mirrors
+ * UserService.assertCanManage, within what the server already scoped the list to:
+ *   ROOT          → anyone but another ROOT
+ *   firm-level    → their firm's members, except firm-level peers — but a senior manager may
+ *                   manage compliance and support officers
+ *   sales manager → the branch staff they can create
+ * Nobody may remove or suspend themselves; that is checked where those actions are offered.
+ */
+export function canManageMember(actor, target) {
+  if (!actor || !target) return false;
+  if (actor.role === 'ROOT') return target.role !== 'ROOT';
+  if (isFirmLevel(actor.role)) {
+    if (!isFirmLevel(target.role)) return true;
+    return actor.role === 'SENIOR_MANAGER' && isComplianceOfficer(target.role);
+  }
+  if (actor.role === 'SALES_MANAGER') return canCreateRole(actor.role, target.role);
+  return false;
+}
 
 // ── The two specialist roles ────────────────────────────────────────────────
-// Mirrors nz.amldock.user.Role. Neither is firm-level: that predicate carries meaning beyond
-// linkage (training assignability, firm-peer appointment) these roles have no part in.
+// Mirrors nz.amldock.user.Role. Both are held per branch — one account may hold them in several
+// branches (and an auditor in several entities) — but neither is line staff: isBranchLevel carries
+// meaning beyond linkage (training assignability, deal work) these roles have no part in.
 
-/** Reads every section, writes nothing. The server enforces this in AuditReadOnlyFilter. */
+/**
+ * Reads every section of its branch, writes nothing but its own settings. The server enforces
+ * this in AuditReadOnlyFilter.
+ */
 export const READ_ONLY_ROLES = ['AUDIT'];
 export const isReadOnly = (role) => READ_ONLY_ROLES.includes(role);
 /** Gate for action controls the allow-list helpers below don't already cover. */
 export const canWrite = (role) => Boolean(role) && !isReadOnly(role);
 
 /** Sees every reporting entity rather than one — a visibility question, not a write grant. */
-export const seesAllFirms = (role) => role === 'ROOT' || role === 'AUDIT';
+export const seesAllFirms = (role) => role === 'ROOT';
 
 /**
- * FINANCE sees this Reporting module and nothing else in the workspace. Management Reports was
- * once meant to be theirs too, but it reports on deals, owners and training — firm-level CDD
- * reading that finance does not do — so the server refuses it to them (SecurityConfig).
+ * FINANCE sees these Reporting modules and nothing else in the workspace: the fund register for
+ * its branch, and the management report over the branches it holds FINANCE in.
  */
-export const FINANCE_MODULE_IDS = ['intl-fund-transfers'];
+export const FINANCE_MODULE_IDS = ['management-reports', 'intl-fund-transfers'];
 
 // Privilege groups used by route guards / page checks.
 export const DEAL_AUTHOR_ROLES = ['AGENT', 'AGENT_PA', 'ADMIN'];
-export const DEAL_REVIEWER_ROLES = ['AML_COMPLIANCE_OFFICER', 'SENIOR_MANAGER'];
+export const DEAL_REVIEWER_ROLES = ['AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER'];
 // Who may *open* a deal, which is wider than who authors one and deliberately a separate list.
 // Authorship carries rights that outlive creation — editing a NEW deal, submitting it, deleting
 // your own — and a sales manager or compliance officer starting a file does not acquire those.
@@ -103,23 +134,25 @@ export const DEAL_CREATOR_ROLES = [
 // Mirrors Role.canDeleteRecords(); the server is the authority and enforces it twice, at the
 // controller and again in each service. Deleting a *deal* is a separate rule — its author may
 // delete their own — and does not read this: see canDeleteDeal below.
-export const DELETE_ROLES = ['ROOT', 'SENIOR_MANAGER', 'AML_COMPLIANCE_OFFICER'];
+export const DELETE_ROLES = ['ROOT', 'SENIOR_MANAGER', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER'];
 // Who may set a document register's review date / mark it complete.
-export const REVIEW_MANAGER_ROLES = ['ROOT', 'SENIOR_MANAGER', 'AML_COMPLIANCE_OFFICER'];
-export const USER_MANAGER_ROLES = ['ROOT', 'AML_COMPLIANCE_OFFICER', 'SENIOR_MANAGER', 'SALES_MANAGER'];
+export const REVIEW_MANAGER_ROLES = ['ROOT', 'SENIOR_MANAGER', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER'];
+export const USER_MANAGER_ROLES = [
+  'ROOT', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER', 'SALES_MANAGER',
+];
 // Settings › Users and Settings › Reporting Entities. ROOT sees the platform; firm-level staff
-// see the same screens scoped by the API to their own reporting entity. AUDIT opens them too but
-// every control inside is gated by canWrite / canManageUsers, so it only reads.
-export const SETTINGS_ROLES = ['ROOT', 'AML_COMPLIANCE_OFFICER', 'SENIOR_MANAGER', 'AUDIT'];
+// see the same screens scoped by the API to their own reporting entity. AUDIT has no Settings
+// section: its own settings (profile, notifications) are on the Profile page.
+export const SETTINGS_ROLES = ['ROOT', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER'];
 // Settings › Reporting Entities — the register of every entity, and each one's full edit. ROOT only.
 export const ENTITY_ADMIN_ROLES = ['ROOT'];
 // Settings › Reporting Entity — everyone else who could read entity and branch details, on their
-// own entity only: identity and branch count read-only, contacts and branches editable (AUDIT
-// reads only). The server holds the same lines in FirmService.update and assertVisible.
+// own entity only: identity and branch count read-only, contacts and branches editable. The server
+// holds the same lines in FirmService.update and assertVisible.
 export const REPORTING_ENTITY_ROLES = SETTINGS_ROLES.filter((r) => r !== 'ROOT');
 // Workspace › Queries. Who may ask the AMLDOCK admin team for a change to their entity's locked
 // details (AUDIT reads only, so it may not), and who works through what they ask.
-export const QUERY_RAISER_ROLES = ['AML_COMPLIANCE_OFFICER', 'SENIOR_MANAGER'];
+export const QUERY_RAISER_ROLES = ['AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER'];
 export const QUERY_ADMIN_ROLES = ['ROOT'];
 // Who can repair a dead-ended dashboard scope themselves, as opposed to merely reading the screen
 // where it is repaired. SETTINGS_ROLES opens Settings › Reporting Entities; only these three may
@@ -132,21 +165,22 @@ export const AUDIT_LOG_ROLES = ['ROOT'];
 // CDD › Assurance. Compliance's second look at its own sign-offs, so it is theirs to work; ROOT and
 // AUDIT read it, because checking that assurance is being done is what they are there for. Who may
 // actually mark a version is narrower again — isDealReviewer — and the server holds that line.
-export const ASSURANCE_ROLES = ['ROOT', 'AML_COMPLIANCE_OFFICER', 'SENIOR_MANAGER', 'AUDIT'];
+export const ASSURANCE_ROLES = [
+  'ROOT', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER', 'AUDIT',
+];
 // Settings › Notifications. Who may open the firm-wide matrix and change someone else's toggles.
-// AUDIT reads it like every other section; the switches inside are gated by canWrite, and the
-// server refuses its writes at AuditReadOnlyFilter regardless.
-export const NOTIFICATION_ADMIN_ROLES = ['ROOT', 'AML_COMPLIANCE_OFFICER', 'SENIOR_MANAGER', 'AUDIT'];
+// Not AUDIT: an auditor manages only its own, on the Profile page.
+export const NOTIFICATION_ADMIN_ROLES = ['ROOT', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER'];
 
 // ── Deal email notifications ────────────────────────────────────────────────
 // Mirrors nz.amldock.notification.NotificationEligibility — keep the two in step. Everyone else
 // manages their own toggles on the Profile page, so this is about who has any to manage.
 //
-// ROOT, AUDIT and FINANCE are excluded by judgement rather than by read scope: assertCanRead
-// forbids only FINANCE and hands ROOT and AUDIT everything. ROOT belongs to no firm, and AUDIT
-// reads the record rather than being alerted by it.
+// ROOT is excluded: it belongs to no firm. AUDIT and FINANCE may opt in for their own branches,
+// but start with everything off (NotificationDefaults).
 export const NOTIFIABLE_ROLES = [
-  'AGENT', 'AGENT_PA', 'ADMIN', 'SALES_MANAGER', 'AML_COMPLIANCE_OFFICER', 'SENIOR_MANAGER',
+  'AGENT', 'AGENT_PA', 'ADMIN', 'SALES_MANAGER', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER',
+  'SENIOR_MANAGER', 'AUDIT', 'FINANCE',
 ];
 export const canReceiveDealNotifications = (role) => NOTIFIABLE_ROLES.includes(role);
 /** Firm-level staff have no branch of their own, so they choose branch by branch. */
@@ -160,10 +194,10 @@ export const DEAL_NOTIFICATION_EVENTS = [
 
 // Roles with the full compliance workspace. Everyone else is confined to the CDD section:
 // only CDD modules are visible in the sidebar / dashboard hub and only those routes resolve.
-export const FULL_WORKSPACE_ROLES = ['ROOT', 'AML_COMPLIANCE_OFFICER', 'SENIOR_MANAGER'];
+export const FULL_WORKSPACE_ROLES = ['ROOT', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER'];
 
-// Who may reach a section at all. AUDIT sees every section (read-only); FINANCE is narrowed to
-// its one Reporting module by visibleGroupsFor, not by this list.
+// Who may reach a section at all. AUDIT sees every section but Settings (read-only); FINANCE is
+// narrowed to its Reporting modules by visibleGroupsFor, not by this list.
 export const SECTION_READ_ROLES = [...FULL_WORKSPACE_ROLES, 'AUDIT'];
 export const canAccessAllModules = (role) => SECTION_READ_ROLES.includes(role);
 /** Route guard for FINANCE_MODULE_IDS and the Reporting landing they sit under. */
@@ -185,7 +219,7 @@ export const TRAINING_VIEWER_ROLES = [...TRAINING_MANAGER_ROLES, 'AUDIT'];
 // still have their own obligations to meet. ROOT is a platform account with no firm and never
 // holds an assignment. Mirrored server-side in TrainingScope.assertAssignable.
 export const TRAINING_ASSIGNABLE_ROLES = [
-  ...BRANCH_LEVEL_ROLES, 'AML_COMPLIANCE_OFFICER', 'SENIOR_MANAGER',
+  ...BRANCH_LEVEL_ROLES, 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER',
 ];
 export const canBeAssignedTraining = (role) => TRAINING_ASSIGNABLE_ROLES.includes(role);
 
@@ -234,7 +268,7 @@ export const isBroker = (role) => BROKER_ROLES.includes(role);
  * Coarse navigation/home profile a role maps to:
  *   'agent'        → AGENT / AGENT_PA / ADMIN (author & view their own deals)
  *   'salesManager' → SALES_MANAGER (branch CDD view, creates branch users)
- *   'firmReviewer' → AML_COMPLIANCE_OFFICER / SENIOR_MANAGER (review queue, firm scope)
+ *   'firmReviewer' → AML_COMPLIANCE_OFFICER / AML_SUPPORT_OFFICER / SENIOR_MANAGER (review queue, firm scope)
  *   'root'         → ROOT (platform admin)
  */
 export function navProfileFor(role) {
@@ -257,6 +291,7 @@ export function canManageDealAccess(user, deal) {
   switch (user.role) {
     case 'ROOT':
     case 'AML_COMPLIANCE_OFFICER':
+    case 'AML_SUPPORT_OFFICER':
     case 'SENIOR_MANAGER':
       return true;
     case 'SALES_MANAGER':

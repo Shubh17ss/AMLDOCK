@@ -186,7 +186,7 @@ public class DealUserService {
     private UserPrincipal mustManage(Deal deal) {
         UserPrincipal actor = currentPrincipal();
         boolean allowed = switch (actor.role()) {
-            case ROOT, AML_COMPLIANCE_OFFICER, SENIOR_MANAGER -> true;
+            case ROOT, AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER, SENIOR_MANAGER -> true;
             case SALES_MANAGER -> deal.getFirmBranchId().equals(actor.firmBranchId());
             case AGENT, AGENT_PA, ADMIN -> actor.id().equals(deal.getCreatedByUserId());
             case AUDIT, FINANCE -> false;

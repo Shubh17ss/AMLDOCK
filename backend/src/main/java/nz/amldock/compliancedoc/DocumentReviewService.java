@@ -58,7 +58,7 @@ public class DocumentReviewService {
     public List<DocumentReviewDto> list(Long requestedFirmId, Long branchId) {
         UserPrincipal actor = currentPrincipal();
         Long firmId = resolveTargetFirm(actor, requestedFirmId);
-        Long resolvedBranch = resolveBranch(branchId, firmId);
+        Long resolvedBranch = resolveBranch(actor.pinBranch(branchId), firmId);
         LocalDate today = LocalDate.now();
 
         Map<String, DocumentReview> byModule = new HashMap<>();
@@ -77,7 +77,7 @@ public class DocumentReviewService {
     public DocumentReviewDto setReviewDate(SetReviewDateRequest req) {
         UserPrincipal actor = currentPrincipal();
         Long firmId = resolveTargetFirm(actor, req.realEstateFirmId());
-        Long branchId = resolveBranch(req.firmBranchId(), firmId);
+        Long branchId = resolveBranch(actor.pinBranch(req.firmBranchId()), firmId);
         scope.assertWritable(firmId, branchId);
 
         String moduleKey = ReviewableModules.require(req.moduleKey());
@@ -103,7 +103,7 @@ public class DocumentReviewService {
     public DocumentReviewDto markComplete(CompleteReviewRequest req) {
         UserPrincipal actor = currentPrincipal();
         Long firmId = resolveTargetFirm(actor, req.realEstateFirmId());
-        Long branchId = resolveBranch(req.firmBranchId(), firmId);
+        Long branchId = resolveBranch(actor.pinBranch(req.firmBranchId()), firmId);
         scope.assertWritable(firmId, branchId);
 
         String moduleKey = ReviewableModules.require(req.moduleKey());

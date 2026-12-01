@@ -119,8 +119,10 @@ class ManagementReportWebTest {
 
     @Test
     @WithMockUser(roles = "FINANCE")
-    void financeIsTurnedAway() throws Exception {
-        mvc.perform(get(BASE + "/overview")).andExpect(status().isForbidden());
+    void financeReads() throws Exception {
+        when(reports.owners(any())).thenReturn(new OwnerTypeReportDto(List.of(),
+                new OwnerTypeReportDto.Row(null, 0, 0)));
+        mvc.perform(get(BASE + "/owners")).andExpect(status().isOk());
     }
 
     @Test

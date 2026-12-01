@@ -97,7 +97,7 @@ class ManagementReportQuery {
                 .append(" count(*) FILTER (WHERE ").append(signedOff).append(" AND d.latest_assurance_status IS NULL) AS awaiting")
                 .append(" FROM deal d")
                 .append(" WHERE ").append(within("d.created_at", w));
-        scope.deals().appendWhere(sql, params, "d");
+        scope.appendDealWhere(sql, params, "d");
 
         ReportWindow before = w.previousYear();
         Long previousListed = before == null ? null : listedCount(scope, before);
@@ -124,7 +124,7 @@ class ManagementReportQuery {
         bindWindow(params, w);
         StringBuilder sql = new StringBuilder("SELECT count(*) FROM deal d WHERE ")
                 .append(within("d.created_at", w)).append(" AND ").append(LISTED);
-        scope.deals().appendWhere(sql, params, "d");
+        scope.appendDealWhere(sql, params, "d");
         Long n = jdbc.queryForObject(sql.toString(), params, Long.class);
         return n == null ? 0 : n;
     }
@@ -159,7 +159,7 @@ class ManagementReportQuery {
                 .append(" (SELECT sum(u.sale_price) FROM deal_sale_unit u WHERE u.deal_id = d.id))")
                 .append(" END AS price) sale")
                 .append(" WHERE TRUE");
-        scope.deals().appendWhere(sql, params, "d");
+        scope.appendDealWhere(sql, params, "d");
         sql.append(" GROUP BY GROUPING SETS ((p.property_type), ())");
 
         Map<String, PropertyTypeReportDto.Row> byType = new LinkedHashMap<>();
@@ -209,7 +209,7 @@ class ManagementReportQuery {
         MapSqlParameterSource params = new MapSqlParameterSource().addValue("firm", scope.firmId());
         bindWindow(params, w);
         StringBuilder scoped = new StringBuilder("SELECT d.id FROM deal d WHERE ").append(within("d.created_at", w));
-        scope.deals().appendWhere(scoped, params, "d");
+        scope.appendDealWhere(scoped, params, "d");
 
         String sql = "WITH scoped AS (" + scoped + "),"
                 // Each owner once: the same person or entity on several deals shares one
@@ -268,10 +268,10 @@ class ManagementReportQuery {
                 .addValue("toDate", w.to());
         bindWindow(params, w);
         if (w.from() != null) params.addValue("fromDate", w.from());
-        if (scope.branchId() != null) params.addValue("branch", scope.branchId());
+        if (scope.branchIds() != null) params.addValue("branches", scope.branchIds());
 
-        String courseScope = " c.real_estate_firm_id = :firm" + (scope.branchId() != null ? " AND c.firm_branch_id = :branch" : "");
-        String sessionScope = " s.real_estate_firm_id = :firm" + (scope.branchId() != null ? " AND s.firm_branch_id = :branch" : "");
+        String courseScope = " c.real_estate_firm_id = :firm" + (scope.branchIds() != null ? " AND c.firm_branch_id IN (:branches)" : "");
+        String sessionScope = " s.real_estate_firm_id = :firm" + (scope.branchIds() != null ? " AND s.firm_branch_id IN (:branches)" : "");
         String sessionInWindow = "(s.session_date <= :toDate" + (w.from() != null ? " AND s.session_date >= :fromDate" : "") + ")";
 
         String sql = "WITH courses AS ("
@@ -303,7 +303,9 @@ class ManagementReportQuery {
                 + "   UNION SELECT user_id FROM sessions WHERE assigned > 0"
                 + " )"
                 // Role and branch as they stand in this firm: an officer serving two entities has
-                // a membership in each, and their account's own fields describe only one.
+                // a membership in each, and their account's own fields describe only one. Someone
+                // seated in several branches here is shown at one seat — the firm seat, else the
+                // oldest — so they stay one row.
                 + " SELECT u.id AS user_id, u.full_name, coalesce(m.role, u.role) AS role, b.name AS branch_name,"
                 + "        coalesce(c.assigned, 0) AS courses_assigned,"
                 + "        coalesce(c.passed, 0) AS courses_passed,"
@@ -315,7 +317,9 @@ class ManagementReportQuery {
                 + "        greatest(c.last_at, s.last_at) AS last_completed_at"
                 + "   FROM people p"
                 + "   JOIN app_user u ON u.id = p.user_id"
-                + "   LEFT JOIN firm_membership m ON m.app_user_id = u.id AND m.real_estate_firm_id = :firm"
+                + "   LEFT JOIN LATERAL (SELECT fm.role, fm.firm_branch_id FROM firm_membership fm"
+                + "                       WHERE fm.app_user_id = u.id AND fm.real_estate_firm_id = :firm"
+                + "                       ORDER BY fm.firm_branch_id IS NOT NULL, fm.id LIMIT 1) m ON true"
                 + "   LEFT JOIN firm_branch b ON b.id = coalesce(m.firm_branch_id, u.firm_branch_id)"
                 + "                          AND b.real_estate_firm_id = :firm"
                 + "   LEFT JOIN courses c ON c.user_id = p.user_id"

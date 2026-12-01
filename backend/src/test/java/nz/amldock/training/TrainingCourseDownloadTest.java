@@ -100,7 +100,7 @@ class TrainingCourseDownloadTest {
 
     @Test
     void theAuditorGetsTheFile() {
-        signedInAs(Role.AUDIT, null, 81L);
+        signedInAs(Role.AUDIT, FIRM, 81L);
         assertThat(service.presignDownload(COURSE, FILE)).isNotNull();
     }
 
