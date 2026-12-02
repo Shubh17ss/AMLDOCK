@@ -1,15 +1,22 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { MotionConfig } from 'motion/react';
-import { useAuth } from '../auth/AuthContext.jsx';
+import { useAuth, wasSignedIn } from '../auth/AuthContext.jsx';
 import './site.css';
 import { Navbar } from './Navbar.jsx';
 import { Footer } from './Footer.jsx';
 import { Rise, Stagger } from './ui/motion.jsx';
 
-/** True when a signed-in user is viewing the public site; swaps the CTAs for "Open dashboard". */
+/**
+ * True when a signed-in user is viewing the public site; swaps the CTAs for "Open dashboard".
+ *
+ * While the session is still being checked it answers from the last known state (wasSignedIn), so
+ * a reload doesn't flash the guest buttons before /auth/me returns. If the session has since
+ * expired, the guest buttons replace it once the check fails.
+ */
 export function useIsAuthed() {
   const { status, user } = useAuth();
+  if (status === 'loading') return wasSignedIn();
   return Boolean(status === 'authed' && user);
 }
 

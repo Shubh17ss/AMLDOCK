@@ -203,7 +203,7 @@ function PropertyTable({ s, data, country, windowShort, n }) {
         <View style={{ width: '19%' }} />
         <Text style={[s.band, { width: '36%' }]}>{windowShort}</Text>
         <Text style={[s.band, { width: '19%' }]}>All time</Text>
-        <Text style={[s.band, { width: '26%' }]}>Sale prices, closed in window</Text>
+        <Text style={[s.band, { width: '26%' }]}>Sale prices, closed within selected period</Text>
       </View>
       <Row s={s} head widths={widths} cells={['Property type', 'Created', 'Share', 'Verified', 'Closed',
         'Verified', 'Unverified', 'Average', 'Highest']} />

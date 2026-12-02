@@ -13,11 +13,12 @@ import { listBranches, listFirms } from '../../api/firms.js';
 import { useFirmRef } from '../../hooks/useFirmRef.js';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { useDashboardScope } from '../../dashboard/DashboardScope.jsx';
-import { canManageMember, creatableRoles, roleLabel } from '../../auth/roles.js';
+import { canChangeMemberStatus, canManageMember, creatableRoles, roleLabel } from '../../auth/roles.js';
 import { CreateUserDialog } from '../../components/CreateUserDialog.jsx';
 import { SearchField, matchesSearch } from '../../components/SearchField.jsx';
 import { InstantSwitch } from '../../components/InstantSwitch.jsx';
 import { PageHeader } from '../../components/PageHeader.jsx';
+import { SkeletonTable } from '../../components/SkeletonTable.jsx';
 import AddIcon from '@mui/icons-material/PersonAddAlt1';
 import { tokens } from '../../theme/theme.js';
 
@@ -55,6 +56,8 @@ export function UsersAdminPage() {
   // senior manager may manage compliance and support officers. Nobody removes themselves.
   const isRoot = currentUser?.role === 'ROOT';
   const canManage = (u) => canManageMember(currentUser, u) && u.id !== currentUser?.userId;
+  // Wider than canManage: firm-level staff may switch their firm-level peers on and off.
+  const canSetStatus = (u) => canChangeMemberStatus(currentUser, u) && u.id !== currentUser?.userId;
 
   const updateMut = useMutation({
     mutationFn: ({ id, payload, firmId, membershipId }) => updateUser(id, payload, firmId, membershipId),
@@ -90,9 +93,11 @@ export function UsersAdminPage() {
     <Stack spacing={3}>
       <PageHeader
         eyebrow={[
-          search
-            ? `${rows.length} of ${usersQ.data?.length ?? 0} users`
-            : `${usersQ.data?.length ?? 0} users`,
+          // No count until the list arrives: "0 users" while loading reads as an empty entity.
+          usersQ.isLoading ? null
+            : search
+              ? `${rows.length} of ${usersQ.data?.length ?? 0} users`
+              : `${usersQ.data?.length ?? 0} users`,
           firm?.name ?? (isRoot ? 'all reporting entities' : 'your reporting entity'),
           branch?.name,
         ].filter(Boolean).join(' · ')}
@@ -108,53 +113,58 @@ export function UsersAdminPage() {
 
       <SearchField value={search} onChange={setSearch} placeholder="Search name, email or role…" />
 
-      <TableContainer component={Paper}>
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell>ID</TableCell>
-              <TableCell>Name</TableCell>
-              <TableCell>Email</TableCell>
-              <TableCell>Role</TableCell>
-              <TableCell>Reporting entity</TableCell>
-              <TableCell>Branch</TableCell>
-              <TableCell>Active</TableCell>
-              <TableCell align="right">Actions</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {rows.map((u) => (
-              <UserRow
-                // One row per seat: someone in several branches is listed once in each.
-                key={u.membershipId ?? `user-${u.id}`}
-                user={u}
-                canResetPassword={isRoot && u.role === 'ROOT'}
-                canDelete={canManage(u)}
-                // Mirrors the server: whoever may manage a user may suspend them, and nobody may
-                // suspend themselves (UserService.update refuses it — a firm whose only compliance
-                // officer switched their own account off would have nobody left to switch it on).
-                canToggleActive={canManage(u)}
-                firmName={u.realEstateFirmId
-                  ? (firmsById.get(u.realEstateFirmId)?.name ?? `#${u.realEstateFirmId}`)
-                  : null}
-                firmActive={firmsById.get(u.realEstateFirmId)?.active !== false}
-                onToggleActive={(v) => toggleActive(u, v)}
-                onResetPassword={() => setResetTarget(u)}
-                onDelete={() => {
-                  if (window.confirm(`Delete ${u.email}? This cannot be undone.`)) deleteMut.mutate(u);
-                }}
-              />
-            ))}
-            {rows.length === 0 && (
+      {/* The same placeholder the CDD registers show while their first page loads, rather than an
+          empty table saying "No users yet" before the server has answered. */}
+      {usersQ.isLoading ? <SkeletonTable rows={6} columns={8} /> : (
+        <TableContainer component={Paper}>
+          <Table size="small">
+            <TableHead>
               <TableRow>
-                <TableCell colSpan={8} align="center" sx={{ py: 4, color: tokens.muted }}>
-                  {search ? `No users match “${search}”.` : 'No users yet.'}
-                </TableCell>
+                <TableCell>ID</TableCell>
+                <TableCell>Name</TableCell>
+                <TableCell>Email</TableCell>
+                <TableCell>Role</TableCell>
+                <TableCell>Reporting entity</TableCell>
+                <TableCell>Branch</TableCell>
+                <TableCell>Active</TableCell>
+                <TableCell align="right">Actions</TableCell>
               </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </TableContainer>
+            </TableHead>
+            <TableBody>
+              {rows.map((u) => (
+                <UserRow
+                  // One row per seat: someone in several branches is listed once in each.
+                  key={u.membershipId ?? `user-${u.id}`}
+                  user={u}
+                  canResetPassword={isRoot && u.role === 'ROOT'}
+                  canDelete={canManage(u)}
+                  // Mirrors the server: whoever may manage a user may suspend them, and so may their
+                  // firm-level peers (UserService.assertCanChangeStatus). Nobody may suspend themselves:
+                  // UserService.update refuses it, because a firm whose only compliance officer switched
+                  // their own account off would have nobody left to switch it on.
+                  canToggleActive={canSetStatus(u)}
+                  firmName={u.realEstateFirmId
+                    ? (firmsById.get(u.realEstateFirmId)?.name ?? `#${u.realEstateFirmId}`)
+                    : null}
+                  firmActive={firmsById.get(u.realEstateFirmId)?.active !== false}
+                  onToggleActive={(v) => toggleActive(u, v)}
+                  onResetPassword={() => setResetTarget(u)}
+                  onDelete={() => {
+                    if (window.confirm(`Delete ${u.email}? This cannot be undone.`)) deleteMut.mutate(u);
+                  }}
+                />
+              ))}
+              {rows.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={8} align="center" sx={{ py: 4, color: tokens.muted }}>
+                    {search ? `No users match “${search}”.` : 'No users yet.'}
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
 
       <CreateUserDialog open={createOpen} onClose={() => setCreateOpen(false)} currentUser={currentUser}
                         lockedFirm={firm} lockedBranch={branch} />

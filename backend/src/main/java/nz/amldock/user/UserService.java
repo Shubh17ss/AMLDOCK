@@ -423,7 +423,18 @@ public class UserService {
                 : actor.realEstateFirmId();
         FirmMembership m = u.getRole().seesAllFirms() ? null
                 : seatOf(actor, u, contextFirm, membershipId);
-        assertCanManage(actor, new Member(u, m));
+        // A request that only switches someone on or off is held to the wider status rule, which
+        // lets firm-level staff act on their firm-level peers. Anything else in the same request
+        // (a name, an email, a role or branch) keeps the full assertCanManage check.
+        boolean statusOnly = req.active() != null
+                && !changes(req.fullName(), u.getFullName())
+                && !changesEmail(req.email(), u.getEmail())
+                && req.role() == null && req.firmBranchId() == null;
+        if (statusOnly) {
+            assertCanChangeStatus(actor, new Member(u, m));
+        } else {
+            assertCanManage(actor, new Member(u, m));
+        }
 
         if (changes(req.fullName(), u.getFullName()) || changesEmail(req.email(), u.getEmail())) {
             assertMayEditAccount(actor, u, m);
@@ -456,10 +467,10 @@ public class UserService {
                     "A platform account's role can't be changed here — create the account it should be instead");
         }
 
-        // Suspending is held to assertCanManage above (firm-level staff over their own firm but not
-        // their peers, ROOT over anyone but another ROOT), less the sales manager, who may manage
-        // their branch's agents but not off-board them. It switches off this entity's membership
-        // only; an officer serving two entities stays live in the other.
+        // Suspending is held to assertCanChangeStatus above (assertCanManage, widened so firm-level
+        // staff may switch their firm-level peers on and off), less the sales manager, who may
+        // manage their branch's agents but not off-board them. It switches off this entity's
+        // membership only; an officer serving two entities stays live in the other.
         boolean activeNow = m == null ? u.isActive() : m.isActive();
         if (req.active() != null && req.active() != activeNow) {
             if (actor.role() == Role.SALES_MANAGER) {
@@ -566,6 +577,7 @@ public class UserService {
      *                 with one exception: a senior manager may manage compliance and support
      *                 officers. Officers can't manage senior managers or each other, and nobody
      *                 but ROOT manages a senior manager — so no officer can unseat their manager.
+     *                 Switching a peer on or off is the exception: see assertCanChangeStatus.
      *   everyone else → no one.
      */
     private void assertCanManage(UserPrincipal actor, Member target) {
@@ -600,6 +612,25 @@ public class UserService {
             return;
         }
         throw new ForbiddenException("You are not permitted to manage users");
+    }
+
+    /**
+     * Who an actor may mark active or inactive: everyone {@link #assertCanManage} allows, plus
+     * firm-level peers. A compliance officer, support officer or senior manager may switch any of
+     * the others in their own firm on or off, which is how a firm suspends a departing officer or
+     * manager without waiting on ROOT. It is the status switch only: editing and deleting a peer
+     * stay with assertCanManage. Changing your own status is refused separately in update().
+     *
+     * <p>Mirrored by canChangeMemberStatus in frontend/src/auth/roles.js.
+     */
+    private void assertCanChangeStatus(UserPrincipal actor, Member target) {
+        if (actor.role().isFirmLevel() && target.role() != null && target.role().isFirmLevel()) {
+            if (target.firmId() == null || !target.firmId().equals(actor.realEstateFirmId())) {
+                throw new ForbiddenException("This user is not in your firm");
+            }
+            return;
+        }
+        assertCanManage(actor, target);
     }
 
     /** Password management applies to ROOT only — all other roles are passwordless (email + OTP). */

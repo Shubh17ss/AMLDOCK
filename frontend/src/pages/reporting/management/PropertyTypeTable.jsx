@@ -19,7 +19,7 @@ export function PropertyTypeTable({ data, money, windowShort }) {
               <TableCell />
               <TableCell colSpan={4} className="grouped">{windowShort}</TableCell>
               <TableCell colSpan={2} className="grouped">All time</TableCell>
-              <TableCell colSpan={2} className="grouped">Sale prices, closed in window ({money.code})</TableCell>
+              <TableCell colSpan={2} className="grouped">Sale prices, closed within selected period ({money.code})</TableCell>
             </TableRow>
             <TableRow>
               <TableCell>Property type</TableCell>
