@@ -14,10 +14,15 @@ import { tokens } from '../theme/theme.js';
  * `input.value` directly and bypasses React's value tracker, which desyncs a controlled input on
  * the first keystroke. Picking a result fills the structured fields, which are what get saved.
  *
- * <p>Manual mode: a controlled set of structured fields writing straight to the address. It is
- * used when the lookup can't run at all (no key, script blocked, offline, country unknown), and
- * whenever the user chooses it, e.g. the address isn't in the database or the API is failing
- * after the script loaded. The user is never blocked on a third party being reachable.
+ * <p>Manual mode: one required "Street address" input that takes the whole address on a line.
+ * Splitting a hand-typed address into suburb, city, region and postcode boxes only asked people
+ * to do by hand what the lookup does for them, and most typed the lot into the first box anyway.
+ * So a typed address is held in addressLine1 alone, and the structured fields are cleared as soon
+ * as the user edits it — otherwise an earlier pick's suburb or postcode would sit hidden behind
+ * the new text and be shown alongside it. The columns themselves stay: a lookup pick still fills
+ * them. Manual mode is used when the lookup can't run at all (no key, script blocked, offline,
+ * country unknown), and whenever the user chooses it, e.g. the address isn't in the database or
+ * the API is failing after the script loaded. The user is never blocked on a third party.
  *
  * <p>The country only decides which database is searched (and labels Region vs State). The server
  * sets the property's country from the deal's reporting entity regardless of anything sent here.
@@ -96,30 +101,34 @@ export function AddressFinderField({ value, onChange, country }) {
   /* ---------- manual entry: structured fields, typed by hand ---------- */
 
   if (showManual) {
-    const set = (key) => (e) => onChange({ ...value, [key]: e.target.value });
-    const field = (key, label, props = {}) => (
-      <TextField label={label} value={value[key] || ''} onChange={set(key)} fullWidth {...props} />
-    );
+    // The box shows the whole address as it stands, so editing a picked one starts from all of
+    // it. Nothing is rewritten until the user types: going back to search untouched keeps the
+    // structured fields the pick filled. Once typed, every structured field is overwritten with
+    // the text alone, which is why the displayed value and the saved one always agree.
+    const typeAddress = (e) => onChange({
+      ...value,
+      addressLine1: e.target.value,
+      addressLine2: '',
+      suburb: '',
+      district: '',
+      region: '',
+      postcode: '',
+    });
 
     return (
       <Stack spacing={1.5}>
-        {field('addressLine1', 'Street address', {
-          required: true,
-          placeholder: 'e.g. 12 Example Street',
-          autoComplete: 'address-line1',
-        })}
-        {field('addressLine2', 'Address line 2', {
-          placeholder: 'Unit, level, building (optional)',
-          autoComplete: 'address-line2',
-        })}
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-          {field('suburb', 'Suburb')}
-          {field('district', 'Town / City', { autoComplete: 'address-level2' })}
-        </Stack>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-          {field('region', country === 'AU' ? 'State' : 'Region', { autoComplete: 'address-level1' })}
-          {field('postcode', 'Postcode', { autoComplete: 'postal-code', inputProps: { inputMode: 'numeric' } })}
-        </Stack>
+        <TextField
+          label="Street address"
+          value={formatPropertyAddress(value)}
+          onChange={typeAddress}
+          required
+          fullWidth
+          placeholder={country === 'AU'
+            ? 'e.g. Unit 3, 12 Example Street, Suburb NSW 2000'
+            : 'e.g. Unit 3, 12 Example Street, Suburb, City 1010'}
+          helperText="The full address — unit, street, suburb, city and postcode."
+          autoComplete="street-address"
+        />
 
         {lookupUsable ? (
           <Box>

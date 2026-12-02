@@ -16,6 +16,19 @@ const AuthContext = createContext(null);
 // still showing the old one — they hear this and start over on the dashboard.
 const ENTITY_SWITCH_KEY = 'amldock.entitySwitch';
 
+// Whether this browser was signed in when it last heard from the server. The session cookies are
+// HttpOnly, so on a reload nothing tells the page it is signed in until /auth/me answers — which
+// can be a 401, a refresh and a retry. The public site reads this meanwhile to pick its buttons,
+// so a signed-in visitor sees "Open dashboard" on the first paint rather than a moment later.
+// It is a display hint only: it unlocks nothing, and /app is still guarded by ProtectedRoute and
+// the server.
+const SIGNED_IN_KEY = 'amldock.signedIn';
+
+/** The last known answer to "is this browser signed in?", for use before /auth/me returns. */
+export function wasSignedIn() {
+  try { return localStorage.getItem(SIGNED_IN_KEY) === '1'; } catch { return false; }
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [status, setStatus] = useState('loading'); // 'loading' | 'authed' | 'guest'
@@ -43,6 +56,15 @@ export function AuthProvider({ children }) {
       setStatus('guest');
     });
   }, [refreshMe, queryClient]);
+
+  // Every way a session starts or ends lands on one of these two statuses, so the hint is kept
+  // here rather than at each sign-in and sign-out path.
+  useEffect(() => {
+    try {
+      if (status === 'authed') localStorage.setItem(SIGNED_IN_KEY, '1');
+      else if (status === 'guest') localStorage.removeItem(SIGNED_IN_KEY);
+    } catch { /* storage blocked: the site simply waits for /auth/me, as before */ }
+  }, [status]);
 
   // Another tab switched entity. A full load rather than an in-place update: every screen in this
   // tab was built for the old entity, and a reload is the one way to be sure none of it survives.

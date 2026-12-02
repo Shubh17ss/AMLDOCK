@@ -94,6 +94,18 @@ export function canManageMember(actor, target) {
   return false;
 }
 
+/**
+ * Whether `actor` may mark `target` active or inactive. Mirrors UserService.assertCanChangeStatus:
+ * everyone canManageMember allows, plus firm-level peers. Compliance officers, support officers
+ * and senior managers may switch each other on and off, but not edit or delete each other.
+ * Nobody may change their own status; that is checked where the switch is offered.
+ */
+export function canChangeMemberStatus(actor, target) {
+  if (!actor || !target) return false;
+  if (isFirmLevel(actor.role) && isFirmLevel(target.role)) return true;
+  return canManageMember(actor, target);
+}
+
 // ── The two specialist roles ────────────────────────────────────────────────
 // Mirrors nz.amldock.user.Role. Both are held per branch — one account may hold them in several
 // branches (and an auditor in several entities) — but neither is line staff: isBranchLevel carries

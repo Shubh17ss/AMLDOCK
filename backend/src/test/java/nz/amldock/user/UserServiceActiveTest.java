@@ -170,16 +170,89 @@ class UserServiceActiveTest {
                 .isInstanceOf(NotFoundException.class);
     }
 
+    /* ---------- firm-level peers: status only ---------- */
+
     /**
-     * The firm-level peer rule, which is what stops a compliance officer unseating the senior
-     * manager who could otherwise reverse them. It predates this change; suspension inherits it
-     * because it goes through the same check.
+     * Compliance officers, support officers and senior managers may switch each other on and off
+     * within their own firm. Editing and deleting a peer still follow the stricter rule below.
      */
     @Test
-    void aFirmLevelPeerCannotBeSuspended() {
+    void aComplianceOfficerMaySuspendASeniorManager() {
+        User manager = target(51L, Role.SENIOR_MANAGER, FIRM_A, null);
+
+        service.update(amlco, 51L, null, setActive(false));
+
+        assertThat(manager.isActive()).isFalse();
+    }
+
+    @Test
+    void aComplianceOfficerMayRestoreASeniorManager() {
+        User manager = target(51L, Role.SENIOR_MANAGER, FIRM_A, null);
+        deactivate(manager);
+
+        service.update(amlco, 51L, null, setActive(true));
+
+        assertThat(manager.isActive()).isTrue();
+    }
+
+    @Test
+    void aSupportOfficerMaySuspendAComplianceOfficer() {
+        UserPrincipal amlso =
+                new UserPrincipal(5L, "amlso@a.com", null, Role.AML_SUPPORT_OFFICER, FIRM_A, null, true);
+        User officer = target(52L, Role.AML_COMPLIANCE_OFFICER, FIRM_A, null);
+
+        service.update(amlso, 52L, null, setActive(false));
+
+        assertThat(officer.isActive()).isFalse();
+    }
+
+    @Test
+    void aSeniorManagerMaySuspendAnotherSeniorManager() {
+        UserPrincipal manager =
+                new UserPrincipal(6L, "mgr@a.com", null, Role.SENIOR_MANAGER, FIRM_A, null, true);
+        User other = target(51L, Role.SENIOR_MANAGER, FIRM_A, null);
+
+        service.update(manager, 51L, null, setActive(false));
+
+        assertThat(other.isActive()).isFalse();
+    }
+
+    @Test
+    void aPeerInAnotherFirmIsStillOutOfReach() {
+        target(54L, Role.SENIOR_MANAGER, FIRM_B, null);
+
+        assertThatThrownBy(() -> service.update(amlco, 54L, null, setActive(false)))
+                .isInstanceOf(ApiException.class);
+    }
+
+    /**
+     * The peer rule for anything other than status: no compliance officer can edit or remove
+     * the senior manager who could otherwise reverse them.
+     */
+    @Test
+    void aPeerStillCannotBeRenamed() {
         target(51L, Role.SENIOR_MANAGER, FIRM_A, null);
 
-        assertThatThrownBy(() -> service.update(amlco, 51L, null, setActive(false)))
+        assertThatThrownBy(() -> service.update(amlco, 51L, null,
+                new UpdateUserRequest("New Name", null, null, null, null, null)))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessageContaining("only be edited or deleted by a platform administrator");
+    }
+
+    @Test
+    void norSuspendedAndRenamedInOneRequest() {
+        target(51L, Role.SENIOR_MANAGER, FIRM_A, null);
+
+        assertThatThrownBy(() -> service.update(amlco, 51L, null,
+                new UpdateUserRequest("New Name", null, null, null, null, false)))
+                .isInstanceOf(ForbiddenException.class);
+    }
+
+    @Test
+    void norDeleted() {
+        target(51L, Role.SENIOR_MANAGER, FIRM_A, null);
+
+        assertThatThrownBy(() -> service.delete(amlco, 51L, null))
                 .isInstanceOf(ForbiddenException.class)
                 .hasMessageContaining("only be edited or deleted by a platform administrator");
     }

@@ -54,7 +54,7 @@ import java.util.stream.Collectors;
  *   nominee director/shareholder, or nominee limited partner?   Yes +6
  *                        (a private company only when it sits directly on the property; one
  *                        held by another entity is not asked, and its answer does not count)
- *   complex ownership structure?   Yes +3
+ *   complex ownership structure?   Yes +6
  *   a new developer?     Yes +2
  *   used for personal assets?   Yes +2
  * </pre>
@@ -446,7 +446,7 @@ public class DealRiskService {
 
         if (type == NodeType.PRIVATE_COMPANY) {
             yes(factors, gaps, n, "COMPLEX_OWNERSHIP", "Complex ownership structure",
-                    n.getCompanyComplexOwnership(), 3);
+                    n.getCompanyComplexOwnership(), 6);
             yes(factors, gaps, n, "NEW_DEVELOPER", "New developer",
                     n.getCompanyNewDeveloper(), 2);
             yes(factors, gaps, n, "PERSONAL_ASSETS", "Used for personal assets",

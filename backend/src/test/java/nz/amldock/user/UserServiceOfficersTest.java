@@ -144,16 +144,22 @@ class UserServiceOfficersTest {
     }
 
     @Test
-    void officersCannotManageEachOther() {
+    void officersCannotDeleteEachOther() {
         target(53L, Role.AML_SUPPORT_OFFICER, null);
-        target(54L, Role.AML_COMPLIANCE_OFFICER, null);
 
         assertThatThrownBy(() -> service.delete(amlco, 53L, null))
                 .isInstanceOf(ForbiddenException.class)
                 .hasMessageContaining("senior manager");
-        assertThatThrownBy(() -> service.update(amlso, 54L, null, setActive(false)))
-                .isInstanceOf(ForbiddenException.class)
-                .hasMessageContaining("senior manager");
+    }
+
+    /** Status is the one thing firm-level peers may change on each other. */
+    @Test
+    void butMaySuspendEachOther() {
+        User officer = target(54L, Role.AML_COMPLIANCE_OFFICER, null);
+
+        service.update(amlso, 54L, null, setActive(false));
+
+        assertThat(officer.isActive()).isFalse();
     }
 
     @Test

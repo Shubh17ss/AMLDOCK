@@ -361,7 +361,7 @@ class DealRiskServiceTest {
     @Test
     void theCompanyAnswersAndWhatTheyAreWorth() {
         assertThat(scoreOf(company(n -> n.setNomineeStatus(NomineeStatus.YES)))).isEqualTo(6);
-        assertThat(scoreOf(company(n -> n.setCompanyComplexOwnership(true)))).isEqualTo(3);
+        assertThat(scoreOf(company(n -> n.setCompanyComplexOwnership(true)))).isEqualTo(6);
         assertThat(scoreOf(company(n -> n.setCompanyNewDeveloper(true)))).isEqualTo(2);
         assertThat(scoreOf(company(n -> n.setCompanyPersonalAssets(true)))).isEqualTo(2);
     }
@@ -373,7 +373,7 @@ class DealRiskServiceTest {
             n.setCompanyComplexOwnership(true);
             n.setCompanyNewDeveloper(true);
             n.setCompanyPersonalAssets(true);
-        }))).isEqualTo(13);
+        }))).isEqualTo(16);
     }
 
     @Test

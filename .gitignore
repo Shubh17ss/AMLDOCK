@@ -66,3 +66,5 @@ backend-deploy.md
 deploy-frontend.md
 technical-documentation.txt
 deploy-frontend-cloudfront.md
+secure-frontend.md
+automate.md
