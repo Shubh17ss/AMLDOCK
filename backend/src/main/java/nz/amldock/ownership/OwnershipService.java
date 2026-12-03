@@ -1269,11 +1269,10 @@ public class OwnershipService {
      *       bucket when the node is deleted.</li>
      *   <li>{@code beneficialOwnerId} is <em>left null</em>, which is what a node-filed upload does
      *       anyway. {@code BeneficialOwnerService.removeIfOrphaned} runs after every document
-     *       delete and, unlike {@code removePersonIfHandAdded}, never consults
-     *       {@code sourceDocumentId}: it asks only whether any ACTIVE document still names that
-     *       person, and hard-deletes their node if none does. Naming the person here would mean a
-     *       reviewer deleting the last copied file silently deleted the owner they were looking
-     *       at.</li>
+     *       delete: for a person a deal-form scan created (the link carries a
+     *       {@code sourceDocumentId}), it asks whether any ACTIVE document still names them and
+     *       hard-deletes their node if none does. Naming the person here would mean a reviewer
+     *       deleting the last copied file silently deleted the owner they were looking at.</li>
      * </ul>
      *
      * <p>The extraction is copied but never re-run. It was read off these exact bytes, and Textract

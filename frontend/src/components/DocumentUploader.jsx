@@ -31,6 +31,12 @@ export function DocumentUploader({
   dealId,
   ownershipNodeId = null,
   /**
+   * The person behind a node-scoped list, when the node is an individual created from a deal-form
+   * ID scan. Their scans hang off the person rather than the node, and this is how the list knows
+   * they are its own to delete.
+   */
+  beneficialOwnerId = null,
+  /**
    * Document type values this node will accept, or undefined for no restriction. Narrows the
    * picker only — the server enforces the same list in presignUpload, because a restriction
    * that lives in a dropdown is a suggestion.
@@ -38,7 +44,8 @@ export function DocumentUploader({
   allowedTypes = undefined,
   canUpload = true,
   /**
-   * Show only the deal's own files — those with no ownership node behind them. The server's
+   * Show only the deal's own files — those with no ownership node and no person behind them.
+   * Deal-form ID scans belong to the individual they identify and are listed on that individual. The server's
    * deal-scoped list returns everything filed against the deal, party evidence included
    * (DocumentService.listForDeal), which is the right answer for a document index and the wrong
    * one for a panel that is meant to be the deal's counterpart to a node's own list. Filtered
@@ -75,6 +82,7 @@ export function DocumentUploader({
   const [error, setError] = useState(null);
   const [progress, setProgress] = useState(null); // { name, phase, percent }
   const [moving, setMoving] = useState(null); // the document row being moved
+  const [pendingDelete, setPendingDelete] = useState(null); // an ID scan awaiting confirmation
 
   const isNodeScoped = ownershipNodeId != null;
   const listKey = isNodeScoped ? ['documents', 'node', ownershipNodeId] : ['documents', dealId];
@@ -95,6 +103,8 @@ export function DocumentUploader({
     if (dealId) qc.invalidateQueries({ queryKey: ['ownership', dealId] });
     qc.invalidateQueries({ queryKey: ['individuals'] });
     qc.invalidateQueries({ queryKey: ['verificationTrail'] });
+    // Deleting a person's last ID scan removes the person, so every list of people is stale too.
+    if (dealId) qc.invalidateQueries({ queryKey: ['deals', dealId, 'beneficial-owners'] });
   };
 
   const uploadMut = useMutation({
@@ -119,8 +129,11 @@ export function DocumentUploader({
 
   const deleteMut = useMutation({
     mutationFn: (id) => deleteDocument(id),
-    onSuccess: invalidate,
-    onError: (e) => setError(e.response?.data?.message || 'Delete failed'),
+    onSuccess: () => { setPendingDelete(null); invalidate(); },
+    onError: (e) => {
+      setPendingDelete(null);
+      setError(e.response?.data?.message || 'Delete failed');
+    },
   });
 
   const validateAndUpload = (file) => {
@@ -144,16 +157,23 @@ export function DocumentUploader({
     .filter((d) => !(hideVoiceNotes && AUDIO_DOCUMENT_TYPES.includes(d.documentType)))
     // Applies to a frozen list as well as a live one: a version's deal panel should show the
     // deal's own files as they were signed off, not the whole snapshot.
-    .filter((d) => !dealOnly || isNodeScoped || d.ownershipNodeId == null);
+    // ID scans carry a person and no node; they are listed on that person, not here.
+    .filter((d) => !dealOnly || isNodeScoped || (d.ownershipNodeId == null && d.beneficialOwnerId == null));
 
   /**
    * A node's list also carries the ID scans of the person behind it, which live on the person
-   * rather than on the node. Those are not deletable from here: removing the last one takes the
-   * person — and the node being edited — with it, which is not what a delete icon on a document
-   * row looks like it will do. The broker's ID list is where that action reads as what it is.
+   * rather than on the node. They are deletable here — this is the only place they are listed —
+   * but through a confirmation, because removing a person's last scan removes the person, and
+   * with them the node being looked at.
    */
+  const isPersonScan = (d) => beneficialOwnerId != null && d.beneficialOwnerId === beneficialOwnerId;
   const isDeletableHere = (d) =>
-    !isNodeScoped || d.ownershipNodeId === ownershipNodeId;
+    !isNodeScoped || d.ownershipNodeId === ownershipNodeId || isPersonScan(d);
+  const requestDelete = (d) => (d.beneficialOwnerId != null
+    ? setPendingDelete(d)
+    : deleteMut.mutate(d.id));
+  const isLastScan = (d) =>
+    !rows.some((r) => r.id !== d.id && r.beneficialOwnerId === d.beneficialOwnerId);
 
   // The property is named by its address, as the app bar names it. The deal page already holds
   // this query, so it comes from cache.
@@ -310,8 +330,7 @@ export function DocumentUploader({
                         onDownload={() => handleDownload(d.id)}
                         onMove={mayUpload && isMovableHere(d) && targetsFor(d).length > 0
                           ? () => setMoving(d) : null}
-                        onDelete={mayUpload && isDeletableHere(d) ? () => deleteMut.mutate(d.id) : null}
-                        deleteBlocked={mayUpload && !isDeletableHere(d)}
+                        onDelete={mayUpload && isDeletableHere(d) ? () => requestDelete(d) : null}
                         deleting={deleteMut.isPending}
                       />
                     </TableCell>
@@ -337,16 +356,49 @@ export function DocumentUploader({
           }}
         />
       )}
+
+      <Dialog
+        open={Boolean(pendingDelete)}
+        onClose={deleteMut.isPending ? undefined : () => setPendingDelete(null)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle>Delete ID scan?</DialogTitle>
+        <DialogContent>
+          <Stack spacing={1.5}>
+            <Typography variant="body2">
+              {pendingDelete?.originalFilename}
+              {pendingDelete?.idSide && ` (${pendingDelete.idSide === 'BACK' ? 'back' : 'front'})`}
+              {' '}will be removed from this deal.
+            </Typography>
+            {pendingDelete && isLastScan(pendingDelete) && (
+              <Alert severity="warning">
+                This is the last ID for this individual — deleting it also removes them from the deal.
+              </Alert>
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPendingDelete(null)} disabled={deleteMut.isPending}>Cancel</Button>
+          <Button
+            color="error"
+            variant="contained"
+            onClick={() => deleteMut.mutate(pendingDelete.id)}
+            disabled={deleteMut.isPending}
+          >
+            Delete
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Stack>
   );
 }
 
 /**
  * A document row's actions behind one button, like the registers' row menus. Items that do not
- * apply are hidden; the one exception is Delete on an ID scan, kept and disabled with the reason,
- * because a missing Delete would read as a bug.
+ * apply are hidden.
  */
-function DocumentRowMenu({ doc, onView, onDownload, onMove, onDelete, deleteBlocked, deleting }) {
+function DocumentRowMenu({ doc, onView, onDownload, onMove, onDelete, deleting }) {
   const [anchor, setAnchor] = useState(null);
   const close = () => setAnchor(null);
   const run = (fn) => () => { close(); fn(); };
@@ -382,15 +434,6 @@ function DocumentRowMenu({ doc, onView, onDownload, onMove, onDelete, deleteBloc
           <MenuItem onClick={run(onDelete)} disabled={deleting} sx={{ color: tokens.rejected }}>
             <ListItemIcon><DeleteOutlineIcon fontSize="small" sx={{ color: tokens.rejected }} /></ListItemIcon>
             <ListItemText>Delete</ListItemText>
-          </MenuItem>
-        )}
-        {deleteBlocked && (
-          <MenuItem disabled sx={{ whiteSpace: 'normal', maxWidth: 280 }}>
-            <ListItemIcon><DeleteOutlineIcon fontSize="small" /></ListItemIcon>
-            <ListItemText
-              primary="Delete"
-              secondary="An ID scan from the deal form. Remove it there — deleting the last one removes the person."
-            />
           </MenuItem>
         )}
       </Menu>
