@@ -7,6 +7,7 @@ import nz.amldock.audit.AuditService;
 import nz.amldock.beneficialowner.BeneficialOwnerService;
 import nz.amldock.document.Document;
 import nz.amldock.document.DocumentRepository;
+import nz.amldock.document.DocumentStatus;
 import nz.amldock.document.DocumentType;
 import nz.amldock.document.OcrStatus;
 import nz.amldock.user.User;
@@ -152,6 +153,9 @@ public class IdExtractionService {
         doc.setOcrError(null);
         doc.setOcrNextAttemptAt(null);
 
+        // Before the person is filled in, so the type that reaches their record is the real one.
+        DocumentType inferred = applyInferredType(doc, fields.inferredType());
+
         // Same transaction as the result. The person already exists — created when this image
         // was confirmed — so this only fills them in; it never decides who the scan belongs to.
         boolean applied = beneficialOwners.applyExtraction(doc, fields);
@@ -159,8 +163,32 @@ public class IdExtractionService {
         // A reading held back from a signed-off deal or a verified owner says so on the trail,
         // so a reviewer reading it knows the person was left as they verified them.
         String summary = summarise(doc, fields);
+        if (inferred != null) summary += "; identified as " + inferred.name();
         if (!applied) summary += " (not applied: deal signed off or owner already verified)";
         recordAudit(doc, AuditAction.OCR_COMPLETED, summary);
+    }
+
+    /**
+     * Rewrites an {@code UNKNOWN_ID} scan to the type extraction worked out, along with every
+     * other still-unknown image of the same person — a back uploaded before the front was read
+     * belongs to the same card, and leaving it "unknown" would split one document in two.
+     *
+     * <p>Only ever replaces {@code UNKNOWN_ID}. A type that is already known — chosen by hand, or
+     * inferred from the other side first — is never overwritten by a later reading.
+     *
+     * @return the type applied, or null if nothing changed
+     */
+    private DocumentType applyInferredType(Document doc, DocumentType inferred) {
+        if (inferred == null || doc.getDocumentType() != DocumentType.UNKNOWN_ID) return null;
+
+        doc.setDocumentType(inferred);
+        if (doc.getBeneficialOwnerId() != null) {
+            for (Document sibling : documents.findAllByBeneficialOwnerIdAndStatus(
+                    doc.getBeneficialOwnerId(), DocumentStatus.ACTIVE)) {
+                if (sibling.getDocumentType() == DocumentType.UNKNOWN_ID) sibling.setDocumentType(inferred);
+            }
+        }
+        return inferred;
     }
 
     @Transactional
@@ -221,12 +249,13 @@ public class IdExtractionService {
     }
 
     /**
-     * One number for a document that holds three independently-read fields, so it reports the
+     * One number for a document that holds several independently-read fields, so it reports the
      * <em>weakest</em>. An average would let a crisp name hide an illegible date of birth, which
      * is the opposite of what someone scanning a list needs to see.
      */
     static BigDecimal weakestConfidence(ExtractedIdFields fields) {
-        return java.util.stream.Stream.of(fields.fullName(), fields.dateOfBirth(), fields.expiryDate())
+        return java.util.stream.Stream.of(
+                        fields.fullName(), fields.dateOfBirth(), fields.expiryDate(), fields.idNumber())
                 .filter(ExtractedField::isPresent)
                 .map(ExtractedField::confidence)
                 .filter(java.util.Objects::nonNull)
@@ -239,6 +268,8 @@ public class IdExtractionService {
         put(root, "fullName", fields.fullName());
         put(root, "dateOfBirth", fields.dateOfBirth());
         put(root, "expiryDate", fields.expiryDate());
+        put(root, "idNumber", fields.idNumber());
+        if (fields.inferredType() != null) root.put("inferredType", fields.inferredType().name());
         return root.toString();
     }
 
@@ -266,8 +297,9 @@ public class IdExtractionService {
     private static String summarise(Document doc, ExtractedIdFields fields) {
         int found = (fields.fullName().isPresent() ? 1 : 0)
                 + (fields.dateOfBirth().isPresent() ? 1 : 0)
-                + (fields.expiryDate().isPresent() ? 1 : 0);
-        return "Extracted " + found + " of 3 fields from " + doc.getOriginalFilename();
+                + (fields.expiryDate().isPresent() ? 1 : 0)
+                + (fields.idNumber().isPresent() ? 1 : 0);
+        return "Extracted " + found + " of 4 fields from " + doc.getOriginalFilename();
     }
 
     private static String truncate(String s) {

@@ -16,6 +16,7 @@ import nz.amldock.audit.AuditService;
 import nz.amldock.document.Document;
 import nz.amldock.document.DocumentRepository;
 import nz.amldock.document.DocumentStatus;
+import nz.amldock.document.DocumentType;
 import nz.amldock.document.OcrStatus;
 import nz.amldock.document.storage.FileStorageService;
 import nz.amldock.firm.FirmBranch;
@@ -931,6 +932,36 @@ public class OwnershipService {
             if (displayName != null) n.setDisplayName(displayName);
             if (dateOfBirth != null) n.setDateOfBirth(dateOfBirth);
         });
+    }
+
+    /**
+     * Records what kind of ID a person's scan turned out to be, and its number, on their node.
+     *
+     * <p>Same no-permission-check reasoning as {@link #refreshExtractedIndividual}.
+     *
+     * <p>The type is written only over a blank or {@code UNKNOWN_ID}, so a type a reviewer set
+     * by hand stands. The number fills a blank, and replaces an existing one only when the caller
+     * says the new reading is strictly more confident than the last OCR one.
+     *
+     * @return whether the number was written
+     */
+    @Transactional
+    public boolean recordExtractedIdDocument(Long beneficialOwnerId, String idDocumentType,
+                                             String idDocumentNumber, boolean replaceNumber) {
+        return nodes.findFirstByBeneficialOwnerId(beneficialOwnerId).map(n -> {
+            String currentType = n.getIdDocumentType();
+            if (idDocumentType != null
+                    && (currentType == null || DocumentType.UNKNOWN_ID.name().equals(currentType))) {
+                n.setIdDocumentType(idDocumentType);
+            }
+            if (idDocumentNumber == null) return false;
+            String currentNumber = n.getIdDocumentNumber();
+            if (currentNumber == null || currentNumber.isBlank() || replaceNumber) {
+                n.setIdDocumentNumber(idDocumentNumber);
+                return true;
+            }
+            return false;
+        }).orElse(false);
     }
 
     /**

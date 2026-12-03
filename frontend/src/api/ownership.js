@@ -1,5 +1,5 @@
 import { apiClient } from './client.js';
-import { ID_DOCUMENT_TYPES as CATALOGUE_ID_TYPES } from './documents.js';
+import { PICKABLE_ID_DOCUMENT_TYPES as CATALOGUE_ID_TYPES } from './documents.js';
 
 /**
  * The kinds of owner a structure is built from. Any may sit above or below any other, except
@@ -186,7 +186,8 @@ export const NOMINEE_OPTIONS = [
 ];
 
 // The same catalogue the deal form scans from — a node's ID type and a scanned document's type
-// name the same thing, so they must not drift into two lists.
+// name the same thing, so they must not drift into two lists. "Unidentified ID" is left out:
+// it is what a scan starts as, never something to choose.
 export const ID_DOCUMENT_TYPES = CATALOGUE_ID_TYPES;
 
 /**

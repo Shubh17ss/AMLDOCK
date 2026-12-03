@@ -167,6 +167,20 @@ public class BeneficialOwnerService {
             putConfidence(confidence, "expiryDate", fields.expiryDate());
         }
 
+        // The type and number live on the person's ownership node, not on beneficial_owner. The
+        // number's confidence is tracked here all the same, so a later image can tell whether it
+        // reads the number better. Stricter than shouldWrite: with no stored OCR confidence, a
+        // number already on the node was typed in by hand and is never replaced.
+        ExtractedField<String> idNumber = fields.idNumber();
+        BigDecimal storedNumberConfidence = storedConfidence(confidence, "idNumber");
+        boolean replaceNumber = idNumber.isPresent()
+                && idNumber.confidence() != null
+                && storedNumberConfidence != null
+                && idNumber.confidence().compareTo(storedNumberConfidence) > 0;
+        boolean numberWritten = ownership.recordExtractedIdDocument(
+                owner.getId(), doc.getDocumentType().name(), idNumber.value(), replaceNumber);
+        if (numberWritten) putConfidence(confidence, "idNumber", idNumber);
+
         owner.setExtractionConfidence(confidence.toString());
 
         ownership.refreshExtractedIndividual(

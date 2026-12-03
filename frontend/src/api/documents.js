@@ -3,13 +3,17 @@ import { apiClient } from './client.js';
 
 // Keep in sync with the DocumentType enum in the backend
 // (backend/src/main/java/nz/amldock/document/DocumentType.java) and with the
-// chk_document_type constraint, which V33 last rebuilt.
+// chk_document_type constraint, which V75 last rebuilt.
 //
 // `identity: true` marks the documents that identify a person. Uploading one creates an
 // individual on the deal and queues it for extraction; everything else is filed as supporting
 // evidence against people who are already there. The backend decides this for real — see
 // DocumentType.isOcrEligible — and this flag exists so the form can offer the right list.
 export const DOCUMENT_TYPES = [
+  // What every deal-form scan is uploaded as. Extraction works out the real type and rewrites
+  // it; `auto` keeps it out of any list a person picks from.
+  { value: 'UNKNOWN_ID',                    label: 'Unidentified ID',                 identity: true, auto: true },
+
   // Travel documents
   { value: 'NZ_PASSPORT',                   label: 'New Zealand passport',            identity: true },
   { value: 'AU_PASSPORT',                   label: 'Australian passport',             identity: true },
@@ -86,6 +90,9 @@ const LEGACY_LABELS = {
 
 /** Identity documents scanned in the deal form. One of these creates an individual. */
 export const ID_DOCUMENT_TYPES = DOCUMENT_TYPES.filter((t) => t.identity);
+
+/** The identity types a person may choose by hand — everything but the "not yet known" one. */
+export const PICKABLE_ID_DOCUMENT_TYPES = ID_DOCUMENT_TYPES.filter((t) => !t.auto);
 
 /**
  * Identity types that have a second side worth capturing. Passports carry everything on the

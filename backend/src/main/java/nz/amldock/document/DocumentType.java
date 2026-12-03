@@ -13,7 +13,7 @@ package nz.amldock.document;
  *   <li>which extractor reads it.</li>
  * </ul>
  *
- * <p><strong>Keep in sync with</strong> {@code chk_document_type} (last rebuilt by V33) and
+ * <p><strong>Keep in sync with</strong> {@code chk_document_type} (last rebuilt by V75) and
  * {@code frontend/src/api/documents.js}, which carries the display labels.
  */
 public enum DocumentType {
@@ -25,6 +25,15 @@ public enum DocumentType {
     OVERSEAS_PASSPORT(Extraction.MRZ),
     /** Issued under the 1951 Refugee Convention, and MRZ-bearing like any passport. */
     REFUGEE_TRAVEL_DOCUMENT(Extraction.MRZ),
+
+    /* ---------- an ID whose kind is not yet known ---------- */
+
+    /**
+     * What every scan from the deal form starts as. The broker no longer picks a type: extraction
+     * works out what was photographed (see {@code AutoIdExtractor}) and rewrites the document to
+     * the specific type. One that cannot be told apart stays this, and stays honest about it.
+     */
+    UNKNOWN_ID(Extraction.AUTO),
 
     /* ---------- card-shaped IDs: fields are printed, so they are read by query ---------- */
 
@@ -130,6 +139,8 @@ public enum DocumentType {
         MRZ,
         /** Textract AnalyzeDocument QUERIES against printed labels. */
         QUERIES,
+        /** Kind unknown: read generically, then classified from what the scan says. */
+        AUTO,
         /** Not an identity document. Stored as evidence; never sent to Textract. */
         NONE
     }

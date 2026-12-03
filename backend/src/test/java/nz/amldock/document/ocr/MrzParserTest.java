@@ -33,6 +33,26 @@ class MrzParserTest {
         assertThat(mrz.dateOfBirth()).isEqualTo(LocalDate.of(1974, 8, 12));
         assertThat(mrz.expiryDate()).isEqualTo(LocalDate.of(2012, 4, 15));
         assertThat(mrz.compositeValid()).isTrue();
+        assertThat(mrz.documentNumber()).isEqualTo("L898902C3");
+        assertThat(mrz.issuingCountry()).isEqualTo("UTO");
+    }
+
+    @Test
+    void dropsADocumentNumberWhoseCheckDigitFails() {
+        // L898902C3 -> L898902C4; the stated check digit (6) no longer matches.
+        String corrupted = "L898902C46UTO7408122F1204159ZE184226B<<<<<10";
+
+        MrzParser.Mrz mrz = MrzParser.parseLines(LINE_1, corrupted).orElseThrow();
+
+        assertThat(mrz.documentNumber()).isNull();
+        // The dates carry their own check digits and are unaffected.
+        assertThat(mrz.dateOfBirth()).isEqualTo(LocalDate.of(1974, 8, 12));
+    }
+
+    @Test
+    void readsTheIssuingCountry() {
+        String nzLine1 = "P<NZLERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<";
+        assertThat(MrzParser.parseLines(nzLine1, LINE_2).orElseThrow().issuingCountry()).isEqualTo("NZL");
     }
 
     @Test

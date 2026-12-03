@@ -259,7 +259,80 @@ class QueryIdExtractorTest {
                         QueryIdExtractor.ALIAS_DOB,
                         QueryIdExtractor.ALIAS_EXPIRY,
                         QueryIdExtractor.ALIAS_VALIDITY,
-                        QueryIdExtractor.ALIAS_EXPIRES);
+                        QueryIdExtractor.ALIAS_EXPIRES,
+                        QueryIdExtractor.ALIAS_ID_NUMBER,
+                        QueryIdExtractor.ALIAS_PASSPORT_NO,
+                        QueryIdExtractor.ALIAS_CITIZEN);
+    }
+
+    /* ---------- ID number ---------- */
+
+    @Test
+    void readsAnNzLicenceNumber() {
+        var chosen = QueryIdExtractor.chooseIdNumber(answer("DL123456", 96.0f), null);
+
+        assertThat(chosen.value()).isEqualTo("DL123456");
+        assertThat(chosen.confidence()).isEqualByComparingTo("0.960");
+    }
+
+    @Test
+    void normalisesSpacesAndCaseOutOfANumber() {
+        assertThat(QueryIdExtractor.chooseIdNumber(answer("la 123 456", 90.0f), null).value())
+                .isEqualTo("LA123456");
+    }
+
+    /** A semantic match onto "Date of issue" is the usual way a number question goes wrong. */
+    @Test
+    void rejectsADateReadAsTheNumber() {
+        assertThat(QueryIdExtractor.chooseIdNumber(answer("15/08/2020", 99.0f), null).isPresent()).isFalse();
+    }
+
+    /** The NZ licence's "5b" card version sits right beside the number and is three digits. */
+    @Test
+    void rejectsTheCardVersion() {
+        assertThat(QueryIdExtractor.chooseIdNumber(answer("387", 99.0f), null).isPresent()).isFalse();
+    }
+
+    @Test
+    void rejectsAWordWithNoDigits() {
+        assertThat(QueryIdExtractor.chooseIdNumber(answer("LICENCE", 99.0f), null).isPresent()).isFalse();
+    }
+
+    @Test
+    void takesThePassportNumberWhenTheOtherQuestionFoundNothingUsable() {
+        assertThat(QueryIdExtractor.chooseIdNumber(answer("387", 99.0f), answer("LA123456", 91.0f)).value())
+                .isEqualTo("LA123456");
+    }
+
+    @Test
+    void keepsTheDocumentNumberUnlessThePassportReadingIsMoreConfident() {
+        assertThat(QueryIdExtractor.chooseIdNumber(answer("DL123456", 95.0f), answer("DL123458", 95.0f)).value())
+                .isEqualTo("DL123456");
+        assertThat(QueryIdExtractor.chooseIdNumber(answer("DL123456", 80.0f), answer("DL123458", 95.0f)).value())
+                .isEqualTo("DL123458");
+    }
+
+    /* ---------- the CITIZEN fallback ---------- */
+
+    @Test
+    void usesTheNamePrintedAgainstCitizenWhenNothingElseNamedTheHolder() {
+        var chosen = QueryIdExtractor.chooseName(null, null, null, answer("JANE CITIZEN-SMITH", 93.0f));
+
+        assertThat(chosen.value()).isEqualTo("JANE CITIZEN-SMITH");
+    }
+
+    @Test
+    void ignoresCitizenWhenTheNameWasReadAnotherWay() {
+        var chosen = QueryIdExtractor.chooseName(
+                null, answer("JANE", 95.0f), answer("SMITH", 95.0f), answer("SOMEONE ELSE", 99.0f));
+
+        assertThat(chosen.value()).isEqualTo("JANE SMITH");
+    }
+
+    @Test
+    void ignoresACitizenReadingThatIsNotAName() {
+        assertThat(QueryIdExtractor.chooseName(null, null, null, answer("123456789", 99.0f)).isPresent())
+                .isFalse();
     }
 
     /** Textract rejects a 16th query outright, and IdExtractionService will not retry that. */
