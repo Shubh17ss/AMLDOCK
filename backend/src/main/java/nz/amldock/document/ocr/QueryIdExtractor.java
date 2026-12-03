@@ -45,6 +45,21 @@ public class QueryIdExtractor implements IdExtractor {
     static final String ALIAS_EXPIRY      = "EXPIRY_DATE";
     static final String ALIAS_VALIDITY    = "VALIDITY";
     static final String ALIAS_EXPIRES     = "EXPIRES";
+    static final String ALIAS_ID_NUMBER   = "ID_NUMBER";
+    static final String ALIAS_PASSPORT_NO = "PASSPORT_NUMBER";
+    static final String ALIAS_CITIZEN     = "CITIZEN_NAME";
+
+    /**
+     * A plausible document number once spaces and dashes are gone. Five or more characters keeps
+     * out the three-digit card version an NZ licence prints beside its number ("5b"); the
+     * required digit keeps out a stray word.
+     */
+    private static final java.util.regex.Pattern ID_NUMBER_SHAPE =
+            java.util.regex.Pattern.compile("(?=.*\\d)[A-Z0-9]{5,20}");
+
+    /** A name read next to "CITIZEN": letters and the punctuation names carry, nothing else. */
+    private static final java.util.regex.Pattern NAME_SHAPE =
+            java.util.regex.Pattern.compile("[\\p{L}][\\p{L} .'-]+");
 
     /** Textract rejects a request carrying more than this many queries. */
     static final int MAX_QUERIES = 15;
@@ -68,7 +83,14 @@ public class QueryIdExtractor implements IdExtractor {
             Query.builder().alias(ALIAS_VALIDITY).text("Until what date is this document valid?").build(),
             // And a third phrasing for the bare label: an NZ licence prints "6. Expires" with no
             // "date" and no "valid" anywhere near it.
-            Query.builder().alias(ALIAS_EXPIRES).text("When does this document expire?").build());
+            Query.builder().alias(ALIAS_EXPIRES).text("When does this document expire?").build(),
+            // The document's own number. Licences label it "Licence No." / "Licence number" (NZ
+            // "5a."), passports "Passport No." — two phrasings, reconciled in chooseIdNumber.
+            Query.builder().alias(ALIAS_ID_NUMBER).text("What is the licence number or document number?").build(),
+            Query.builder().alias(ALIAS_PASSPORT_NO).text("What is the passport number?").build(),
+            // Some Australian cards print the holder's name against a "CITIZEN" label rather than
+            // under "Name". Only consulted when no other name reading came back — see chooseName.
+            Query.builder().alias(ALIAS_CITIZEN).text("What is the name printed next to or under CITIZEN?").build());
 
     static {
         // The cap used to be a remark in a comment. Exceeding it is an InvalidParameterException,
@@ -93,6 +115,15 @@ public class QueryIdExtractor implements IdExtractor {
 
     @Override
     public ExtractedIdFields extract(String bucket, String s3Key) {
+        return fieldsFrom(analyze(bucket, s3Key));
+    }
+
+    /**
+     * The one Textract call, returning every block. Split from {@link #fieldsFrom} so
+     * {@link AutoIdExtractor} can also look for a passport MRZ among the same response's LINE
+     * blocks instead of paying for a second call.
+     */
+    List<Block> analyze(String bucket, String s3Key) {
         AnalyzeDocumentRequest req = AnalyzeDocumentRequest.builder()
                 .document(software.amazon.awssdk.services.textract.model.Document.builder()
                         .s3Object(S3Object.builder().bucket(bucket).name(s3Key).build())
@@ -102,7 +133,12 @@ public class QueryIdExtractor implements IdExtractor {
                 .build();
 
         AnalyzeDocumentResponse res = textract.analyzeDocument(req);
-        Map<String, Block> answers = answersByAlias(res.blocks());
+        return res.blocks();
+    }
+
+    /** Settles a queries response into fields. Pure: no Textract call. */
+    static ExtractedIdFields fieldsFrom(List<Block> blocks) {
+        Map<String, Block> answers = answersByAlias(blocks);
 
         Block dobBlock = answers.get(ALIAS_DOB);
         ExtractedField<LocalDate> dob =
@@ -111,14 +147,60 @@ public class QueryIdExtractor implements IdExtractor {
         return new ExtractedIdFields(
                 chooseName(answers.get(ALIAS_FULL_NAME),
                            answers.get(ALIAS_GIVEN_NAMES),
-                           answers.get(ALIAS_SURNAME)),
+                           answers.get(ALIAS_SURNAME),
+                           answers.get(ALIAS_CITIZEN)),
                 dob,
                 rejectDobEcho(
                         chooseExpiry(answers.get(ALIAS_EXPIRY),
                                      answers.get(ALIAS_VALIDITY),
                                      answers.get(ALIAS_EXPIRES)),
                         dob),
-                rawText(res.blocks()));
+                chooseIdNumber(answers.get(ALIAS_ID_NUMBER), answers.get(ALIAS_PASSPORT_NO)),
+                null,
+                rawText(blocks));
+    }
+
+    /**
+     * The name, falling back to whatever is printed against "CITIZEN" when neither the full-name
+     * question nor the given-name and surname pair produced one.
+     *
+     * <p>Last resort only: the label is an unusual one, and a semantic match against it on a card
+     * that does not carry it can land on anything. Hence the shape check — a reading with digits
+     * in it is a number, not a name.
+     */
+    static ExtractedField<String> chooseName(Block fullBlock, Block givenBlock, Block surnameBlock,
+                                             Block citizenBlock) {
+        ExtractedField<String> name = chooseName(fullBlock, givenBlock, surnameBlock);
+        if (name.isPresent()) return name;
+
+        String citizen = text(citizenBlock);
+        if (citizen == null || !NAME_SHAPE.matcher(citizen).matches()) return name;
+        return ExtractedField.fromPercent(citizen, confidence(citizenBlock));
+    }
+
+    /**
+     * The document's number, from whichever of the two number questions read a plausible one.
+     *
+     * <p>Normalised before it is judged — uppercased, spaces and dashes removed — because cards
+     * print numbers in groups and OCR reports the gaps. A reading that is really a date (a
+     * semantic match onto "Date of issue" is the usual culprit) or too short to be a number is
+     * dropped rather than stored. Between two plausible readings the licence/document question
+     * stays the incumbent and the passport one must be strictly more confident to replace it.
+     */
+    static ExtractedField<String> chooseIdNumber(Block numberBlock, Block passportBlock) {
+        ExtractedField<String> best = idNumber(numberBlock);
+        ExtractedField<String> candidate = idNumber(passportBlock);
+        if (!candidate.isPresent()) return best;
+        if (!best.isPresent()) return candidate;
+        return moreConfident(candidate, best) ? candidate : best;
+    }
+
+    private static ExtractedField<String> idNumber(Block block) {
+        String raw = text(block);
+        if (raw == null || IdDateParser.parseDayFirst(raw) != null) return ExtractedField.empty();
+        String normalised = raw.toUpperCase().replaceAll("[\\s-]", "");
+        if (!ID_NUMBER_SHAPE.matcher(normalised).matches()) return ExtractedField.empty();
+        return ExtractedField.fromPercent(normalised, confidence(block));
     }
 
     /**

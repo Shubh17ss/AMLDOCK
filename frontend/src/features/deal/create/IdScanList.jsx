@@ -1,7 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, CircularProgress, FormControl, IconButton, InputLabel,
-  LinearProgress, MenuItem, Select, Stack, Typography,
+  Alert, Box, Button, Chip, CircularProgress, IconButton, LinearProgress, Stack, Typography,
 } from '@mui/material';
 import CameraAltIcon from '@mui/icons-material/CameraAlt';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
@@ -10,11 +9,19 @@ import BadgeIcon from '@mui/icons-material/Badge';
 import { CameraCaptureDialog } from '../../../components/CameraCaptureDialog.jsx';
 import { IdExtractionSummary } from './IdExtractionSummary.jsx';
 import {
-  ID_DOCUMENT_TYPES, TYPES_WITH_BACK, documentTypeLabel, uploadToS3, deleteDocument,
+  TYPES_WITH_BACK, documentTypeLabel, uploadToS3, deleteDocument,
 } from '../../../api/documents.js';
 import { tokens, fonts } from '../../../theme/theme.js';
 
 const MAX_BYTES = 25 * 1024 * 1024;
+
+/**
+ * Every new individual's first image goes up as this. The broker no longer says what the ID is:
+ * extraction reads the card, works out whether it is a licence or a passport and from where, and
+ * rewrites the type. One it cannot place stays "Unidentified ID".
+ */
+const UNKNOWN_ID = 'UNKNOWN_ID';
+const READING = new Set(['PENDING', 'IN_PROGRESS']);
 
 /**
  * The client's identity documents — one card per individual.
@@ -32,9 +39,10 @@ const MAX_BYTES = 25 * 1024 * 1024;
  *   dealId    — required; the uploads have nowhere to go without it
  *   documents — already-uploaded ID documents for this deal (from listDealDocuments)
  *   onUploaded(doc) / onRemoved(id) — so the parent can refresh its list
+ *
+ * <p>There is no ID-type picker: see UNKNOWN_ID above.
  */
 export function IdScanList({ dealId, documents = [], onUploaded, onRemoved }) {
-  const [idType, setIdType] = useState(ID_DOCUMENT_TYPES[0].value);
   // { ownerId, side } for an image being added to an existing person, or null for a new one.
   const [target, setTarget] = useState(null);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -66,9 +74,9 @@ export function IdScanList({ dealId, documents = [], onUploaded, onRemoved }) {
     try {
       const doc = await uploadToS3({
         file,
-        // Adding to an existing person keeps that person's document type; only a new individual
-        // takes the type from the selector.
-        documentType: target?.documentType ?? idType,
+        // Adding to an existing person keeps that person's document type — by the time a back is
+        // added the front has usually been identified. A new individual starts unknown.
+        documentType: target?.documentType ?? UNKNOWN_ID,
         dealId,
         beneficialOwnerId: target?.ownerId ?? null,
         idSide: target?.side ?? 'FRONT',
@@ -111,21 +119,6 @@ export function IdScanList({ dealId, documents = [], onUploaded, onRemoved }) {
   return (
     <Stack spacing={1.5}>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }}>
-        <FormControl sx={{ minWidth: { sm: 200 } }} size="small">
-          <InputLabel id="id-type-label">ID type</InputLabel>
-          <Select
-            labelId="id-type-label"
-            label="ID type"
-            value={idType}
-            onChange={(e) => setIdType(e.target.value)}
-            disabled={busy}
-          >
-            {ID_DOCUMENT_TYPES.map((t) => (
-              <MenuItem key={t.value} value={t.value}>{t.label}</MenuItem>
-            ))}
-          </Select>
-        </FormControl>
-
         <Stack direction="row" spacing={1} sx={{ flex: 1 }}>
           <Button
             variant="contained"
@@ -157,6 +150,7 @@ export function IdScanList({ dealId, documents = [], onUploaded, onRemoved }) {
 
       <Typography variant="caption" sx={{ color: tokens.muted }}>
         One card per person — add its back if it has one. A different ID is a different individual.
+        The ID type is read off the scan.
       </Typography>
 
       {busy && (
@@ -204,7 +198,8 @@ export function IdScanList({ dealId, documents = [], onUploaded, onRemoved }) {
         open={cameraOpen}
         onClose={() => { setCameraOpen(false); setTarget(null); }}
         onCapture={upload}
-        suggestedName={`${(target?.documentType ?? idType).toLowerCase()}-${(target?.side ?? 'front').toLowerCase()}`}
+        suggestedName={`${(target?.documentType && target.documentType !== UNKNOWN_ID
+          ? target.documentType : 'id').toLowerCase()}-${(target?.side ?? 'front').toLowerCase()}`}
       />
     </Stack>
   );
@@ -217,6 +212,9 @@ function PersonCard({ index, person, busy, removingId, onRemove, onCapture, onBr
   // wants later, but a broker holding only the front must still be able to move on. Passports
   // are excluded because their photo page is the whole document.
   const suggestBack = TYPES_WITH_BACK.has(documentType) && front && !back;
+  // Still unknown while either image is being read: say it is being worked on, not that it failed.
+  const detecting = documentType === UNKNOWN_ID
+    && [front, back].some((d) => d && READING.has(d.ocrStatus));
 
   return (
     <Stack
@@ -229,7 +227,7 @@ function PersonCard({ index, person, busy, removingId, onRemove, onCapture, onBr
       <Stack direction="row" alignItems="center" spacing={1.5}>
         <Chip
           size="small"
-          label={documentTypeLabel(documentType)}
+          label={detecting ? 'Detecting…' : documentTypeLabel(documentType)}
           sx={{ fontFamily: fonts.mono, fontSize: '0.66rem' }}
         />
         <Typography variant="body2" sx={{ flex: 1, color: tokens.muted }}>

@@ -15,6 +15,7 @@ const FIELDS = [
   { key: 'fullName',    label: 'Name' },
   { key: 'dateOfBirth', label: 'Date of birth', format: fmtDate },
   { key: 'expiryDate',  label: 'Expires',       format: fmtDate },
+  { key: 'idNumber',    label: 'ID number' },
 ];
 
 /**

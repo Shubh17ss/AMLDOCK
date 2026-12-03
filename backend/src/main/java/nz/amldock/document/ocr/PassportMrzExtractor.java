@@ -63,7 +63,7 @@ public class PassportMrzExtractor implements IdExtractor {
         List<Block> lines = res.blocks().stream()
                 .filter(b -> b.blockType() == BlockType.LINE && b.text() != null)
                 .toList();
-        String rawText = lines.stream().map(Block::text).collect(Collectors.joining("\\n"));
+        String rawText = lines.stream().map(Block::text).collect(Collectors.joining("\n"));
 
         Optional<MrzParser.Mrz> parsed = MrzParser.parse(lines.stream().map(Block::text).toList());
         if (parsed.isEmpty()) {
@@ -74,17 +74,27 @@ public class PassportMrzExtractor implements IdExtractor {
         MrzParser.Mrz mrz = parsed.get();
         if (!mrz.compositeValid()) {
             // Individual dates may still validate; the composite failing usually means the
-            // personal-number field was misread, which we do not retain anyway.
+            // personal-number field was misread, which we do not retain.
             log.debug("MRZ composite check digit failed for {}", s3Key);
         }
 
-        // The name sits outside any check digit, so it keeps the OCR engine's own confidence.
-        BigDecimal nameConfidence = averageMrzLineConfidence(lines);
+        return fromMrz(mrz, lines, rawText);
+    }
 
+    /**
+     * The fields a parsed MRZ yields. Shared with {@link AutoIdExtractor}, which finds the zone
+     * among the lines of a queries response rather than a plain text-detection one.
+     *
+     * <p>Dates and the document number survive only past their own check digit, so they carry
+     * certainty. The name sits outside any check digit and keeps the OCR engine's confidence.
+     */
+    static ExtractedIdFields fromMrz(MrzParser.Mrz mrz, List<Block> lines, String rawText) {
         return new ExtractedIdFields(
-                ExtractedField.of(mrz.fullName(), nameConfidence),
+                ExtractedField.of(mrz.fullName(), averageMrzLineConfidence(lines)),
                 ExtractedField.of(mrz.dateOfBirth(), CHECK_DIGIT_CONFIDENCE),
                 ExtractedField.of(mrz.expiryDate(), CHECK_DIGIT_CONFIDENCE),
+                ExtractedField.of(mrz.documentNumber(), CHECK_DIGIT_CONFIDENCE),
+                null,
                 rawText);
     }
 

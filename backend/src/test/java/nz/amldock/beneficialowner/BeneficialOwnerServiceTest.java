@@ -138,6 +138,53 @@ class BeneficialOwnerServiceTest {
                 eq(OWNER_ID), eq("Anna Eriksson"), eq(LocalDate.of(1974, 8, 12)));
     }
 
+    /** todo.md: a date of birth read off the card lands on the individual's own Date of birth. */
+    @Test
+    void aReadDateOfBirthReachesTheIndividualsNode() {
+        BeneficialOwner owner = existing(OWNER_ID, null, null, null);
+        when(owners.findById(OWNER_ID)).thenReturn(Optional.of(owner));
+
+        service.applyExtraction(scan(OWNER_ID, IdSide.FRONT),
+                fields(null, LocalDate.of(1985, 3, 12), null, "0.950"));
+
+        verify(ownership).refreshExtractedIndividual(eq(OWNER_ID), any(), eq(LocalDate.of(1985, 3, 12)));
+    }
+
+    @Test
+    void theIdNumberAndTypeAreRecordedOnTheIndividualsNode() {
+        BeneficialOwner owner = existing(OWNER_ID, null, null, null);
+        when(owners.findById(OWNER_ID)).thenReturn(Optional.of(owner));
+        when(ownership.recordExtractedIdDocument(OWNER_ID, "NZ_DRIVER_LICENCE", "DL123456", false))
+                .thenReturn(true);
+
+        service.applyExtraction(scan(OWNER_ID, IdSide.FRONT), withNumber("DL123456", "0.940"));
+
+        verify(ownership).recordExtractedIdDocument(OWNER_ID, "NZ_DRIVER_LICENCE", "DL123456", false);
+        assertThat(owner.getExtractionConfidence()).contains("idNumber");
+    }
+
+    @Test
+    void aBetterReadNumberReplacesAnEarlierOcrOne() {
+        BeneficialOwner owner = existing(OWNER_ID, null, null, null);
+        owner.setExtractionConfidence("{\"idNumber\":0.700}");
+        when(owners.findById(OWNER_ID)).thenReturn(Optional.of(owner));
+
+        service.applyExtraction(scan(OWNER_ID, IdSide.BACK), withNumber("DL123456", "0.950"));
+
+        verify(ownership).recordExtractedIdDocument(OWNER_ID, "NZ_DRIVER_LICENCE", "DL123456", true);
+    }
+
+    /** No stored OCR confidence means the number on the node was typed by hand: never replace it. */
+    @Test
+    void aHandEnteredNumberIsNotReplaced() {
+        BeneficialOwner owner = existing(OWNER_ID, null, null, null);
+        when(owners.findById(OWNER_ID)).thenReturn(Optional.of(owner));
+
+        service.applyExtraction(scan(OWNER_ID, IdSide.FRONT), withNumber("DL123456", "0.990"));
+
+        verify(ownership).recordExtractedIdDocument(OWNER_ID, "NZ_DRIVER_LICENCE", "DL123456", false);
+    }
+
     @Test
     void theBackOfACardDoesNotEraseWhatTheFrontRead() {
         // A licence back typically reads nothing. Front and back arrive in either order, so
@@ -464,6 +511,12 @@ class BeneficialOwnerServiceTest {
                 ExtractedField.of(dob, c),
                 ExtractedField.of(expiry, c),
                 "raw text");
+    }
+
+    private static ExtractedIdFields withNumber(String number, String confidence) {
+        return new ExtractedIdFields(
+                ExtractedField.empty(), ExtractedField.empty(), ExtractedField.empty(),
+                ExtractedField.of(number, new BigDecimal(confidence)), null, "raw text");
     }
 
     private static BeneficialOwner existing(Long id, String name, LocalDate dob, LocalDate expiry) {

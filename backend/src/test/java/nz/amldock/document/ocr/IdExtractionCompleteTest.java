@@ -6,6 +6,8 @@ import nz.amldock.audit.AuditService;
 import nz.amldock.beneficialowner.BeneficialOwnerService;
 import nz.amldock.document.Document;
 import nz.amldock.document.DocumentRepository;
+import nz.amldock.document.DocumentStatus;
+import nz.amldock.document.DocumentType;
 import nz.amldock.document.OcrStatus;
 import nz.amldock.user.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -75,5 +77,62 @@ class IdExtractionCompleteTest {
 
         verify(audit).recordForUser(eq(7L), any(), eq(AuditAction.OCR_COMPLETED), eq("Document"), anyLong(),
                 argThat(s -> !s.contains("not applied")));
+    }
+
+    /* ---------- an unknown scan is identified ---------- */
+
+    private static ExtractedIdFields identifiedAs(DocumentType type) {
+        return ExtractedIdFields.empty("NEW ZEALAND DRIVER LICENCE").withInferredType(type);
+    }
+
+    @Test
+    void anUnknownScanAndItsOtherSideTakeTheInferredType() {
+        doc.setDocumentType(DocumentType.UNKNOWN_ID);
+        doc.setBeneficialOwnerId(3L);
+        Document back = new Document();
+        back.setDocumentType(DocumentType.UNKNOWN_ID);
+        when(documents.findAllByBeneficialOwnerIdAndStatus(3L, DocumentStatus.ACTIVE))
+                .thenReturn(List.of(doc, back));
+        when(beneficialOwners.applyExtraction(any(), any())).thenReturn(true);
+
+        service.complete(9L, identifiedAs(DocumentType.NZ_DRIVER_LICENCE));
+
+        assertThat(doc.getDocumentType()).isEqualTo(DocumentType.NZ_DRIVER_LICENCE);
+        assertThat(back.getDocumentType()).isEqualTo(DocumentType.NZ_DRIVER_LICENCE);
+        assertThat(doc.getOcrFields()).contains("\"inferredType\":\"NZ_DRIVER_LICENCE\"");
+        verify(audit).recordForUser(eq(7L), any(), eq(AuditAction.OCR_COMPLETED), eq("Document"), eq(9L),
+                contains("identified as NZ_DRIVER_LICENCE"));
+    }
+
+    @Test
+    void aKnownTypeIsNeverOverwritten() {
+        doc.setDocumentType(DocumentType.AU_PASSPORT);
+        when(beneficialOwners.applyExtraction(any(), any())).thenReturn(true);
+
+        service.complete(9L, identifiedAs(DocumentType.NZ_DRIVER_LICENCE));
+
+        assertThat(doc.getDocumentType()).isEqualTo(DocumentType.AU_PASSPORT);
+    }
+
+    @Test
+    void anUnidentifiedScanStaysUnknown() {
+        doc.setDocumentType(DocumentType.UNKNOWN_ID);
+        when(beneficialOwners.applyExtraction(any(), any())).thenReturn(true);
+
+        service.complete(9L, ExtractedIdFields.empty("glare"));
+
+        assertThat(doc.getDocumentType()).isEqualTo(DocumentType.UNKNOWN_ID);
+    }
+
+    @Test
+    void theIdNumberIsKeptOnTheDocument() {
+        doc.setDocumentType(DocumentType.NZ_DRIVER_LICENCE);
+        when(beneficialOwners.applyExtraction(any(), any())).thenReturn(true);
+
+        service.complete(9L, new ExtractedIdFields(ExtractedField.empty(), ExtractedField.empty(),
+                ExtractedField.empty(), ExtractedField.of("DL123456", new java.math.BigDecimal("0.940")),
+                null, "raw"));
+
+        assertThat(doc.getOcrFields()).contains("\"idNumber\":{\"value\":\"DL123456\"");
     }
 }

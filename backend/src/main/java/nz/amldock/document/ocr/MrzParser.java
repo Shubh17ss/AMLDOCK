@@ -29,11 +29,15 @@ public final class MrzParser {
      * @param dateOfBirth     null when absent or when its check digit failed
      * @param expiryDate      null when absent or when its check digit failed
      * @param compositeValid  whether the final check digit over the whole line agrees
+     * @param documentNumber  the passport number, filler stripped; null when its check digit failed
+     * @param issuingCountry  ICAO three-letter code from line 1 (NZL, AUS, ...), or null if unreadable
      */
     public record Mrz(String fullName,
                       LocalDate dateOfBirth,
                       LocalDate expiryDate,
-                      boolean compositeValid) {}
+                      boolean compositeValid,
+                      String documentNumber,
+                      String issuingCountry) {}
 
     /**
      * Finds and parses the MRZ among raw OCR lines.
@@ -94,8 +98,14 @@ public final class MrzParser {
         LocalDate expiry = checkDigitMatches(expiryRaw, expiryCd)
                 ? IdDateParser.parseMrzExpiry(expiryRaw) : null;
 
+        // Same rule as the dates: a number whose check digit fails is discarded, not kept at a
+        // lower confidence.
+        String numberRaw = line2.substring(0, 9);
+        String documentNumber = checkDigitMatches(numberRaw, line2.charAt(9))
+                ? emptyToNull(tidy(numberRaw).replace(" ", "")) : null;
+
         // The composite spans document number, both dates and the personal number, each with its
-        // own check digit. The document number is read only to feed this — it is not retained.
+        // own check digit.
         String composite = line2.substring(0, 10) + line2.substring(13, 20)
                 + line2.substring(21, 28) + line2.substring(28, 43);
         boolean compositeValid = checkDigitMatches(composite, line2.charAt(43));
@@ -104,7 +114,17 @@ public final class MrzParser {
 
         // Nothing survived: not an MRZ, or too badly read to be one.
         if (name == null && dob == null && expiry == null) return Optional.empty();
-        return Optional.of(new Mrz(name, dob, expiry, compositeValid));
+        return Optional.of(new Mrz(name, dob, expiry, compositeValid, documentNumber, parseIssuingCountry(l1)));
+    }
+
+    /** Line 1 positions 2..5 — {@code P<NZL...}. Letters only; anything else is a misread. */
+    private static String parseIssuingCountry(String line1) {
+        String code = line1.substring(2, 5).replace("<", "");
+        return code.matches("[A-Z]{3}") ? code : null;
+    }
+
+    private static String emptyToNull(String s) {
+        return s == null || s.isEmpty() ? null : s;
     }
 
     /** Line 1 is {@code P<ISS SURNAME<<GIVEN<NAMES<<<...}; returns "GIVEN NAMES SURNAME". */
