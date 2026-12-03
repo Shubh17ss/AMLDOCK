@@ -103,6 +103,19 @@ amldock:
     app-base-url: ${APP_BASE_URL}
 
 logging:
+  # Console stays plain text for journalctl. The file is JSON lines (one event per line, stack
+  # trace included) that the CloudWatch agent ships to /amldock/backend/app (backend-deploy.md 12).
+  # /var/log/amldock must exist and be owned by amldock; if it doesn't, only the file is lost.
+  file:
+    name: /var/log/amldock/app.log
+  structured:
+    format:
+      file: logstash
+  logback:
+    rollingpolicy:
+      max-file-size: 50MB
+      max-history: 5
+      total-size-cap: 300MB
   level:
     root: INFO
     nz.amldock: INFO
