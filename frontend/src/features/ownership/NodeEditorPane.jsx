@@ -247,10 +247,12 @@ export function NodeEditorPane({
               to sit underneath it, which meant reading about one party showed you every file on
               the deal; it now lives on the deal, where a reader already goes to ask what the deal
               is. The ID scans below are the exception that proves the rule — they are linked to
-              the person rather than to this node, and they are still this node's evidence. */}
+              the person rather than to this node, and they are still this node's evidence. This
+              is the only place they are listed, so it is also where they are deleted. */}
           <DocumentUploader
             dealId={dealId}
             ownershipNodeId={selected.id}
+            beneficialOwnerId={selected.beneficialOwnerId ?? null}
             allowedTypes={ACCEPTED_DOCUMENT_TYPES[selected.nodeType]}
             canUpload={canUpload ?? !readOnly}
             frozenDocuments={versionNodeDocs}
