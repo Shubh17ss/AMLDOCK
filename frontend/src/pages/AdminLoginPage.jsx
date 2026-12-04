@@ -60,7 +60,7 @@ export function AdminLoginPage() {
       const from = location.state?.from?.pathname || '/app';
       navigate(from, { replace: true });
     } catch (err) {
-      setError(err.response?.data?.message || 'Invalid or expired code');
+      setError(err.response?.status === 401 ? 'Invalid OTP' : (err.response?.data?.message || 'Invalid OTP'));
     } finally {
       setSubmitting(false);
     }

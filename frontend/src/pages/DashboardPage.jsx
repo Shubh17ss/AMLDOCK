@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Box, Stack, Typography } from '@mui/material';
+import { Link as RouterLink } from 'react-router-dom';
+import { Box, Link, Stack, Typography } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { roleLabel, canAccessAllModules, canManageReview, isBroker } from '../auth/roles.js';
@@ -13,6 +14,7 @@ import { listDocumentReviews, reviewStatusOf } from '../api/documentReviews.js';
 import { REVIEW_META } from '../components/documents/reviewStatus.jsx';
 import { useDashboardScope } from '../dashboard/DashboardScope.jsx';
 import { greeting } from './dashboard/greeting.js';
+import { hasUserGuide } from '../features/guide/roleGuide.js';
 import { tokens, fonts } from '../theme/theme.js';
 
 // Widest a tile gets, and the page's measure with it — three of these across is the widest the
@@ -138,6 +140,16 @@ export function DashboardPage() {
           <Typography sx={{ fontSize: '0.95rem', color: tokens.muted, mt: 1 }}>
             {today()}, signed in as {roleLabel(user?.role)}
           </Typography>
+          {hasUserGuide(user?.role) && (
+            <Link
+              component={RouterLink}
+              to="/user-guide"
+              underline="always"
+              sx={{ display: 'inline-block', mt: 0.75, color: tokens.blue, fontSize: '0.92rem' }}
+            >
+              User guide
+            </Link>
+          )}
         </Box>
         {/* Mobile only — on desktop the scope selector lives in the sidebar. */}
         <Box sx={{ display: { xs: 'block', md: 'none' } }}>

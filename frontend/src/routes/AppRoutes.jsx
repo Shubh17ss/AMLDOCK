@@ -13,6 +13,7 @@ import { PrivacyPage, TermsPage } from '../pages/LegalPages.jsx';
 import { LoginPage } from '../pages/LoginPage.jsx';
 import { AdminLoginPage } from '../pages/AdminLoginPage.jsx';
 import { ProfilePage } from '../pages/ProfilePage.jsx';
+import { UserGuidePage } from '../pages/UserGuidePage.jsx';
 import { BranchUsersPage } from '../pages/BranchUsersPage.jsx';
 import { FirmAdminDetailPage } from '../pages/admin/FirmAdminDetailPage.jsx';
 import { ReportingEntityPage, ReportingEntityRedirect } from '../pages/ReportingEntityPage.jsx';
@@ -92,6 +93,7 @@ export function AppRoutes() {
         <Route path="/app" element={<HomeRedirect />} />
         <Route path="/dashboard" element={flat(<DashboardPage />)} />
         <Route path="/profile" element={flat(<ProfilePage />)} />
+        <Route path="/user-guide" element={flat(<UserGuidePage />)} />
 
         {/* The CDD group's own address. It used to be a stats dashboard; the figures now live in
             Reporting › Management Reports, so the header goes straight to the deal list. */}

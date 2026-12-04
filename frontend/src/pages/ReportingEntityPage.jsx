@@ -14,7 +14,7 @@ import { tokens } from '../theme/theme.js';
  * compliance officer details and the branches may be edited. ROOT manages every entity from
  * Settings › Reporting Entities instead.
  *
- * <p>What is read-only here is changed by asking: the "Contact AMLDOCK admin" link raises a query
+ * <p>What is read-only here is changed by asking: the "Contact Support" link raises a query
  * in ROOT's Workspace › Queries.
  *
  * <p>Another entity's id is refused here before a request is made, and by assertVisible on the
@@ -40,7 +40,7 @@ export function ReportingEntityPage() {
             onClick={() => setContactOpen(true)}
             sx={{ color: tokens.blue, fontWeight: 400, fontSize: '0.92rem' }}
           >
-            Contact AMLDOCK admin for changes
+            Contact Support
           </Link>
         )}
       />

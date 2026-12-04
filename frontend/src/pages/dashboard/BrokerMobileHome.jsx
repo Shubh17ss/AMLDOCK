@@ -1,4 +1,4 @@
-import { Box, Stack, Typography } from '@mui/material';
+import { Box, Link, Stack, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import { ScopeSelector } from '../../components/dashboard/ScopeSelector.jsx';
 import { DEALS_PATH } from '../../navigation/moduleRegistry.jsx';
@@ -45,6 +45,15 @@ export function BrokerMobileHome() {
         <ActionRow to={DEALS_PATH} label="My deals" icon={<DealsGlyph />} />
         <ActionRow to="/my-training" label="My learnings" icon={<LearningGlyph />} />
       </Stack>
+
+      <Link
+        component={RouterLink}
+        to="/user-guide"
+        underline="always"
+        sx={{ alignSelf: 'center', color: tokens.blue, fontSize: '0.92rem', pt: 0.5 }}
+      >
+        User guide
+      </Link>
     </Stack>
   );
 }

@@ -1,5 +1,6 @@
 // Central role model — mirrors backend nz.amldock.user.Role.
 // Keep this in sync with Role.java / RoleRules.
+// The User Guide (features/guide/roleGuide.js) describes these rules in plain words — update it too.
 
 export const ROLES = [
   'ROOT',

@@ -56,7 +56,8 @@ export function LoginPage() {
       const from = location.state?.from?.pathname || '/app';
       navigate(from, { replace: true });
     } catch (err) {
-      setError(err.response?.data?.message || 'Invalid or expired code');
+      // 401 is a wrong or expired code; anything else (e.g. 429, too many attempts) keeps its own message.
+      setError(err.response?.status === 401 ? 'Invalid OTP' : (err.response?.data?.message || 'Invalid OTP'));
     } finally {
       setSubmitting(false);
     }

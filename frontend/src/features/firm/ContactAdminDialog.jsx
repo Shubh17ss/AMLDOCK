@@ -25,7 +25,7 @@ export function ContactAdminDialog({ open, onClose }) {
   const mut = useMutation({
     mutationFn: () => raiseQuery({ message: message.trim() }),
     onSuccess: () => {
-      showToast({ severity: 'success', message: 'Sent to the AMLDOCK admin team' });
+      showToast({ severity: 'success', message: 'Sent to AMLDOCK support' });
       onClose();
     },
     onError: (e) => setError(e.response?.data?.message || 'That didn’t go through. Try again.'),
@@ -34,15 +34,15 @@ export function ContactAdminDialog({ open, onClose }) {
   return (
     <Dialog open={open} onClose={mut.isPending ? undefined : onClose} maxWidth="sm" fullWidth>
       <DialogTitle component="div" sx={{ pb: 1 }}>
-        <Typography variant="h6" component="h2">Contact AMLDOCK admin</Typography>
+        <Typography variant="h6" component="h2">Contact Support</Typography>
         <Typography sx={{ fontSize: '0.85rem', color: tokens.muted, mt: 0.5 }}>
-          Describe the change you need. The AMLDOCK admin team will be emailed and will follow up.
+          Describe what you need. The AMLDOCK support team will be emailed and will follow up.
         </Typography>
       </DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           <TextField
-            label="Describe the change"
+            label="How can we help?"
             multiline
             minRows={5}
             fullWidth
