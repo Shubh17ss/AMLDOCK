@@ -78,6 +78,27 @@ public class UserController {
     public UserDto create(@AuthenticationPrincipal UserPrincipal principal,
                           @Valid @RequestBody CreateUserRequest req) {
         UserService.Created created = users.create(principal, req);
+        onboard(created);
+        return UserDto.from(created.member(), created.existingAccount());
+    }
+
+    /**
+     * At most {@link UserService#MAX_BULK_ROWS} rows per call; who may import is checked first.
+     * All-or-nothing: the service throws before anything commits if any row is invalid. Only once
+     * every user is in does each get the same audit row and onboarding email as a manual add —
+     * sent here, after the service's transaction, so a rolled-back import emails nobody.
+     */
+    @PostMapping("/bulk")
+    @PreAuthorize("isAuthenticated()")
+    public List<UserDto> createBulk(@AuthenticationPrincipal UserPrincipal principal,
+                                    @RequestBody BulkCreateUsersRequest req) {
+        List<UserService.Created> created = users.createBulk(principal, req);
+        created.forEach(this::onboard);
+        return created.stream().map(c -> UserDto.from(c.member(), c.existingAccount())).toList();
+    }
+
+    /** Audit and email one newly added member. UserOnboarding swallows send failures. */
+    private void onboard(UserService.Created created) {
         UserService.Member m = created.member();
         User u = m.user();
         if (created.existingAccount()) {
@@ -90,19 +111,6 @@ public class UserController {
                     "Created user " + u.getEmail() + " with role " + m.role());
             onboarding.sendWelcome(u);
         }
-        return UserDto.from(m, created.existingAccount());
-    }
-
-    /** At most {@link UserService#MAX_BULK_ROWS} rows per call; who may import is checked first. */
-    @PostMapping("/bulk")
-    @PreAuthorize("isAuthenticated()")
-    public List<UserDto> createBulk(@AuthenticationPrincipal UserPrincipal principal,
-                                    @RequestBody BulkCreateUsersRequest req) {
-        List<UserService.Member> created = users.createBulk(principal, req);
-        audit.record(AuditAction.USER_CREATED, "User", null,
-                "Imported " + created.size() + " users");
-        // Imported users get no welcome email by design.
-        return created.stream().map(UserDto::from).toList();
     }
 
     /** {@code firmId} picks the entity ROOT edits the user in; see UserService.update. */
