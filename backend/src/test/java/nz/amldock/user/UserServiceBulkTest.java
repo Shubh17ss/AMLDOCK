@@ -84,12 +84,13 @@ class UserServiceBulkTest {
         stubActiveFirmAndBranch();
         stubSave();
 
-        var req = new BulkCreateUsersRequest(1L, List.of(
-                new Row("Alice", "alice@firm.com", "AGENT", ""),
-                new Row("Bob", "bob@firm.com", "agent_pa", "ignored")
+        var req = new BulkCreateUsersRequest(1L, null, List.of(
+                new Row("Alice", "alice@firm.com", "AGENT"),
+                new Row("Bob", "bob@firm.com", "agent_pa")
         ));
 
-        List<UserService.Member> created = service.createBulk(salesManager, req);
+        List<UserService.Member> created = service.createBulk(salesManager, req).stream()
+                .map(UserService.Created::member).toList();
 
         assertThat(created).hasSize(2);
         assertThat(created).allMatch(m -> m.branchId().equals(10L) && m.firmId().equals(1L));
@@ -107,10 +108,10 @@ class UserServiceBulkTest {
         stubActiveFirmAndBranch();
         stubSave();
 
-        var req = new BulkCreateUsersRequest(1L, List.of(
-                new Row("Alice", "alice@firm.com", "AGENT", ""),
-                new Row("Cara", "cara@firm.com", "SENIOR_MANAGER", ""), // not creatable by a sales manager
-                new Row("Dan", "not-an-email", "AGENT", "")             // invalid email
+        var req = new BulkCreateUsersRequest(1L, null, List.of(
+                new Row("Alice", "alice@firm.com", "AGENT"),
+                new Row("Cara", "cara@firm.com", "SENIOR_MANAGER"), // not creatable by a sales manager
+                new Row("Dan", "not-an-email", "AGENT")             // invalid email
         ));
 
         assertThatThrownBy(() -> service.createBulk(salesManager, req))
@@ -127,9 +128,9 @@ class UserServiceBulkTest {
         stubActiveFirmAndBranch();
         stubSave();
 
-        var req = new BulkCreateUsersRequest(1L, List.of(
-                new Row("Alice", "dup@firm.com", "AGENT", ""),
-                new Row("Alice 2", "DUP@firm.com", "AGENT", "")
+        var req = new BulkCreateUsersRequest(1L, null, List.of(
+                new Row("Alice", "dup@firm.com", "AGENT"),
+                new Row("Alice 2", "DUP@firm.com", "AGENT")
         ));
 
         assertThatThrownBy(() -> service.createBulk(salesManager, req))
@@ -152,8 +153,8 @@ class UserServiceBulkTest {
         when(users.findByEmailIgnoreCase("taken@firm.com")).thenReturn(Optional.of(taken));
         memberships.addHome(taken);
 
-        var req = new BulkCreateUsersRequest(1L, List.of(
-                new Row("Taken", "taken@firm.com", "AGENT", "")
+        var req = new BulkCreateUsersRequest(1L, null, List.of(
+                new Row("Taken", "taken@firm.com", "AGENT")
         ));
 
         assertThatThrownBy(() -> service.createBulk(salesManager, req))
@@ -168,13 +169,13 @@ class UserServiceBulkTest {
 
     private static List<Row> agentRows(int n) {
         return IntStream.range(0, n)
-                .mapToObj(i -> new Row("User " + i, "user" + i + "@firm.com", "AGENT", ""))
+                .mapToObj(i -> new Row("User " + i, "user" + i + "@firm.com", "AGENT"))
                 .toList();
     }
 
     @Test
     void rejectsMoreThanFiftyRows_beforeReadingAny() {
-        var req = new BulkCreateUsersRequest(1L, agentRows(UserService.MAX_BULK_ROWS + 1));
+        var req = new BulkCreateUsersRequest(1L, null, agentRows(UserService.MAX_BULK_ROWS + 1));
 
         assertThatThrownBy(() -> service.createBulk(salesManager, req))
                 .isInstanceOf(BadRequestException.class)
@@ -187,7 +188,7 @@ class UserServiceBulkTest {
         stubActiveFirmAndBranch();
         stubSave();
 
-        var req = new BulkCreateUsersRequest(1L, agentRows(UserService.MAX_BULK_ROWS));
+        var req = new BulkCreateUsersRequest(1L, null, agentRows(UserService.MAX_BULK_ROWS));
 
         assertThat(service.createBulk(salesManager, req)).hasSize(50);
     }
@@ -195,8 +196,8 @@ class UserServiceBulkTest {
     @Test
     void rejectsRoleThatCannotCreateUsers_beforeReadingAnyRow() {
         var agent = new UserPrincipal(5L, "agent@firm.com", null, Role.AGENT, 1L, 10L, true);
-        var req = new BulkCreateUsersRequest(1L, List.of(
-                new Row("X", "a@" + ".".repeat(100_000) + "@", "AGENT", "")));
+        var req = new BulkCreateUsersRequest(1L, null, List.of(
+                new Row("X", "a@" + ".".repeat(100_000) + "@", "AGENT")));
 
         assertThatThrownBy(() -> service.createBulk(agent, req))
                 .isInstanceOf(ForbiddenException.class);
@@ -206,8 +207,8 @@ class UserServiceBulkTest {
     @Test
     void rejectsOverlongEmail() {
         String local = "a".repeat(250);
-        var req = new BulkCreateUsersRequest(1L, List.of(
-                new Row("Long", local + "@x.co", "AGENT", ""))); // 255 chars
+        var req = new BulkCreateUsersRequest(1L, null, List.of(
+                new Row("Long", local + "@x.co", "AGENT"))); // 255 chars
 
         assertThatThrownBy(() -> service.createBulk(salesManager, req))
                 .isInstanceOf(BulkValidationException.class)
@@ -219,7 +220,7 @@ class UserServiceBulkTest {
     void dotRunEmailFailsFast() {
         // The old regex took ~n² steps on this shape; at 254 chars and with the linear pattern it is instant.
         String evil = "a@" + ".".repeat(240) + "@";
-        var req = new BulkCreateUsersRequest(1L, List.of(new Row("Evil", evil, "AGENT", "")));
+        var req = new BulkCreateUsersRequest(1L, null, List.of(new Row("Evil", evil, "AGENT")));
 
         assertTimeoutPreemptively(Duration.ofSeconds(1), () ->
                 assertThatThrownBy(() -> service.createBulk(salesManager, req))
@@ -231,10 +232,75 @@ class UserServiceBulkTest {
         stubActiveFirmAndBranch();
         stubSave();
 
-        var req = new BulkCreateUsersRequest(1L, List.of(
-                new Row("Jane", "jane.doe+aml@sub.example.co.nz", "AGENT", ""),
-                new Row("Raj", "r_k-1@firm.com", "AGENT", "")));
+        var req = new BulkCreateUsersRequest(1L, null, List.of(
+                new Row("Jane", "jane.doe+aml@sub.example.co.nz", "AGENT"),
+                new Row("Raj", "r_k-1@firm.com", "AGENT")));
 
         assertThat(service.createBulk(salesManager, req)).hasSize(2);
+    }
+
+    /* ---------- branch routing ---------- */
+
+    // A compliance officer in firm 1 — imports into whichever branch the screen is on.
+    final UserPrincipal complianceOfficer =
+            new UserPrincipal(98L, "co@firm.com", null, Role.AML_COMPLIANCE_OFFICER, 1L, null, true);
+
+    private static List<UserService.Member> members(List<UserService.Created> created) {
+        return created.stream().map(UserService.Created::member).toList();
+    }
+
+    @Test
+    void branchRolesJoinTheRequestedBranch_firmWideRolesJoinNoBranch() {
+        stubActiveFirmAndBranch();
+        stubSave();
+
+        var req = new BulkCreateUsersRequest(1L, 10L, List.of(
+                new Row("Alice", "alice@firm.com", "Agent"),
+                new Row("Aud", "aud@firm.com", "Auditor"),
+                new Row("Sam", "sam@firm.com", "Senior Manager")));
+
+        List<UserService.Member> created = members(service.createBulk(complianceOfficer, req));
+
+        assertThat(created).extracting(UserService.Member::role)
+                .containsExactly(Role.AGENT, Role.AUDIT, Role.SENIOR_MANAGER);
+        assertThat(created.get(0).branchId()).isEqualTo(10L);
+        assertThat(created.get(1).branchId()).isEqualTo(10L);
+        assertThat(created.get(2).branchId()).isNull();
+        assertThat(created).allMatch(m -> m.firmId().equals(1L));
+    }
+
+    @Test
+    void branchRoleWithoutABranchIsARowError() {
+        stubActiveFirmAndBranch();
+        stubSave();
+
+        var req = new BulkCreateUsersRequest(1L, null, List.of(
+                new Row("Sam", "sam@firm.com", "SENIOR_MANAGER"),
+                new Row("Alice", "alice@firm.com", "AGENT")));
+
+        assertThatThrownBy(() -> service.createBulk(complianceOfficer, req))
+                .isInstanceOf(BulkValidationException.class)
+                .satisfies(ex -> assertThat(((BulkValidationException) ex).getErrors())
+                        .singleElement()
+                        .satisfies(e -> {
+                            assertThat(e).extracting("field").isEqualTo("row 2");
+                            assertThat(e).extracting("message").asString().contains("pick a branch");
+                        }));
+    }
+
+    @Test
+    void salesManagerRowsAlwaysJoinTheirOwnBranch() {
+        stubActiveFirmAndBranch();
+        stubSave();
+
+        var req = new BulkCreateUsersRequest(1L, 77L, List.of(
+                new Row("Alice", "alice@firm.com", "Branch Admin")));
+
+        List<UserService.Member> created = members(service.createBulk(salesManager, req));
+
+        assertThat(created).singleElement().satisfies(m -> {
+            assertThat(m.role()).isEqualTo(Role.ADMIN);
+            assertThat(m.branchId()).isEqualTo(10L);
+        });
     }
 }

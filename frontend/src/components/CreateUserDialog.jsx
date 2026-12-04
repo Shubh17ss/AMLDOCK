@@ -10,35 +10,41 @@ import { listBranches, listFirms } from '../api/firms.js';
 import { useFirmRef } from '../hooks/useFirmRef.js';
 import { emailFieldProps, isBadEmail, isValidEmail } from '../utils/email.js';
 import { creatableRoles, requiresFirm, requiresBranch, roleLabel } from '../auth/roles.js';
-import { buildCsv, parseUsersCsv } from '../utils/csv.js';
+import { MAX_BULK_USERS, downloadUserTemplate, parseUserWorkbook } from '../utils/userImportExcel.js';
+import { useDashboardScope } from '../dashboard/DashboardScope.jsx';
 import { useToast } from './ToastProvider.jsx';
 import { tokens } from '../theme/theme.js';
 
 /**
  * Add-user dialog with two modes:
- *   - "Manual"     → the single-user form, scoped to the importer's privileges.
- *   - "Upload CSV" → bulk import (only when a firm context exists, i.e. lockedFirmId is set).
+ *   - "Manual"       → the single-user form, scoped to the importer's privileges.
+ *   - "Upload Excel" → bulk import, whenever there is a firm to import into: the screen's firm
+ *                      (the scope on Settings › Users, the entity on a firm page), or the
+ *                      creator's own.
  * Same props/usage as before, so the call sites are unchanged.
  */
 export function CreateUserDialog({ open, onClose, currentUser, lockedFirmId, lockedFirm, lockedBranch }) {
-  const csvAvailable = lockedFirmId != null;
+  const importFirmId = lockedFirm?.id ?? lockedFirmId
+    ?? (currentUser?.role !== 'ROOT' ? currentUser?.realEstateFirmId : null) ?? null;
+  const bulkAvailable = importFirmId != null && creatableRoles(currentUser?.role).length > 0;
   const [mode, setMode] = useState('manual');
 
   useEffect(() => { if (open) setMode('manual'); }, [open]);
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle sx={{ pb: csvAvailable ? 1 : 2 }}>New user</DialogTitle>
-      {csvAvailable && (
+    <Dialog open={open} onClose={onClose} maxWidth={mode === 'excel' ? 'md' : 'sm'} fullWidth>
+      <DialogTitle sx={{ pb: bulkAvailable ? 1 : 2 }}>New user</DialogTitle>
+      {bulkAvailable && (
         <Tabs value={mode} onChange={(_, v) => setMode(v)} sx={{ px: 3 }}>
           <Tab label="Manual" value="manual" />
-          <Tab label="Upload CSV" value="csv" />
+          <Tab label="Upload Excel" value="excel" />
         </Tabs>
       )}
       {mode === 'manual'
         ? <ManualUserForm open={open} onClose={onClose} currentUser={currentUser}
                           lockedFirmId={lockedFirmId} lockedFirm={lockedFirm} lockedBranch={lockedBranch} />
-        : <CsvUserImport onClose={onClose} currentUser={currentUser} firmId={lockedFirmId} />}
+        : <ExcelUserImport onClose={onClose} currentUser={currentUser} firmId={importFirmId}
+                           lockedBranch={lockedBranch} />}
     </Dialog>
   );
 }
@@ -221,158 +227,210 @@ function ManualUserForm({ open, onClose, currentUser, lockedFirmId, lockedFirm, 
   );
 }
 
-/** Most users one CSV import may create. The server enforces the same cap (UserService.MAX_BULK_ROWS). */
-const MAX_BULK_USERS = 50;
-
 /**
- * Bulk import users from a CSV (fullName, email, role, branch). The firm comes from the screen's
- * firm context; the backend validates every row against the same rules as the manual form and
- * creates all-or-nothing — on any failure nothing is created and each reason is shown.
+ * Bulk add from an Excel file: Name, Email, Role (a dropdown in the template).
+ *
+ * Where each person goes follows from their role. Branch-bound roles (sales manager, branch admin,
+ * agent, agent PA, auditor, finance) join one branch — a sales manager's own, else the branch in
+ * scope, else one picked here. Firm-wide roles (compliance and support officers, senior managers)
+ * join the whole firm.
+ *
+ * The whole file is checked here before Import is offered, and again on the server, which creates
+ * all-or-nothing: if any row fails nothing is created and every reason comes back by row.
  */
-function CsvUserImport({ onClose, currentUser, firmId }) {
+function ExcelUserImport({ onClose, currentUser, firmId, lockedBranch }) {
   const qc = useQueryClient();
   const { showToast } = useToast();
+  const { branch: scopeBranch } = useDashboardScope();
   const creatorRole = currentUser?.role;
   const allowedRoles = creatableRoles(creatorRole);
+  const allowedSet = new Set(allowedRoles);
   const isSalesManager = creatorRole === 'SALES_MANAGER';
 
   const fileInputRef = useRef(null);
   const [fileName, setFileName] = useState(null);
   const [rows, setRows] = useState([]);
+  const [reading, setReading] = useState(false);
   const [parseError, setParseError] = useState(null);
   const [error, setError] = useState(null);
   const [rowErrors, setRowErrors] = useState([]);
+  const [pickedBranchId, setPickedBranchId] = useState('');
 
-  const handleFile = (e) => {
+  // The branch branch-bound rows join. Picked here only when nothing on screen already fixes it.
+  const fixedBranch = isSalesManager
+    ? { id: currentUser?.firmBranchId,
+        name: scopeBranch?.id === currentUser?.firmBranchId ? scopeBranch?.name : 'your branch' }
+    : (lockedBranch?.id ? lockedBranch : null);
+  const needsPicker = !fixedBranch;
+  const firmRef = useFirmRef(firmId);
+  const branchesQ = useQuery({
+    queryKey: ['firms', firmRef, 'branches'],
+    queryFn: () => listBranches(firmRef),
+    enabled: needsPicker && Boolean(firmRef),
+  });
+  const activeBranches = (branchesQ.data ?? []).filter((b) => b.active);
+  const targetBranch = fixedBranch
+    ?? activeBranches.find((b) => String(b.id) === String(pickedBranchId)) ?? null;
+
+  const anyBranchRow = rows.some((r) => r.role && requiresBranch(r.role));
+  const branchMissing = anyBranchRow && !targetBranch?.id;
+
+  const handleFile = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = ''; // allow re-selecting the same file
     if (!file) return;
     setParseError(null); setError(null); setRowErrors([]);
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = parseUsersCsv(String(reader.result ?? ''));
-        if (parsed.length === 0) {
-          setRows([]); setFileName(null);
-          setParseError('No data rows found in the file.');
-          return;
-        }
-        if (parsed.length > MAX_BULK_USERS) {
-          setRows([]); setFileName(null);
-          setParseError(`A bulk import can contain at most ${MAX_BULK_USERS} users — this file has ${parsed.length}. Split it into smaller files.`);
-          return;
-        }
-        setRows(parsed);
-        setFileName(file.name);
-      } catch {
-        setRows([]); setFileName(null);
-        setParseError('Could not read this file as CSV.');
+    setReading(true);
+    try {
+      const parsed = await parseUserWorkbook(file);
+      if (parsed.length === 0) throw new Error('No users found in the file — add them under the Name, Email and Role headings.');
+      if (parsed.length > MAX_BULK_USERS) {
+        throw new Error(`One upload can add at most ${MAX_BULK_USERS} users — this file has ${parsed.length}. Split it into smaller files.`);
       }
-    };
-    reader.onerror = () => setParseError('Could not read the file.');
-    reader.readAsText(file);
+      setRows(parsed);
+      setFileName(file.name);
+    } catch (err) {
+      setRows([]); setFileName(null);
+      setParseError(err.message || 'Could not read this file.');
+    } finally {
+      setReading(false);
+    }
   };
 
-  const downloadTemplate = () => {
-    const example = [['Jane Doe', 'jane@example.com', allowedRoles[0] ?? 'AGENT',
-      isSalesManager ? '' : 'Main branch']];
-    const csv = buildCsv(['fullName', 'email', 'role', 'branch'], example);
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-    const a = document.createElement('a');
-    a.href = url; a.download = 'users-template.csv';
-    document.body.appendChild(a); a.click(); a.remove();
-    URL.revokeObjectURL(url);
+  const downloadTemplate = async () => {
+    try {
+      await downloadUserTemplate(allowedRoles);
+    } catch {
+      showToast({ severity: 'error', message: 'Could not build the template. Try again.' });
+    }
+  };
+
+  // Every row is checked before Import is offered. The server checks again, and is the authority.
+  const emailCounts = rows.reduce((m, r) => {
+    const k = r.email.toLowerCase();
+    if (k) m.set(k, (m.get(k) ?? 0) + 1);
+    return m;
+  }, new Map());
+  const rowProblem = (r) => {
+    if (!r.fullName) return 'Name is missing';
+    if (!r.email) return 'Email is missing';
+    if (!isValidEmail(r.email)) return 'Email is not valid';
+    if (emailCounts.get(r.email.toLowerCase()) > 1) return 'Email appears more than once';
+    if (!r.roleText) return 'Role is missing';
+    if (!r.role) return `Unknown role “${r.roleText}”`;
+    if (!allowedSet.has(r.role)) return `You can’t add ${roleLabel(r.role)} users`;
+    return null;
+  };
+  const problems = rows.map(rowProblem);
+  const problemCount = problems.filter(Boolean).length;
+  const destinationOf = (r) => {
+    if (!r.role) return '—';
+    if (!requiresBranch(r.role)) return 'Whole firm';
+    return targetBranch?.name ?? 'Pick a branch';
   };
 
   const mut = useMutation({
     mutationFn: () => bulkCreateUsers({
       realEstateFirmId: firmId != null ? Number(firmId) : null,
-      rows: rows.map((r) => ({ fullName: r.fullName, email: r.email, role: r.role, branchName: r.branch })),
+      firmBranchId: targetBranch?.id != null ? Number(targetBranch.id) : null,
+      rows: rows.map((r) => ({ fullName: r.fullName, email: r.email, role: r.role })),
     }),
     onSuccess: (created) => {
       qc.invalidateQueries({ queryKey: ['users'] });
-      showToast({ message: `Imported ${created.length} user${created.length === 1 ? '' : 's'}`, severity: 'success' });
+      showToast({ message: `Added ${created.length} user${created.length === 1 ? '' : 's'}`, severity: 'success' });
       onClose();
     },
     onError: (err) => {
       const data = err.response?.data;
       setRowErrors(data?.fieldErrors ?? []);
-      setError(data?.message || 'Import failed');
+      setError(data?.message || 'Import failed — no users were created');
     },
   });
 
-  // Informational client-side flags only — the backend is authoritative.
-  const allowedSet = new Set(allowedRoles);
-  const normRole = (r) => (r ?? '').trim().toUpperCase().replace(/[ -]/g, '_');
-  const rowFlag = (r) => {
-    if (!r.fullName || !r.email) return 'Missing name/email';
-    if (!isValidEmail(r.email)) return 'Invalid email';
-    if (!allowedSet.has(normRole(r.role))) return 'Role not allowed';
-    return null;
-  };
-
-  const submit = (e) => { e.preventDefault(); mut.mutate(); };
+  const canImport = rows.length > 0 && problemCount === 0 && !branchMissing && !mut.isPending;
+  const submit = (e) => { e.preventDefault(); if (canImport) mut.mutate(); };
 
   return (
     <Box component="form" onSubmit={submit}>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
-          <Typography variant="caption" sx={{ color: tokens.muted }}>
-            Columns: <strong>fullName, email, role, branch</strong>. Allowed roles:{' '}
-            {allowedRoles.map(roleLabel).join(', ')}.
+          <Typography variant="body2" sx={{ color: tokens.muted }}>
+            Fill in <strong>Name</strong>, <strong>Email</strong> and <strong>Role</strong> (pick from
+            the dropdown) in the template.{' '}
             {isSalesManager
-              ? ' The branch column is ignored — users are added to your branch.'
-              : ' Branch is the branch name within this firm (leave blank for firm-level roles).'}
-            {` Up to ${MAX_BULK_USERS} users per file.`}
+              ? <>Everyone is added to <strong>{fixedBranch.name}</strong>.</>
+              : <>
+                  Branch roles are added to{' '}
+                  <strong>{targetBranch?.name ?? 'the branch you pick below'}</strong>;
+                  {' '}AML Compliance Officers, AML Support Officers and Senior Managers are added to the whole firm.
+                </>}
+            {` Up to ${MAX_BULK_USERS} users per file. Each person gets a welcome email once the whole list is added.`}
           </Typography>
 
           <Box>
-            <Link component="button" type="button" onClick={downloadTemplate}>
-              Download CSV template
+            <Link component="button" type="button" underline="always" onClick={downloadTemplate}>
+              Download Excel template
             </Link>
           </Box>
 
-          <input ref={fileInputRef} type="file" accept=".csv,text/csv" hidden onChange={handleFile} />
-          <Button variant="outlined" onClick={() => fileInputRef.current?.click()}>
-            {fileName ? `Selected: ${fileName}` : 'Choose CSV file'}
+          <input ref={fileInputRef} type="file" hidden onChange={handleFile}
+                 accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+          <Button variant="outlined" onClick={() => fileInputRef.current?.click()} disabled={reading}>
+            {reading ? 'Reading…' : fileName ? `Selected: ${fileName}` : 'Choose Excel file'}
           </Button>
 
           {parseError && <Alert severity="error">{parseError}</Alert>}
 
+          {needsPicker && (
+            <FormControl fullWidth size="small" required={anyBranchRow} error={branchMissing}>
+              <InputLabel id="import-branch-label">Branch for branch roles</InputLabel>
+              <Select labelId="import-branch-label" label="Branch for branch roles"
+                      value={pickedBranchId} onChange={(e) => setPickedBranchId(e.target.value)}>
+                {activeBranches.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
+              </Select>
+            </FormControl>
+          )}
+
           {rows.length > 0 && (
-            <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: 280 }}>
-              <Table size="small" stickyHeader>
+            <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: 300 }}>
+              <Table size="small" stickyHeader sx={{ '& td, & th': { whiteSpace: 'nowrap' } }}>
                 <TableHead>
                   <TableRow>
                     <TableCell>#</TableCell>
-                    <TableCell>Full name</TableCell>
+                    <TableCell>Name</TableCell>
                     <TableCell>Email</TableCell>
                     <TableCell>Role</TableCell>
-                    {!isSalesManager && <TableCell>Branch</TableCell>}
+                    <TableCell>Goes to</TableCell>
                     <TableCell>Status</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {rows.map((r, i) => {
-                    const flag = rowFlag(r);
-                    return (
-                      <TableRow key={i}>
-                        <TableCell>{i + 1}</TableCell>
-                        <TableCell>{r.fullName || '—'}</TableCell>
-                        <TableCell>{r.email || '—'}</TableCell>
-                        <TableCell>{r.role || '—'}</TableCell>
-                        {!isSalesManager && <TableCell>{r.branch || '—'}</TableCell>}
-                        <TableCell>
-                          {flag
-                            ? <Typography variant="caption" color="warning.main">{flag}</Typography>
-                            : <Typography variant="caption" color="success.main">OK</Typography>}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
+                  {rows.map((r, i) => (
+                    <TableRow key={i}>
+                      <TableCell>{i + 1}</TableCell>
+                      <TableCell>{r.fullName || '—'}</TableCell>
+                      <TableCell>{r.email || '—'}</TableCell>
+                      <TableCell>{r.role ? roleLabel(r.role) : (r.roleText || '—')}</TableCell>
+                      <TableCell>{destinationOf(r)}</TableCell>
+                      <TableCell>
+                        {problems[i]
+                          ? <Typography variant="caption" color="error.main">{problems[i]}</Typography>
+                          : <Typography variant="caption" color="success.main">Ready</Typography>}
+                      </TableCell>
+                    </TableRow>
+                  ))}
                 </TableBody>
               </Table>
             </TableContainer>
+          )}
+
+          {problemCount > 0 && (
+            <Alert severity="warning">
+              {problemCount} row{problemCount === 1 ? ' needs' : 's need'} fixing. Correct the file and choose it again — nothing is added until every row is ready.
+            </Alert>
+          )}
+          {problemCount === 0 && branchMissing && (
+            <Alert severity="warning">Pick the branch the branch roles should join.</Alert>
           )}
 
           {error && (
@@ -391,8 +449,8 @@ function CsvUserImport({ onClose, currentUser, firmId }) {
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
-        <Button type="submit" variant="contained" disabled={mut.isPending || rows.length === 0}>
-          {mut.isPending ? 'Importing…' : `Import ${rows.length || ''} user${rows.length === 1 ? '' : 's'}`.replace(/\s+/g, ' ').trim()}
+        <Button type="submit" variant="contained" disabled={!canImport}>
+          {mut.isPending ? 'Adding…' : rows.length ? `Add ${rows.length} user${rows.length === 1 ? '' : 's'}` : 'Add users'}
         </Button>
       </DialogActions>
     </Box>

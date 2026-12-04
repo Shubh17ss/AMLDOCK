@@ -282,7 +282,7 @@ public class UserService {
         return new Created(new Member(u, m), false);
     }
 
-    /** Most users one bulk import may create. Mirrored by MAX_BULK_USERS in CreateUserDialog.jsx. */
+    /** Most users one bulk import may create. Mirrored by MAX_BULK_USERS in userImportExcel.js. */
     public static final int MAX_BULK_ROWS = 50;
     /** RFC 5321 path limit. Checked before the regex so the match always runs on bounded input. */
     private static final int MAX_EMAIL_LENGTH = 254;
@@ -294,15 +294,16 @@ public class UserService {
     private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s.]+(?:\\.[^@\\s.]+)+$");
 
     /**
-     * Bulk-create users from a parsed CSV. Every row is validated against the same rules as the
+     * Bulk-create users from an uploaded spreadsheet. Every row is validated against the same rules as the
      * single-user {@link #create} path (role feasibility, scope binding, firm/branch linkage,
      * existing addresses joining this entity under the membership rule) plus in-file duplicate
      * detection. All-or-nothing: if any row is invalid,
      * a {@link BulkValidationException} listing every reason is thrown and nothing is persisted.
-     * No onboarding/welcome emails are sent for imported users.
+     * Branch-bound rows join {@code req.firmBranchId()}; firm-wide rows join the firm with no branch.
+     * Onboarding emails are the caller's to send, once this has committed.
      */
     @Transactional
-    public List<Member> createBulk(UserPrincipal creator, BulkCreateUsersRequest req) {
+    public List<Created> createBulk(UserPrincipal creator, BulkCreateUsersRequest req) {
         // Who may import at all is settled before a single row is looked at.
         if (creator.role().creatableRoles().isEmpty()) {
             throw new ForbiddenException("You are not permitted to create users");
@@ -319,7 +320,7 @@ public class UserService {
         Long contextFirmId = creator.role() == Role.ROOT ? req.realEstateFirmId() : creator.realEstateFirmId();
 
         List<ApiError.FieldError> errors = new ArrayList<>();
-        List<Member> created = new ArrayList<>();
+        List<Created> created = new ArrayList<>();
         Set<String> seenEmails = new HashSet<>();
 
         for (int i = 0; i < rows.size(); i++) {
@@ -344,7 +345,7 @@ public class UserService {
                     throw new BadRequestException("duplicate email in file: " + email);
                 }
                 Long firmId = role.requiresFirm() ? contextFirmId : null;
-                Long branchId = resolveBranchId(creator, role, firmId, row.branchName());
+                Long branchId = resolveBranchId(creator, role, req.firmBranchId());
 
                 bindCreationScope(creator, role, firmId, branchId);
                 validateFirmLinkage(role, firmId, branchId);
@@ -353,7 +354,7 @@ public class UserService {
                 // as they pass; a later row's failure rolls them all back, because the whole
                 // import is one transaction and fails by throwing.
                 CreateUserRequest single = new CreateUserRequest(email, fullName, role, firmId, branchId);
-                created.add(create(creator, single).member());
+                created.add(create(creator, single));
             } catch (ApiException ex) {
                 errors.add(new ApiError.FieldError(field, ex.getMessage()));
             }
@@ -365,40 +366,41 @@ public class UserService {
         return created;
     }
 
-    /** Normalise a free-text role: case-, space- and hyphen-insensitive against the enum names. */
+    /**
+     * Display names the template's dropdown offers that don't normalise to their enum name. Mirrors
+     * ROLE_LABELS in the frontend's auth/roles.js; the rest ("Agent PA", "Senior Manager", ...) match
+     * once spaces become underscores.
+     */
+    private static final Map<String, Role> ROLE_LABEL_ALIASES = Map.of(
+            "BRANCH_ADMIN", Role.ADMIN,
+            "AUDITOR", Role.AUDIT,
+            "PLATFORM_ADMINISTRATOR", Role.ROOT);
+
+    /** Normalise a free-text role: case-, space- and hyphen-insensitive against the enum names and display labels. */
     private Role parseRole(String raw) {
         if (raw == null || raw.isBlank()) throw new BadRequestException("role is required");
-        String norm = raw.trim().toUpperCase().replace(' ', '_').replace('-', '_');
+        String norm = raw.trim().toUpperCase().replaceAll("[\\s-]+", "_");
         for (Role r : Role.values()) {
             if (r.name().equals(norm)) return r;
         }
+        Role alias = ROLE_LABEL_ALIASES.get(norm);
+        if (alias != null) return alias;
         throw new BadRequestException("unknown role: " + raw.trim());
     }
 
     /**
-     * Resolve the branch for an imported user. A sales manager's new staff are forced into their
-     * own branch (the CSV branch column is ignored); firm-level / ROOT importers resolve the branch
-     * by name within the firm. Firm-level target roles must leave the branch blank.
+     * The branch an imported user joins. Firm-wide roles join no branch. A sales manager's new staff
+     * always go to the sales manager's own branch. Everyone else's branch-bound rows join the one
+     * branch the import was made for. bindCreationScope / validateFirmLinkage then check that the
+     * branch is in the firm, active, and the importer's to write to.
      */
-    private Long resolveBranchId(UserPrincipal creator, Role role, Long firmId, String branchName) {
-        if (!role.requiresBranch()) {
-            if (branchName != null && !branchName.isBlank()) {
-                throw new BadRequestException(role + " must not have a branch — leave the branch column blank");
-            }
-            return null;
+    private Long resolveBranchId(UserPrincipal creator, Role role, Long requestedBranchId) {
+        if (!role.requiresBranch()) return null;
+        if (creator.role() == Role.SALES_MANAGER) return creator.firmBranchId();
+        if (requestedBranchId == null) {
+            throw new BadRequestException("pick a branch for " + role + " users");
         }
-        if (creator.role() == Role.SALES_MANAGER) {
-            return creator.firmBranchId(); // bindCreationScope/validateFirmLinkage verify it
-        }
-        if (firmId == null) {
-            throw new BadRequestException("no firm context to resolve the branch");
-        }
-        if (branchName == null || branchName.isBlank()) {
-            throw new BadRequestException("branch is required for " + role);
-        }
-        FirmBranch branch = branches.findByRealEstateFirmIdAndNameIgnoreCase(firmId, branchName.trim())
-                .orElseThrow(() -> new BadRequestException("branch not found in this firm: " + branchName.trim()));
-        return branch.getId();
+        return requestedBranchId;
     }
 
     /**
