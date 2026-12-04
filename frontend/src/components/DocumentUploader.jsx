@@ -74,6 +74,7 @@ export function DocumentUploader({
   canMoveToProperty = false,
 }) {
   const qc = useQueryClient();
+  const { showToast } = useToast();
   const inputRef = useRef(null);
   const [documentType, setDocumentType] = useState('OTHER');
   const typeOptions = allowedTypes
@@ -120,6 +121,7 @@ export function DocumentUploader({
       setProgress(null);
       invalidate();
       if (inputRef.current) inputRef.current.value = '';
+      showToast({ severity: 'success', message: 'Document uploaded successfully' });
     },
     onError: (e) => {
       setProgress(null);

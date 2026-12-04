@@ -6,6 +6,8 @@ export const apiClient = axios.create({
   headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': 'true' },
 });
 
+const PRE_AUTH_PATHS = ['/auth/login', '/auth/refresh', '/auth/otp/', '/auth/admin/'];
+
 let refreshPromise = null;
 let onUnauthorized = null;
 
@@ -21,7 +23,10 @@ apiClient.interceptors.response.use(
       return Promise.reject(error);
     }
     const url = original.url || '';
-    if (error.response.status === 401 && !url.includes('/auth/login') && !url.includes('/auth/refresh')) {
+    // Sign-in endpoints answer 401 for a wrong password or code. That is not an expired session,
+    // so it must reach the page as-is rather than set off a refresh that fails for want of a token.
+    const isPreAuth = PRE_AUTH_PATHS.some((p) => url.includes(p));
+    if (error.response.status === 401 && !isPreAuth) {
       original._retry = true;
       try {
         if (!refreshPromise) {

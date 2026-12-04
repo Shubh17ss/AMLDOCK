@@ -8,6 +8,7 @@ import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import BadgeIcon from '@mui/icons-material/Badge';
 import { CameraCaptureDialog } from '../../../components/CameraCaptureDialog.jsx';
 import { IdExtractionSummary } from './IdExtractionSummary.jsx';
+import { useToast } from '../../../components/ToastProvider.jsx';
 import {
   TYPES_WITH_BACK, documentTypeLabel, uploadToS3, deleteDocument,
 } from '../../../api/documents.js';
@@ -44,6 +45,7 @@ const READING = new Set(['PENDING', 'IN_PROGRESS']);
  */
 export function IdScanList({ dealId, documents = [], onUploaded, onRemoved }) {
   // { ownerId, side } for an image being added to an existing person, or null for a new one.
+  const { showToast } = useToast();
   const [target, setTarget] = useState(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [progress, setProgress] = useState(null); // { percent, phase }
@@ -83,6 +85,7 @@ export function IdScanList({ dealId, documents = [], onUploaded, onRemoved }) {
         onProgress: ({ percent, phase }) => setProgress({ percent, phase }),
       });
       onUploaded?.(doc);
+      showToast({ severity: 'success', message: 'Document uploaded successfully' });
     } catch (e) {
       setError(e.response?.data?.message || e.message || 'Upload failed');
     } finally {
