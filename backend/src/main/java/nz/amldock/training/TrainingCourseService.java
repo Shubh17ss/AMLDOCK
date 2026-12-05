@@ -548,6 +548,10 @@ public class TrainingCourseService {
                 .stream().map(TrainingCourseQuestion::getId).toList();
         if (!questionIds.isEmpty()) options.deleteAllByQuestionIdIn(questionIds);
         questions.deleteAllByTrainingCourseId(courseId);
+        // Derived deletes are queued until the next flush, but an IDENTITY insert runs at once —
+        // without this, replaceQuestions' new position-0 row reaches the DB before the old one is
+        // gone and trips uq_tcq_course_position.
+        questions.flush();
     }
 
     /**
