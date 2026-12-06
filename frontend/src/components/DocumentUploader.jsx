@@ -1,16 +1,9 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControl,
-  IconButton, InputLabel, LinearProgress, ListItemIcon, ListItemText, Menu, MenuItem, Paper,
-  InputAdornment, Select, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
-  TextField, Tooltip, Typography,
+  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, InputLabel, LinearProgress, MenuItem, Paper, InputAdornment, Select, Stack, TextField, Typography,
 } from '@mui/material';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
-import DownloadIcon from '@mui/icons-material/Download';
-import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import MoreVertIcon from '@mui/icons-material/MoreVert';
-import DriveFileMoveOutlinedIcon from '@mui/icons-material/DriveFileMoveOutlined';
 import {
   AUDIO_DOCUMENT_TYPES, DEAL_DOCUMENT_TYPES, DOCUMENT_TYPES, deleteDocument, documentTypeLabel, fetchDownloadUrl,
   listDealDocuments, listNodeDocuments, moveDocument, uploadToS3,
@@ -21,9 +14,10 @@ import { getDeal } from '../api/deals.js';
 import { formatPropertyAddressShort } from '../data/addressFinderMeta.js';
 import { useToast } from './ToastProvider.jsx';
 import { EmptyState } from './EmptyState.jsx';
+import { DocumentCard } from './documents/DocumentCard.jsx';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import { tokens } from '../theme/theme.js';
-import { formatBytes, formatDateTime } from '../utils/formatters.js';
+import { formatBytes } from '../utils/formatters.js';
 
 const MAX_BYTES = 25 * 1024 * 1024;
 
@@ -87,7 +81,7 @@ export function DocumentUploader({
   const [error, setError] = useState(null);
   const [progress, setProgress] = useState(null); // { name, phase, percent }
   const [moving, setMoving] = useState(null); // the document row being moved
-  const [pendingDelete, setPendingDelete] = useState(null); // an ID scan awaiting confirmation
+  const [pendingDelete, setPendingDelete] = useState(null); // a document awaiting delete confirmation
 
   const isNodeScoped = ownershipNodeId != null;
   const listKey = isNodeScoped ? ['documents', 'node', ownershipNodeId] : ['documents', dealId];
@@ -175,10 +169,9 @@ export function DocumentUploader({
   const isPersonScan = (d) => beneficialOwnerId != null && d.beneficialOwnerId === beneficialOwnerId;
   const isDeletableHere = (d) =>
     !isNodeScoped || d.ownershipNodeId === ownershipNodeId || isPersonScan(d);
-  const requestDelete = (d) => (d.beneficialOwnerId != null
-    ? setPendingDelete(d)
-    : deleteMut.mutate(d.id));
-  const isLastScan = (d) =>
+  // Every delete asks first: it removes the file from the deal for everyone, and there is no undo.
+  const requestDelete = (d) => setPendingDelete(d);
+  const isLastScan = (d) => d.beneficialOwnerId != null &&
     !rows.some((r) => r.id !== d.id && r.beneficialOwnerId === d.beneficialOwnerId);
 
   // The property is named by its address, as the app bar names it. The deal page already holds
@@ -282,70 +275,30 @@ export function DocumentUploader({
           list would otherwise leave the tab blank. Waits for the list, so it never flashes. */}
       {!mayUpload && rows.length === 0 && (frozenDocuments || listQ.isSuccess) && (
         <Alert severity="info">No documents attached</Alert>)}
-        {rows.length > 0 && (
-        <Stack spacing={1}>
-          <Typography variant="subtitle2" sx={{ color: tokens.ink }}>Attached documents</Typography>
-          <TableContainer
-            component={Paper}
-            variant="outlined"
-            sx={{
-              ...(scrollTable ? { maxHeight: 420 } : null),
-              // Wide content scrolls inside its own box; the panel around it never does.
-              overflowX: 'auto',
-            }}
+      {rows.length > 0 && (
+        <Stack spacing={1.25}>
+          <Stack direction="row" alignItems="baseline" spacing={1}>
+            <Typography variant="subtitle2" sx={{ color: tokens.ink }}>Attached documents</Typography>
+            <Typography variant="caption" sx={{ color: tokens.muted }}>
+              {rows.length} {rows.length === 1 ? 'file' : 'files'}
+            </Typography>
+          </Stack>
+          <Stack
+            spacing={1}
+            sx={scrollTable ? { maxHeight: 420, overflowY: 'auto', pr: 0.5 } : undefined}
           >
-            {/* One line per document. A narrow drawer scrolls the table sideways rather than
-                folding a filename or a date onto three lines. */}
-            <Table size="small" stickyHeader={scrollTable}
-                   sx={{ '& td, & th': { whiteSpace: 'nowrap' } }}>
-              <TableHead>
-                <TableRow>
-                  <TableCell>File</TableCell>
-                  <TableCell>Type</TableCell>
-                  <TableCell>Size</TableCell>
-                  <TableCell>Uploaded by</TableCell>
-                  <TableCell>Uploaded</TableCell>
-                  <TableCell align="right">Actions</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {rows.map((d) => (
-                  <TableRow key={d.id}>
-                    <TableCell>
-                      <Stack direction="row" spacing={1} alignItems="center">
-                        <Tooltip title={d.originalFilename}>
-                          <Box component="span" sx={{
-                            display: 'inline-block', maxWidth: 220, verticalAlign: 'bottom',
-                            overflow: 'hidden', textOverflow: 'ellipsis',
-                          }}>
-                            {d.originalFilename}
-                          </Box>
-                        </Tooltip>
-                        {d.idSide && (
-                          <Chip size="small" variant="outlined"
-                                label={d.idSide === 'BACK' ? 'back' : 'front'} />
-                        )}
-                      </Stack>
-                    </TableCell>
-                    <TableCell><Chip size="small" label={documentTypeLabel(d.documentType)} /></TableCell>
-                    <TableCell>{formatBytes(d.sizeBytes)}</TableCell>
-                    <TableCell>{d.uploadedByName || d.uploadedByEmail || '—'}</TableCell>
-                    <TableCell>{formatDateTime(d.createdAt) ?? '—'}</TableCell>
-                    <TableCell align="right">
-                      <DocumentRowMenu
-                        doc={d}
-                        onDownload={() => handleDownload(d.id)}
-                        onMove={mayUpload && isMovableHere(d) && targetsFor(d).length > 0
-                          ? () => setMoving(d) : null}
-                        onDelete={mayUpload && isDeletableHere(d) ? () => requestDelete(d) : null}
-                        deleting={deleteMut.isPending}
-                      />
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
+            {rows.map((d) => (
+              <DocumentCard
+                key={d.id}
+                doc={d}
+                onDownload={() => handleDownload(d.id)}
+                onMove={mayUpload && isMovableHere(d) && targetsFor(d).length > 0
+                  ? () => setMoving(d) : null}
+                onDelete={mayUpload && isDeletableHere(d) ? () => requestDelete(d) : null}
+                deleting={deleteMut.isPending}
+              />
+            ))}
+          </Stack>
         </Stack>
       )}
 
@@ -370,13 +323,13 @@ export function DocumentUploader({
         maxWidth="xs"
         fullWidth
       >
-        <DialogTitle>Delete ID scan?</DialogTitle>
+        <DialogTitle>{pendingDelete?.beneficialOwnerId != null ? 'Delete ID scan?' : 'Delete document?'}</DialogTitle>
         <DialogContent>
           <Stack spacing={1.5}>
             <Typography variant="body2">
               {pendingDelete?.originalFilename}
               {pendingDelete?.idSide && ` (${pendingDelete.idSide === 'BACK' ? 'back' : 'front'})`}
-              {' '}will be removed from this deal.
+              {' '}will be removed from this deal. This can’t be undone.
             </Typography>
             {pendingDelete && isLastScan(pendingDelete) && (
               <Alert severity="warning">
@@ -393,52 +346,11 @@ export function DocumentUploader({
             onClick={() => deleteMut.mutate(pendingDelete.id)}
             disabled={deleteMut.isPending}
           >
-            Delete
+            {deleteMut.isPending ? 'Deleting…' : 'Delete'}
           </Button>
         </DialogActions>
       </Dialog>
     </Stack>
-  );
-}
-
-/**
- * A document row's actions behind one button, like the registers' row menus. Items that do not
- * apply are hidden.
- */
-function DocumentRowMenu({ doc, onDownload, onMove, onDelete, deleting }) {
-  const [anchor, setAnchor] = useState(null);
-  const close = () => setAnchor(null);
-  const run = (fn) => () => { close(); fn(); };
-
-  return (
-    <>
-      <Tooltip title="Actions">
-        <IconButton size="small" aria-label={`Actions for ${doc.originalFilename}`}
-                    onClick={(e) => setAnchor(e.currentTarget)}>
-          <MoreVertIcon fontSize="small" />
-        </IconButton>
-      </Tooltip>
-      <Menu open={Boolean(anchor)} anchorEl={anchor} onClose={close}
-            anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-            transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
-        <MenuItem onClick={run(onDownload)}>
-          <ListItemIcon><DownloadIcon fontSize="small" /></ListItemIcon>
-          <ListItemText>Download</ListItemText>
-        </MenuItem>
-        {onMove && (
-          <MenuItem onClick={run(onMove)}>
-            <ListItemIcon><DriveFileMoveOutlinedIcon fontSize="small" /></ListItemIcon>
-            <ListItemText>Move document…</ListItemText>
-          </MenuItem>
-        )}
-        {onDelete && (
-          <MenuItem onClick={run(onDelete)} disabled={deleting} sx={{ color: tokens.rejected }}>
-            <ListItemIcon><DeleteOutlineIcon fontSize="small" sx={{ color: tokens.rejected }} /></ListItemIcon>
-            <ListItemText>Delete</ListItemText>
-          </MenuItem>
-        )}
-      </Menu>
-    </>
   );
 }
 
