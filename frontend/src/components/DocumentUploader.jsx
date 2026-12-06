@@ -9,7 +9,6 @@ import {
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import DownloadIcon from '@mui/icons-material/Download';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import VisibilityIcon from '@mui/icons-material/Visibility';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import DriveFileMoveOutlinedIcon from '@mui/icons-material/DriveFileMoveOutlined';
 import {
@@ -17,6 +16,7 @@ import {
   listDealDocuments, listNodeDocuments, moveDocument, uploadToS3,
 } from '../api/documents.js';
 import { ACCEPTED_DOCUMENT_TYPES } from '../api/ownership.js';
+import { presignVersionDocumentDownload } from '../api/dealVersions.js';
 import { getDeal } from '../api/deals.js';
 import { formatPropertyAddressShort } from '../data/addressFinderMeta.js';
 import { useToast } from './ToastProvider.jsx';
@@ -55,8 +55,12 @@ export function DocumentUploader({
    * Ignored when the uploader is node-scoped, where the question does not arise.
    */
   dealOnly = false,
-  /** Receives the whole document row, ready to hand to DocumentViewerDialog. */
-  onViewDocument = null,
+  /**
+   * Set when the list is a past version of the deal: `{ dealId, versionNo }`. Downloads then go
+   * through that version, the only route that still serves a document deleted from the live deal
+   * since.
+   */
+  version = null,
   hideVoiceNotes = false,
   scrollTable = false,
   /**
@@ -211,7 +215,9 @@ export function DocumentUploader({
 
   const handleDownload = async (id) => {
     try {
-      const { downloadUrl } = await fetchDownloadUrl(id);
+      const { downloadUrl } = version
+        ? await presignVersionDocumentDownload(version.dealId, version.versionNo, id)
+        : await fetchDownloadUrl(id);
       window.open(downloadUrl, '_blank', 'noopener,noreferrer');
     } catch (e) {
       setError(e.response?.data?.message || 'Could not get download link');
@@ -328,7 +334,6 @@ export function DocumentUploader({
                     <TableCell align="right">
                       <DocumentRowMenu
                         doc={d}
-                        onView={onViewDocument ? () => onViewDocument(d) : null}
                         onDownload={() => handleDownload(d.id)}
                         onMove={mayUpload && isMovableHere(d) && targetsFor(d).length > 0
                           ? () => setMoving(d) : null}
@@ -400,7 +405,7 @@ export function DocumentUploader({
  * A document row's actions behind one button, like the registers' row menus. Items that do not
  * apply are hidden.
  */
-function DocumentRowMenu({ doc, onView, onDownload, onMove, onDelete, deleting }) {
+function DocumentRowMenu({ doc, onDownload, onMove, onDelete, deleting }) {
   const [anchor, setAnchor] = useState(null);
   const close = () => setAnchor(null);
   const run = (fn) => () => { close(); fn(); };
@@ -416,12 +421,6 @@ function DocumentRowMenu({ doc, onView, onDownload, onMove, onDelete, deleting }
       <Menu open={Boolean(anchor)} anchorEl={anchor} onClose={close}
             anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
             transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
-        {onView && (
-          <MenuItem onClick={run(onView)}>
-            <ListItemIcon><VisibilityIcon fontSize="small" /></ListItemIcon>
-            <ListItemText>View</ListItemText>
-          </MenuItem>
-        )}
         <MenuItem onClick={run(onDownload)}>
           <ListItemIcon><DownloadIcon fontSize="small" /></ListItemIcon>
           <ListItemText>Download</ListItemText>

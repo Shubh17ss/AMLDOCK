@@ -11,9 +11,10 @@ import java.time.Instant;
  * rather than a {@code deal_note} row, so there is nothing to identify. The frontend keys off
  * {@code kind} instead.
  *
- * @param kind        CREATION | COMMENT | TRANSITION — derived server-side so the client never
- *                    has to infer it from which fields happen to be null
- * @param voiceDocumentId the broker's VOICE_NOTE attached to the opening entry, if any
+ * @param kind        CREATION | COMMENT | TRANSITION | VOICE — derived server-side so the client
+ *                    never has to infer it from which fields happen to be null
+ * @param voiceDocumentId on a VOICE entry, the recording (VOICE_NOTE or VOICE_NOTE_PURPOSE) it plays;
+ *                    null on every other kind
  */
 public record DealNoteDto(
         Long id,
@@ -30,4 +31,5 @@ public record DealNoteDto(
     public static final String CREATION = "CREATION";
     public static final String COMMENT = "COMMENT";
     public static final String TRANSITION = "TRANSITION";
+    public static final String VOICE = "VOICE";
 }

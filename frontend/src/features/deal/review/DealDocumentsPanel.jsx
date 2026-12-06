@@ -1,8 +1,6 @@
-import { useState } from 'react';
 import { Stack, Typography } from '@mui/material';
 import { DEAL_DOCUMENT_TYPES } from '../../../api/documents.js';
 import { DocumentUploader } from '../../../components/DocumentUploader.jsx';
-import { DocumentViewerDialog } from '../../../components/DocumentViewerDialog.jsx';
 import { tokens } from '../../../theme/theme.js';
 
 /**
@@ -18,17 +16,13 @@ import { tokens } from '../../../theme/theme.js';
  *
  * @param version set when the screen is showing a past version: `{ dealId, versionNo, documents }`.
  *                The list is then the snapshot's rather than the live deal's, uploading is off —
- *                a file added into a version now was not part of the moment it records — and the
- *                viewer fetches through the version, which is the only route that still serves a
+ *                a file added into a version now was not part of the moment it records — and
+ *                downloads go through the version, which is the only route that still serves a
  *                document deleted from the live deal since.
  * @param canUpload whether this viewer may add files; wider than the edit rule (branch staff may
  *                  add evidence to a deal they cannot otherwise change). Defaults to !readOnly.
  */
 export function DealDocumentsPanel({ dealId, readOnly = false, canUpload, version = null, owners = [] }) {
-  // Held whole rather than by id: the uploader already has the row in hand when a viewer is asked
-  // for, so re-finding it here would mean keeping a second copy of the list to find it in.
-  const [viewingDoc, setViewingDoc] = useState(null);
-
   return (
     <Stack spacing={1.5}>
       {/* <Typography variant="caption" sx={{ color: tokens.muted }}>
@@ -44,16 +38,11 @@ export function DealDocumentsPanel({ dealId, readOnly = false, canUpload, versio
         // `dealOnly` narrows this the same way it narrows the live list, so a version shows the
         // deal's own files rather than the whole snapshot.
         frozenDocuments={version?.documents ?? null}
-        onViewDocument={setViewingDoc}
+        version={version}
+        // The agent's recordings are notes, not evidence: they live in the Notes timeline.
+        hideVoiceNotes
         // A property document can be moved onto one owner. Not on a version, which is read-only.
         moveTargets={version ? null : owners}
-      />
-
-      <DocumentViewerDialog
-        open={Boolean(viewingDoc)}
-        doc={viewingDoc}
-        onClose={() => setViewingDoc(null)}
-        version={version}
       />
     </Stack>
   );

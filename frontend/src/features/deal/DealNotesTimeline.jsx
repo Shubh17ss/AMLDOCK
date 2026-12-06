@@ -84,7 +84,7 @@ export function DealNotesTimeline({
 
         <Stack spacing={0}>
           {entries.map((e, i) => (
-            <TimelineEntry key={e.id ?? `creation-${i}`} entry={e} last={i === entries.length - 1} />
+            <TimelineEntry key={e.id ?? `${e.kind}-${e.voiceDocumentId ?? i}`} entry={e} last={i === entries.length - 1} />
           ))}
         </Stack>
 
@@ -124,6 +124,9 @@ export function DealNotesTimeline({
 
 function TimelineEntry({ entry, last }) {
   const isCreation = entry.kind === 'CREATION';
+  // A recording the agent made: its own entry, timed when it was uploaded. The server puts
+  // "Transaction purpose" in the body of the purpose recording, which reads better as a label.
+  const isVoice = entry.kind === 'VOICE';
 
   return (
     <Stack direction="row" spacing={1.5} sx={{ alignItems: 'stretch' }}>
@@ -131,7 +134,9 @@ function TimelineEntry({ entry, last }) {
       <Stack alignItems="center" sx={{ width: 12, flexShrink: 0 }}>
         <Box sx={{
           width: 9, height: 9, borderRadius: '50%', mt: '6px', flexShrink: 0,
-          backgroundColor: isCreation ? tokens.blue : tokens.hairline2,
+          backgroundColor: isCreation ? tokens.blue : isVoice ? 'transparent' : tokens.hairline2,
+          border: isVoice ? `2px solid ${tokens.blue}` : 'none',
+          boxSizing: 'border-box',
         }} />
         {!last && <Box sx={{ flex: 1, width: '1px', backgroundColor: tokens.hairline, my: 0.5 }} />}
       </Stack>
@@ -142,12 +147,15 @@ function TimelineEntry({ entry, last }) {
             {entry.authorName || entry.authorEmail || 'Unknown user'}
           </Typography>
           {isCreation && <Label>created the deal</Label>}
+          {isVoice && (
+            <Label>{entry.body ? `voice note · ${entry.body}` : 'voice note'}</Label>
+          )}
           <Typography sx={{ fontSize: '0.72rem', color: tokens.muted, ml: 'auto' }}>
             {formatDateTime(entry.createdAt)}
           </Typography>
         </Stack>
 
-        {entry.body && (
+        {entry.body && !isVoice && (
           <Typography variant="body2" sx={{ color: tokens.ink, whiteSpace: 'pre-wrap' }}>
             {entry.body}
           </Typography>

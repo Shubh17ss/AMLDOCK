@@ -7,7 +7,6 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { ACCEPTED_DOCUMENT_TYPES } from '../../api/ownership.js';
 import { NodeFormFields, buildNodePayload } from './NodeFormFields.jsx';
 import { DocumentUploader } from '../../components/DocumentUploader.jsx';
-import { DocumentViewerDialog } from '../../components/DocumentViewerDialog.jsx';
 import { useToast } from '../../components/ToastProvider.jsx';
 import { ParkedPanel } from '../deal/review/ParkedPanel.jsx';
 import { isVerified } from './verificationDisplay.js';
@@ -58,9 +57,6 @@ export function NodeEditorPane({
   const [edgeForm, setEdgeForm] = useState({ percentage: '' });
   const [error, setError] = useState(null);
   const { showToast } = useToast();
-  // The document open in the viewer, or null. Held whole rather than by id: both lists
-  // already have the row in hand, and re-finding it would mean each knowing about the other.
-  const [viewingDoc, setViewingDoc] = useState(null);
 
   const selected = useMemo(
     () => tree?.nodes?.find((n) => n.id === selectedNodeId) ?? null,
@@ -256,7 +252,7 @@ export function NodeEditorPane({
             allowedTypes={ACCEPTED_DOCUMENT_TYPES[selected.nodeType]}
             canUpload={canUpload ?? !readOnly}
             frozenDocuments={versionNodeDocs}
-            onViewDocument={setViewingDoc}
+            version={version}
             // Every other owner on this deal; the uploader narrows it to those whose type takes
             // the document. Not on a version, which already turns off every write.
             moveTargets={versionNodeDocs ? null
@@ -275,13 +271,6 @@ export function NodeEditorPane({
             : 'PEP and sanctions screening for this party will show here, along with what was matched and who cleared it.'}
         </ParkedPanel>
       )}
-
-      <DocumentViewerDialog
-        open={Boolean(viewingDoc)}
-        doc={viewingDoc}
-        onClose={() => setViewingDoc(null)}
-        version={version}
-      />
 
     </Box>
   );
