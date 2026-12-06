@@ -95,20 +95,22 @@ public class DealNoteService {
     @Transactional(readOnly = true)
     public List<DealNoteDto> timeline(DealFields deal, Instant upTo) {
         List<DealNote> rows = notes.findAllByDealIdOrderByCreatedAtAsc(deal.getDealId());
+        List<Document> recordings = voiceRecordings(deal.getDealId());
 
         List<Long> authorIds = new ArrayList<>(rows.stream().map(DealNote::getAuthorUserId).distinct().toList());
         if (!authorIds.contains(deal.getCreatedByUserId())) authorIds.add(deal.getCreatedByUserId());
+        recordings.stream().map(Document::getUploadedByUserId)
+                .filter(id -> id != null && !authorIds.contains(id))
+                .distinct()
+                .forEach(authorIds::add);
         Map<Long, User> byId = users.findAllById(authorIds).stream()
                 .collect(Collectors.toMap(User::getId, u -> u));
 
         List<DealNoteDto> out = new ArrayList<>();
 
-        // The broker's note opens the thread, attributed to whoever created the deal and
-        // timestamped when they did. Shown even when empty-bodied but carrying a recording, so a
-        // voice-only note is not silently dropped.
-        Long voiceId = latestVoiceNoteId(deal.getDealId());
-        boolean hasOpening = (deal.getNotes() != null && !deal.getNotes().isBlank()) || voiceId != null;
-        if (hasOpening) {
+        // The broker's typed note opens the thread, attributed to whoever created the deal and
+        // timestamped when they did. Recordings are their own entries below, not part of this one.
+        if (deal.getNotes() != null && !deal.getNotes().isBlank()) {
             User author = byId.get(deal.getCreatedByUserId());
             out.add(new DealNoteDto(
                     null, DealNoteDto.CREATION,
@@ -117,9 +119,25 @@ public class DealNoteService {
                     author == null ? null : author.getEmail(),
                     deal.getNotes(),
                     null, null,
-                    voiceId,
+                    null,
                     deal.getCreatedAt()));
         }
+
+        // Each recording is a note in its own right, stamped with when it was uploaded rather than
+        // folded into the opening entry. They are kept out of the Documents panel for the same
+        // reason: they are things the agent said, not evidence on file.
+        recordings.forEach(d -> {
+            User a = d.getUploadedByUserId() == null ? null : byId.get(d.getUploadedByUserId());
+            out.add(new DealNoteDto(
+                    null, DealNoteDto.VOICE,
+                    d.getUploadedByUserId(),
+                    a == null ? null : a.getFullName(),
+                    a == null ? null : a.getEmail(),
+                    d.getDocumentType() == DocumentType.VOICE_NOTE_PURPOSE ? "Transaction purpose" : null,
+                    null, null,
+                    d.getId(),
+                    d.getCreatedAt()));
+        });
 
         rows.forEach(n -> {
             User a = byId.get(n.getAuthorUserId());
@@ -147,17 +165,14 @@ public class DealNoteService {
     }
 
     /**
-     * The deal's most recent broker voice note.
-     *
-     * <p>VOICE_NOTE only — VOICE_NOTE_PURPOSE answers the section 2 transaction-purpose question
-     * and belongs with that field, not in the conversation.
+     * The agent's recordings on this deal, live ones only: VOICE_NOTE (the review-step note) and
+     * VOICE_NOTE_PURPOSE (the answer to the transaction-purpose question).
      */
-    private Long latestVoiceNoteId(Long dealId) {
+    private List<Document> voiceRecordings(Long dealId) {
         return documents.findAllByDealIdAndStatusOrderByCreatedAtDesc(dealId, DocumentStatus.ACTIVE)
                 .stream()
-                .filter(d -> d.getDocumentType() == DocumentType.VOICE_NOTE)
-                .map(Document::getId)
-                .findFirst()
-                .orElse(null);
+                .filter(d -> d.getDocumentType() == DocumentType.VOICE_NOTE
+                        || d.getDocumentType() == DocumentType.VOICE_NOTE_PURPOSE)
+                .toList();
     }
 }
