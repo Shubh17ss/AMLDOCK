@@ -12,11 +12,13 @@ public record TrainingProviderDto(
         Long firmBranchId,
         String branchName,
         String createdByEmail,
-        Instant createdAt
+        Instant createdAt,
+        /** An AMLDOCK provider, for AMLDOCK sessions — no reporting entity. */
+        boolean platform
 ) {
     public static TrainingProviderDto from(TrainingProvider p, String branchName, String createdByEmail) {
         return new TrainingProviderDto(p.getId(), p.getName(), p.getEmail(),
                 p.getRealEstateFirmId(), p.getFirmBranchId(), branchName,
-                createdByEmail, p.getCreatedAt());
+                createdByEmail, p.getCreatedAt(), p.getRealEstateFirmId() == null);
     }
 }

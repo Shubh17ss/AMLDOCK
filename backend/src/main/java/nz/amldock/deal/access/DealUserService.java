@@ -35,9 +35,10 @@ import java.util.stream.Collectors;
  * row that changes nothing — offering them would promise access that was already there and imply it
  * could be taken away again by removing the row, which it could not.
  *
- * <p>Reading the list is gated on being able to read the deal. Changing it is narrower: the author,
- * the branch's sales manager, or firm compliance. An agent added to someone else's deal can work it
- * but cannot go on to add a third — access is something you are given, not something you pass on.
+ * <p>Reading the list is gated on being able to read the deal. Changing it is narrower: the agent
+ * who created it, the branch's admins and sales managers, or firm compliance. An agent added to
+ * someone else's deal can work it but cannot go on to add a third — access is something you are
+ * given, not something you pass on.
  *
  * <p>Not tied to the deal's status: access can be granted and revoked whether the deal is new, in
  * review, on hold, verified or closed. Who can see a deal is not part of what was signed off.
@@ -187,14 +188,15 @@ public class DealUserService {
         UserPrincipal actor = currentPrincipal();
         boolean allowed = switch (actor.role()) {
             case ROOT, AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER, SENIOR_MANAGER -> true;
-            case SALES_MANAGER -> deal.getFirmBranchId().equals(actor.firmBranchId());
-            case AGENT, AGENT_PA, ADMIN -> actor.id().equals(deal.getCreatedByUserId());
+            case ADMIN, SALES_MANAGER -> deal.getFirmBranchId().equals(actor.firmBranchId());
+            case AGENT, AGENT_PA -> actor.id().equals(deal.getCreatedByUserId());
             case AUDIT, FINANCE -> false;
         };
         if (!allowed) {
             throw new ForbiddenException(
-                    "Only the broker who created this deal, their sales manager, or a compliance "
-                            + "officer or senior manager of the firm may change who can see it");
+                    "Only the agent who created this deal, a branch admin or sales manager of its "
+                            + "branch, or a compliance officer or senior manager of the firm may "
+                            + "change who can see it");
         }
         scope.assertBranchWritable(deal.getFirmBranchId());
         return actor;

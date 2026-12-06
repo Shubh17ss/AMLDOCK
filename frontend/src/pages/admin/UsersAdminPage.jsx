@@ -8,6 +8,7 @@ import {
 } from '@mui/material';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import EditIcon from '@mui/icons-material/Edit';
 import { deleteUser, listUsers, resetUserPassword, updateUser } from '../../api/users.js';
 import { listBranches, listFirms } from '../../api/firms.js';
 import { useFirmRef } from '../../hooks/useFirmRef.js';
@@ -15,6 +16,7 @@ import { useAuth } from '../../auth/AuthContext.jsx';
 import { useDashboardScope } from '../../dashboard/DashboardScope.jsx';
 import { canChangeMemberStatus, canManageMember, creatableRoles, roleLabel } from '../../auth/roles.js';
 import { CreateUserDialog } from '../../components/CreateUserDialog.jsx';
+import { EditUserDialog } from '../../components/EditUserDialog.jsx';
 import { SearchField, matchesSearch } from '../../components/SearchField.jsx';
 import { InstantSwitch } from '../../components/InstantSwitch.jsx';
 import { PageHeader } from '../../components/PageHeader.jsx';
@@ -39,6 +41,7 @@ export function UsersAdminPage() {
   }, [firmsQ.data]);
   const [createOpen, setCreateOpen] = useState(false);
   const [resetTarget, setResetTarget] = useState(null);
+  const [editTarget, setEditTarget] = useState(null);
   const [search, setSearch] = useState('');
 
   // Filtered client-side: the list is already narrowed to the actor's tier and the selected
@@ -51,12 +54,14 @@ export function UsersAdminPage() {
     [usersQ.data, search],
   );
 
-  // The API already scopes the list (ROOT: everyone, firm-level: their own entity). This mirrors
-  // UserService.assertCanManage so we don't offer controls the API will reject — including that a
-  // senior manager may manage compliance and support officers. Nobody removes themselves.
+  // The API already scopes the list (ROOT: everyone, level 1: their own entity). This mirrors
+  // UserService.assertCanManage so we don't offer controls the API will reject: level 1 manages
+  // everyone in its entity, compliance officers, support officers and senior managers alike.
+  // Nobody removes or suspends themselves; editing your own name is fine, your own role is not
+  // (EditUserDialog hides it).
   const isRoot = currentUser?.role === 'ROOT';
+  const canEdit = (u) => canManageMember(currentUser, u);
   const canManage = (u) => canManageMember(currentUser, u) && u.id !== currentUser?.userId;
-  // Wider than canManage: firm-level staff may switch their firm-level peers on and off.
   const canSetStatus = (u) => canChangeMemberStatus(currentUser, u) && u.id !== currentUser?.userId;
 
   const updateMut = useMutation({
@@ -137,6 +142,7 @@ export function UsersAdminPage() {
                   key={u.membershipId ?? `user-${u.id}`}
                   user={u}
                   canResetPassword={isRoot && u.role === 'ROOT'}
+                  canEdit={canEdit(u)}
                   canDelete={canManage(u)}
                   // Mirrors the server: whoever may manage a user may suspend them, and so may their
                   // firm-level peers (UserService.assertCanChangeStatus). Nobody may suspend themselves:
@@ -149,6 +155,7 @@ export function UsersAdminPage() {
                   firmActive={firmsById.get(u.realEstateFirmId)?.active !== false}
                   onToggleActive={(v) => toggleActive(u, v)}
                   onResetPassword={() => setResetTarget(u)}
+                  onEdit={() => setEditTarget(u)}
                   onDelete={() => {
                     if (window.confirm(`Delete ${u.email}? This cannot be undone.`)) deleteMut.mutate(u);
                   }}
@@ -169,13 +176,14 @@ export function UsersAdminPage() {
       <CreateUserDialog open={createOpen} onClose={() => setCreateOpen(false)} currentUser={currentUser}
                         lockedFirm={firm} lockedBranch={branch} />
       <ResetPasswordDialog target={resetTarget} onClose={() => setResetTarget(null)} />
+      <EditUserDialog target={editTarget} currentUser={currentUser} onClose={() => setEditTarget(null)} />
     </Stack>
   );
 }
 
 /** Single row, lazily fetches the user's branch name when they have one. */
-function UserRow({ user, firmName, firmActive, canResetPassword, canDelete, canToggleActive,
-                   onToggleActive, onResetPassword, onDelete }) {
+function UserRow({ user, firmName, firmActive, canResetPassword, canEdit, canDelete, canToggleActive,
+                   onToggleActive, onResetPassword, onEdit, onDelete }) {
   // Only brokers carry a branch; lazy-load just for those rows.
   const firmRef = useFirmRef(user.firmBranchId ? user.realEstateFirmId : null);
   const branchesQ = useQuery({
@@ -212,6 +220,13 @@ function UserRow({ user, firmName, firmActive, canResetPassword, canDelete, canT
         )}
       </TableCell>
       <TableCell align="right">
+        {canEdit && (
+          <Tooltip title="Edit user, role or branch">
+            <IconButton size="small" onClick={onEdit}>
+              <EditIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        )}
         {canResetPassword && (
           <Tooltip title="Reset password">
             <IconButton size="small" onClick={onResetPassword}>

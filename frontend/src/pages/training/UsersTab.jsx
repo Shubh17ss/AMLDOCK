@@ -9,7 +9,7 @@ import { UserTrainingDetailDialog } from './UserTrainingDetailDialog.jsx';
 import { CompletionProgress } from '../../components/CompletionProgress.jsx';
 import { SearchField, matchesSearch } from '../../components/SearchField.jsx';
 import { useAssignableUsers } from '../../hooks/useAssignableUsers.js';
-import { useDashboardScope } from '../../dashboard/DashboardScope.jsx';
+import { scopeKey, scopeParams } from './trainingScope.js';
 import { roleLabel } from '../../auth/roles.js';
 import { tokens, fonts } from '../../theme/theme.js';
 
@@ -47,20 +47,19 @@ function pivotByUser(sessions, courses) {
  * the same keys, so switching tabs renders from cache with no extra round trip. A manager's
  * payload already carries the full roster, so no dedicated endpoint is needed.
  */
-export function UsersTab() {
-  const { firm, branch } = useDashboardScope();
+export function UsersTab({ scope }) {
   const [search, setSearch] = useState('');
   const [detail, setDetail] = useState(null);
 
-  const { users, isLoading: usersLoading, empty } = useAssignableUsers(firm?.id, branch?.id);
+  const { users, isLoading: usersLoading, empty } = useAssignableUsers(scope?.firmId, scope?.branchId);
 
   const sessionsQ = useQuery({
-    queryKey: ['trainingSessions', firm?.id ?? null, branch?.id ?? null],
-    queryFn: () => listTrainingSessions({ firmId: firm?.id, branchId: branch?.id }),
+    queryKey: ['trainingSessions', ...scopeKey(scope)],
+    queryFn: () => listTrainingSessions(scopeParams(scope)),
   });
   const coursesQ = useQuery({
-    queryKey: ['trainingCourses', firm?.id ?? null, branch?.id ?? null],
-    queryFn: () => listTrainingCourses({ firmId: firm?.id, branchId: branch?.id }),
+    queryKey: ['trainingCourses', ...scopeKey(scope)],
+    queryFn: () => listTrainingCourses(scopeParams(scope)),
   });
 
   const byUser = useMemo(

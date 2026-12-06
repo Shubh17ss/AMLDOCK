@@ -1,15 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
-  Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, Divider, Stack,
+  Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, Stack,
   TextField, Typography,
 } from '@mui/material';
 import { getVerificationReadiness } from '../../api/deals.js';
 import { DealStatusChip } from '../../components/DealStatusChip.jsx';
 import { OptionPill } from '../../components/OptionPill.jsx';
-import {
-  DEAL_STATUSES, dealStatusDot, dealStatusLabel, transitionsFrom,
-} from '../../data/dealStatus.js';
+import { dealStatusDot, dealStatusLabel, transitionsFrom } from '../../data/dealStatus.js';
 import { tokens, fonts, motion } from '../../theme/theme.js';
 
 /**
@@ -27,12 +25,12 @@ import { tokens, fonts, motion } from '../../theme/theme.js';
  * Props:
  *   open, onClose
  *   deal: the deal, for its current status
- *   canOverride: boolean — senior managers may force any status except CLOSED
  *   submitting: boolean
- *   onSubmit: (transition, reason) => Promise — `transition` is a row of STATUS_TRANSITIONS, or
- *             an override row carrying `action: 'override'`
+ *   onSubmit: (transition, reason) => Promise — `transition` is a row of STATUS_TRANSITIONS
+ *
+ * Every move is a row of the table: there is no status a deal can be forced into outside it.
  */
-export function DealStatusDialog({ open, deal, canOverride, onClose, onSubmit, submitting }) {
+export function DealStatusDialog({ open, deal, onClose, onSubmit, submitting }) {
   const [choice, setChoice] = useState(null);
   const [reason, setReason] = useState('');
   const [error, setError] = useState(null);
@@ -43,23 +41,10 @@ export function DealStatusDialog({ open, deal, canOverride, onClose, onSubmit, s
 
   const normal = useMemo(() => transitionsFrom(deal?.status), [deal?.status]);
 
-  // Everything the table cannot reach from here. Senior managers only, and always with a reason:
-  // a forced status with no explanation is the one thing an audit log cannot reconstruct.
-  const forced = useMemo(() => {
-    if (!canOverride) return [];
-    const reachable = new Set(normal.map((t) => t.to));
-    return DEAL_STATUSES
-      .filter((s) => s !== deal?.status && !reachable.has(s))
-      // CLOSED only from VERIFIED, overrides included (the server refuses the rest). From
-      // VERIFIED the ordinary close already reaches it, so it is never offered as an override.
-      .filter((s) => s !== 'CLOSED' || deal?.status === 'VERIFIED')
-      .map((s) => ({ to: s, action: 'override', noteRequired: true }));
-  }, [canOverride, normal, deal?.status]);
-
-  // Any way into VERIFIED — the ordinary verify or a senior manager's override — has to clear the
-  // server's readiness check, so the dialog asks first rather than letting the submit bounce.
-  const verifying = choice?.to === 'VERIFIED'
-    && (choice.action === 'verify' || choice.action === 'override');
+  // Verifying — from review, or straight from NEW — has to clear the server's readiness check, so
+  // the dialog asks first rather than letting the submit bounce. Unclosing also lands on VERIFIED
+  // but is not a verification, so it is not checked.
+  const verifying = choice?.action === 'verify';
 
   // Under ['deals', id] so every invalidation a detail, risk or owner edit already makes reaches
   // it. staleTime 0: a reviewer who fixed a gap and came straight back must not see it again.
@@ -95,7 +80,7 @@ export function DealStatusDialog({ open, deal, canOverride, onClose, onSubmit, s
     }
   };
 
-  const nothingToDo = normal.length === 0 && forced.length === 0;
+  const nothingToDo = normal.length === 0;
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
@@ -116,46 +101,16 @@ export function DealStatusDialog({ open, deal, canOverride, onClose, onSubmit, s
               A {dealStatusLabel(deal?.status).toLowerCase()} deal has nowhere further to go.
             </Alert>
           ) : (
-            <Stack spacing={1.5}>
-              {normal.length > 0 && (
-                <PillRow>
-                  {normal.map((t) => (
-                    <StatusPill
-                      key={`${t.action}-${t.to}`}
-                      transition={t}
-                      selected={choice?.to === t.to && choice?.action === t.action}
-                      onSelect={() => { setChoice(t); setError(null); }}
-                    />
-                  ))}
-                </PillRow>
-              )}
-
-              {forced.length > 0 && (
-                <>
-                  <Divider sx={{ pt: 1 }}>
-                    <Typography
-                      sx={{
-                        fontFamily: fonts.mono, fontSize: '0.62rem', letterSpacing: '0.14em',
-                        textTransform: 'uppercase', color: tokens.muted,
-                      }}
-                    >
-                      Outside the normal order
-                    </Typography>
-                  </Divider>
-                  <PillRow>
-                    {forced.map((t) => (
-                      <StatusPill
-                        key={`override-${t.to}`}
-                        transition={t}
-                        isOverride
-                        selected={choice?.to === t.to && choice?.action === 'override'}
-                        onSelect={() => { setChoice(t); setError(null); }}
-                      />
-                    ))}
-                  </PillRow>
-                </>
-              )}
-            </Stack>
+            <PillRow>
+              {normal.map((t) => (
+                <StatusPill
+                  key={`${t.action}-${t.to}`}
+                  transition={t}
+                  selected={choice?.to === t.to && choice?.action === t.action}
+                  onSelect={() => { setChoice(t); setError(null); }}
+                />
+              ))}
+            </PillRow>
           )}
 
           {choice && (
@@ -207,7 +162,6 @@ export function DealStatusDialog({ open, deal, canOverride, onClose, onSubmit, s
           <Button
             type="submit"
             variant="contained"
-            color={choice?.action === 'override' ? 'warning' : 'primary'}
             disabled={submitting || !choice || !reasonReady}
           >
             {submitting ? 'Working…' : 'Update status'}
@@ -277,7 +231,7 @@ function PillRow({ children }) {
  * One status the deal could move to, drawn like the risk panel's bands: the status's own colour
  * on a wash of itself, so the choice reads the same way across the two decisions a reviewer makes.
  */
-function StatusPill({ transition, selected, isOverride = false, onSelect }) {
+function StatusPill({ transition, selected, onSelect }) {
   const fg = dealStatusDot(transition.to);
   return (
     <OptionPill
@@ -286,8 +240,6 @@ function StatusPill({ transition, selected, isOverride = false, onSelect }) {
       bg={`color-mix(in srgb, ${fg} 14%, transparent)`}
       selected={selected}
       onSelect={onSelect}
-      tag={isOverride ? 'OVERRIDE' : null}
-      tagColor="warning.main"
       sx={{ width: { xs: '100%', sm: 'auto' }, justifyContent: 'center' }}
     />
   );

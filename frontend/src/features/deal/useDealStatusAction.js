@@ -1,18 +1,17 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  closeDeal, holdDeal, overrideDeal, reopenDeal, resumeDeal, revertDeal, submitDealForReview,
+  closeDeal, holdDeal, reopenDeal, resumeDeal, revertDeal, submitDealForReview,
   uncloseDeal, verifyDeal,
 } from '../../api/deals.js';
 import { useToast } from '../../components/ToastProvider.jsx';
-import { dealStatusLabel } from '../../data/dealStatus.js';
 
 /** What each move is called once it has happened, and how loudly to say it. */
 const SAID = {
-  submit:   { message: 'Sent to compliance for review', severity: 'success' },
+  submit:   { message: 'Marked ready for review', severity: 'success' },
   verify:   { message: 'Deal verified', severity: 'success' },
   hold:     { message: 'Deal put on hold', severity: 'warning' },
   resume:   { message: 'Back in review', severity: 'success' },
-  revert:   { message: 'Sent back to the broker', severity: 'warning' },
+  revert:   { message: 'Moved back to New', severity: 'warning' },
   close:    { message: 'Deal closed', severity: 'success' },
   reopen:   { message: 'Reopened for changes — the signed-off version is saved', severity: 'warning' },
   unclose:  { message: 'Reopened from closed — close it again to record the new figures', severity: 'warning' },
@@ -23,6 +22,8 @@ const SAID = {
  *
  * <p>One mutation for all eight verbs: they only ever differ in which endpoint they hit, so
  * `DealStatusDialog` picks a row out of `STATUS_TRANSITIONS` and this reads the row's `action`.
+ * Callers pass the status the deal is leaving as `from`, so a revert out of VERIFIED can say that
+ * the signed-off version is kept.
  *
  * <p>A hook rather than code on the review screen, because the deals register now offers the
  * same dialog from a row menu. A second copy of the switch would be a second thing to remember:
@@ -55,7 +56,7 @@ export function useDealStatusAction(dealId, { onDone, onFailed } = {}) {
         case 'close':  return closeDeal(dealId, transition.sale);
         case 'reopen': return reopenDeal(dealId, reason);
         case 'unclose': return uncloseDeal(dealId, reason);
-        default:       return overrideDeal(dealId, transition.to, reason);
+        default:       throw new Error(`Unknown status move: ${transition.action}`);
       }
     },
     onSuccess: (_, vars) => {
@@ -65,16 +66,18 @@ export function useDealStatusAction(dealId, { onDone, onFailed } = {}) {
       // the queues and the register at once.
       qc.invalidateQueries({ queryKey: ['deals'] });
       qc.invalidateQueries({ queryKey: ['dealNotes', dealId] });
-      // Verifying writes a version and reopening stamps one, so the menu is stale after either.
-      // Named unconditionally rather than per action: an override can do both too, and working
-      // out which is exactly the sort of thing that goes wrong later.
+      // Verifying writes a version, and reopening or reverting a verified deal stamps one, so the
+      // menu is stale after any of them. Named unconditionally rather than per action: working out
+      // which is exactly the sort of thing that goes wrong later.
       qc.invalidateQueries({ queryKey: ['dealVersions', dealId] });
       // The Transaction Monitoring tab and the close dialog both read this, and closing is
       // exactly when it changes.
       qc.invalidateQueries({ queryKey: ['dealSale', dealId] });
 
-      showToast(SAID[vars.transition.action]
-        ?? { message: `Status overridden to ${dealStatusLabel(vars.transition.to)}`, severity: 'warning' });
+      const leftSignOff = vars.transition.action === 'revert' && vars.from === 'VERIFIED';
+      showToast(leftSignOff
+        ? { message: 'Moved back to New — the signed-off version is saved', severity: 'warning' }
+        : SAID[vars.transition.action]);
 
       onDone?.(vars.transition);
     },

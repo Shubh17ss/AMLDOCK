@@ -170,11 +170,12 @@ class UserServiceActiveTest {
                 .isInstanceOf(NotFoundException.class);
     }
 
-    /* ---------- firm-level peers: status only ---------- */
+    /* ---------- firm-level peers: equals ---------- */
 
     /**
-     * Compliance officers, support officers and senior managers may switch each other on and off
-     * within their own firm. Editing and deleting a peer still follow the stricter rule below.
+     * Compliance officers, support officers and senior managers are level 1 together, with the same
+     * rights: each may switch the others on and off, edit them and remove them, within their own
+     * firm.
      */
     @Test
     void aComplianceOfficerMaySuspendASeniorManager() {
@@ -225,36 +226,32 @@ class UserServiceActiveTest {
                 .isInstanceOf(ApiException.class);
     }
 
-    /**
-     * The peer rule for anything other than status: no compliance officer can edit or remove
-     * the senior manager who could otherwise reverse them.
-     */
     @Test
-    void aPeerStillCannotBeRenamed() {
-        target(51L, Role.SENIOR_MANAGER, FIRM_A, null);
+    void aPeerMayBeRenamed() {
+        User manager = target(51L, Role.SENIOR_MANAGER, FIRM_A, null);
 
-        assertThatThrownBy(() -> service.update(amlco, 51L, null,
-                new UpdateUserRequest("New Name", null, null, null, null, null)))
-                .isInstanceOf(ForbiddenException.class)
-                .hasMessageContaining("only be edited or deleted by a platform administrator");
+        service.update(amlco, 51L, null, new UpdateUserRequest("New Name", null, null, null, null, null));
+
+        assertThat(manager.getFullName()).isEqualTo("New Name");
     }
 
     @Test
-    void norSuspendedAndRenamedInOneRequest() {
-        target(51L, Role.SENIOR_MANAGER, FIRM_A, null);
+    void andSuspendedAndRenamedInOneRequest() {
+        User manager = target(51L, Role.SENIOR_MANAGER, FIRM_A, null);
 
-        assertThatThrownBy(() -> service.update(amlco, 51L, null,
-                new UpdateUserRequest("New Name", null, null, null, null, false)))
-                .isInstanceOf(ForbiddenException.class);
+        service.update(amlco, 51L, null, new UpdateUserRequest("New Name", null, null, null, null, false));
+
+        assertThat(manager.getFullName()).isEqualTo("New Name");
+        assertThat(manager.isActive()).isFalse();
     }
 
     @Test
-    void norDeleted() {
-        target(51L, Role.SENIOR_MANAGER, FIRM_A, null);
+    void andDeleted() {
+        User manager = target(51L, Role.SENIOR_MANAGER, FIRM_A, null);
 
-        assertThatThrownBy(() -> service.delete(amlco, 51L, null))
-                .isInstanceOf(ForbiddenException.class)
-                .hasMessageContaining("only be edited or deleted by a platform administrator");
+        service.delete(amlco, 51L, null);
+
+        verify(users).delete(manager);
     }
 
     /**
@@ -300,14 +297,14 @@ class UserServiceActiveTest {
 
     /* ---------- branch scope ---------- */
 
-    /** Off-boarding is for root, the compliance officer and the senior manager. */
+    /** User management is ROOT's and level 1's: a sales manager manages nobody, not even their branch. */
     @Test
     void aSalesManagerCannotSuspendEvenInTheirOwnBranch() {
         User agent = target(50L, Role.AGENT, FIRM_A, BRANCH_10);
 
         assertThatThrownBy(() -> service.update(salesManager, 50L, null, setActive(false)))
                 .isInstanceOf(ForbiddenException.class)
-                .hasMessageContaining("activate or deactivate");
+                .hasMessageContaining("manage users");
         assertThat(agent.isActive()).isTrue();
     }
 
@@ -327,18 +324,29 @@ class UserServiceActiveTest {
 
         assertThatThrownBy(() -> service.delete(salesManager, 50L, null))
                 .isInstanceOf(ForbiddenException.class)
-                .hasMessageContaining("delete users");
+                .hasMessageContaining("manage users");
         verify(users, org.mockito.Mockito.never()).delete(agent);
     }
 
     @Test
-    void aSalesManagerMayStillEditTheirAgentsName() {
+    void norEditTheirAgentsName() {
         User agent = target(50L, Role.AGENT, FIRM_A, BRANCH_10);
 
-        service.update(salesManager, 50L, null,
-                new UpdateUserRequest("New Name", null, null, null, null, null));
+        assertThatThrownBy(() -> service.update(salesManager, 50L, null,
+                new UpdateUserRequest("New Name", null, null, null, null, null)))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessageContaining("manage users");
+        assertThat(agent.getFullName()).isEqualTo("Target 50");
+    }
 
-        assertThat(agent.getFullName()).isEqualTo("New Name");
+    @Test
+    void norChangeTheirRole() {
+        User agent = target(50L, Role.AGENT, FIRM_A, BRANCH_10);
+
+        assertThatThrownBy(() -> service.update(salesManager, 50L, null,
+                new UpdateUserRequest(null, null, Role.AGENT_PA, null, null, null)))
+                .isInstanceOf(ForbiddenException.class);
+        assertThat(agent.getRole()).isEqualTo(Role.AGENT);
     }
 
     /* ---------- deactivated scope ---------- */
@@ -387,26 +395,38 @@ class UserServiceActiveTest {
         target(52L, Role.AGENT, FIRM_A, BRANCH_20);
 
         assertThatThrownBy(() -> service.update(salesManager, 52L, null, setActive(false)))
-                .isInstanceOf(ForbiddenException.class)
-                .hasMessageContaining("not in your branch");
+                .isInstanceOf(ForbiddenException.class);
     }
 
-    /* ---------- what stays ROOT-only ---------- */
+    /* ---------- role changes are level 1's too ---------- */
 
     /**
-     * Widening `active` must not have widened anything beside it. Role, firm and branch decide what
-     * a user *is* and which reporting entity they answer to, which is still not a firm manager's
-     * call — and the silent-ignore is the pre-existing behaviour for those fields.
+     * Role and branch decide what a user is in the entity. Once ROOT's alone, they are now level
+     * 1's call within its own firm — and a change of either ends the user's sessions, because
+     * their access token claims the old role. (UserServiceRoleChangeTest covers the seat rules.)
      */
     @Test
-    void aComplianceOfficerStillCannotChangeARole() {
+    void aComplianceOfficerMayChangeARole() {
         User agent = target(50L, Role.AGENT, FIRM_A, BRANCH_10);
 
         service.update(amlco, 50L, null,
                 new UpdateUserRequest(null, null, Role.SENIOR_MANAGER, FIRM_A, null, null));
 
-        assertThat(agent.getRole()).isEqualTo(Role.AGENT);
-        // Nothing an access token claims has changed, so nobody is signed out.
+        FirmMembership seat = memberships.in(50L, FIRM_A).orElseThrow();
+        assertThat(seat.getRole()).isEqualTo(Role.SENIOR_MANAGER);
+        assertThat(seat.getFirmBranchId()).isNull();
+        assertThat(agent.getRole()).isEqualTo(Role.SENIOR_MANAGER);
+        assertThat(agent.getTokenVersion()).isEqualTo(1);
+        verify(refreshTokens).revokeAllForUser(org.mockito.ArgumentMatchers.eq(50L), any());
+    }
+
+    /** Restating the role a user already has is no change, and signs nobody out. */
+    @Test
+    void restatingARoleChangesNothing() {
+        User agent = target(50L, Role.AGENT, FIRM_A, BRANCH_10);
+
+        service.update(amlco, 50L, null, new UpdateUserRequest(null, null, Role.AGENT, FIRM_A, BRANCH_10, null));
+
         assertThat(agent.getTokenVersion()).isZero();
         verifyNoInteractions(refreshTokens, tokenStates);
     }

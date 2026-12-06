@@ -431,30 +431,30 @@ public class DocumentService {
     /* ---------- helpers ---------- */
 
     /**
-     * Who may delete or move a document: its uploader, or a firm-level reviewer or ROOT for
-     * anyone's. Still status-checked for everyone firm-scoped.
+     * Who may delete or move a document: its uploader, or a decider (level 1 of the firm, level 2
+     * of the branch) or ROOT for anyone's. Still status-checked for everyone firm-scoped.
      */
     private void assertMayChange(Document d) {
         UserPrincipal actor = currentPrincipal();
-        // A firm-level reviewer may remove a document somebody else uploaded — they are the
-        // ones working through the file. ROOT joins them because it manages the platform.
-        boolean elevated = actor.role() == Role.ROOT || actor.role().isFirmLevel();
+        // A decider may remove a document somebody else uploaded — they are the ones working
+        // through the file. ROOT joins them because it manages the platform. A decider's scope —
+        // the firm, or the branch for level 2 — is held by assertEditable below.
+        boolean elevated = actor.role() == Role.ROOT || DealLifecycleService.isDecider(actor.role());
         if (!elevated && !actor.id().equals(d.getUploadedByUserId())) {
-            throw new ForbiddenException(
-                    "Only the uploader, a compliance officer, a senior manager or ROOT may change this document");
+            throw new ForbiddenException("Only the uploader, a branch admin or sales manager, a compliance"
+                    + " officer, a senior manager or ROOT may change this document");
         }
         // ROOT included: the exemption below is from the firm check, not from the branch's hold.
         if (actor.role() == Role.ROOT && d.getDealId() != null) {
             deals.findById(d.getDealId()).ifPresent(lifecycle::assertBranchWritable);
         }
         // Still status-checked for everyone firm-scoped: assertEditable is the codebase's
-        // answer to "may this actor write to this deal", and it now admits reviewers through
-        // REVIEW and ON_HOLD. ROOT skips it because it belongs to no firm, so the
-        // firm check inside could never pass — that is the reason for the exemption, not rank.
+        // answer to "may this actor write to this deal", for the deal's open statuses. ROOT skips
+        // it because it belongs to no firm, so the firm check inside could never pass — that is
+        // the reason for the exemption, not rank.
         //
-        // Anyone else here is the uploader, and answers to the upload rule rather than the edit
-        // rule: a branch admin or sales manager who may add a document in REVIEW must be able to
-        // take back their own mistake in REVIEW too.
+        // Anyone else here is the uploader, and answers to the upload rule: the deal must still be
+        // one they can read, and open.
         if (actor.role() != Role.ROOT && d.getDealId() != null) {
             Deal deal = deals.findById(d.getDealId())
                     .orElseThrow(() -> new NotFoundException("Deal " + d.getDealId() + " not found"));
@@ -464,7 +464,7 @@ public class DocumentService {
                 // The counterparty's evidence answers to the counterparty's rule, for uploader and
                 // reviewer alike: open while the deal is closed as completed, shut otherwise.
                 lifecycle.assertCounterpartyEditable(deal, actor, firmId);
-            } else if (actor.role().isFirmLevel()) {
+            } else if (DealLifecycleService.isDecider(actor.role())) {
                 lifecycle.assertEditable(deal, actor, firmId);
             } else {
                 lifecycle.assertCanUploadDocuments(deal, actor, firmId);

@@ -16,14 +16,15 @@ import java.util.Set;
 /**
  * The deal's state machine and the permission checks guarding it.
  *
- * <p>Every transition goes through {@link #transition}, so {@link #RULES} is the only place a
- * status changes — apart from {@link #override}, which sits outside the table on purpose. That
- * is the whole design: a new state or a new verb is a row, not another method carrying its own
- * half-remembered checks.
+ * <p>Every status change goes through {@link #transition}, so {@link #RULES} is the only place a
+ * status changes. That is the whole design: a new state or a new verb is a row, not another
+ * method carrying its own half-remembered checks. (There used to be one exception, a senior
+ * manager's override that could force any status; it was removed with the role redesign.)
  *
- * <p><b>Firm scope.</b> Every entry point takes the deal's firm id and checks it. The version
- * this replaces checked the actor's <em>role</em> and nothing else on the decision paths, which
- * let a compliance officer of one reporting entity act on another's deals by id.
+ * <p><b>Scope.</b> Every entry point takes the deal's firm id and checks it, and a branch manager
+ * is held to the deal's branch as well. The version this replaced checked the actor's
+ * <em>role</em> and nothing else on the decision paths, which let a compliance officer of one
+ * reporting entity act on another's deals by id.
  */
 @Service
 public class DealLifecycleService {
@@ -45,11 +46,11 @@ public class DealLifecycleService {
         this.scope = scope;
     }
 
-    /** Who a rule admits. Both are additionally scoped to the deal's own firm. */
+    /** Who a rule admits. Both are additionally scoped to the deal's own firm (and branch). */
     private enum Who {
-        /** The broker who created it (AGENT / AGENT_PA / ADMIN), or any AMLCO / SM of the firm. */
+        /** The agent who created it or was added to it, or any decider of the deal's scope. */
         EDITOR,
-        /** AMLCO / SENIOR_MANAGER of the firm. */
+        /** A decider: level 1 of the deal's firm, or level 2 of the deal's branch. */
         REVIEWER
     }
 
@@ -59,73 +60,81 @@ public class DealLifecycleService {
      * The transition table.
      *
      * <pre>
-     *                  ┌──────────reopen──────────┐
-     *                  ▼                          │
-     * NEW ──submit──▶ REVIEW ──verify──▶ VERIFIED ──close──▶ CLOSED
-     *  ▲                │                    ▲                │
-     *  │                ▲ └──hold──▶ ON_HOLD └─────unclose────┘
-     *  │                └──resume───────┤
-     *  └──────revert────┴───────────────┘
+     *   submit   NEW                        → REVIEW     (the agent's "this is ready")
+     *   hold     NEW, REVIEW                → ON_HOLD
+     *   resume   ON_HOLD                    → REVIEW
+     *   verify   NEW, REVIEW                → VERIFIED
+     *   revert   REVIEW, ON_HOLD, VERIFIED  → NEW
+     *   reopen   VERIFIED                   → REVIEW
+     *   close    VERIFIED                   → CLOSED
+     *   unclose  CLOSED                     → VERIFIED
      * </pre>
      *
-     * <p>There is no staging status between the broker and compliance: submitting hands the deal
-     * straight to review, because a queue nobody works from is not a state.
+     * <p>NEW and REVIEW are the same state as far as anyone's rights go: both are open for
+     * editing, both can be put on hold, and both can be verified directly. REVIEW survives as a
+     * marker — the agent has said "this is ready" — not as a lock. Submitting is still how an
+     * agent says it.
      *
-     * <p>ON_HOLD is the only negative outcome. It has two exits: back to NEW when the broker has
-     * to change something, or RESUME straight to REVIEW when compliance was only waiting on
-     * something and can carry on themselves. Resuming takes a note, so the record says why.
+     * <p>ON_HOLD is the only negative outcome. It has two exits: back to NEW, or RESUME straight to
+     * REVIEW when the deciders were only waiting on something and can carry on themselves.
+     * Resuming takes a note, so the record says why.
+     *
+     * <p>Two edges leave VERIFIED backwards: REOPEN to REVIEW, and REVERT to NEW. Both are safe
+     * because verifying writes a {@link nz.amldock.deal.version.DealVersion} first — the sign-off
+     * points at a copy, so the live deal is free to move — and both stamp that version with who
+     * took it back and why (DealService.act).
      *
      * <p>UNCLOSE is the way back from CLOSED, and it lands on VERIFIED rather than REVIEW because
      * nothing about the verification is in question — what a reviewer comes back for is the sale
      * detail recorded on the way out, and correcting that means closing again. It is the one edge
      * that reaches VERIFIED without being a sign-off, which is why {@code stampDecision} and
      * {@code DealVersionService.snapshotIfVerified} both have to know where it came from. That is
-     * safe only because nothing reaches CLOSED except from VERIFIED, overrides included.
-     *
-     * <p>REOPEN is the one edge that was long absent, and it is here now only because verifying
-     * writes a {@link nz.amldock.deal.version.DealVersion} first. The objection to it was never
-     * that compliance should not be able to correct a verified deal — it was that correcting one
-     * silently rewrites the evidence behind a sign-off. Snapshotting answers that: the sign-off
-     * points at a copy, so the live deal is free to move. It lands in REVIEW rather than NEW
-     * because the work is compliance's to finish, not the broker's to redo.
+     * safe only because nothing reaches CLOSED except from VERIFIED.
      */
     private static final Map<DealAction, Rule> RULES = Map.of(
         DealAction.SUBMIT, new Rule(EnumSet.of(DealStatus.NEW),      DealStatus.REVIEW,   Who.EDITOR,   false),
-        DealAction.HOLD,   new Rule(EnumSet.of(DealStatus.REVIEW),   DealStatus.ON_HOLD,  Who.REVIEWER, true),
+        DealAction.HOLD,   new Rule(EnumSet.of(DealStatus.NEW,
+                                               DealStatus.REVIEW),   DealStatus.ON_HOLD,  Who.REVIEWER, true),
         DealAction.RESUME, new Rule(EnumSet.of(DealStatus.ON_HOLD),  DealStatus.REVIEW,   Who.REVIEWER, true),
         // Optional since the readiness check: the system now checks what a verify note used to
         // be asked to vouch for, so the reviewer adds one only when there is something to say.
-        DealAction.VERIFY, new Rule(EnumSet.of(DealStatus.REVIEW),   DealStatus.VERIFIED, Who.REVIEWER, false),
+        DealAction.VERIFY, new Rule(EnumSet.of(DealStatus.NEW,
+                                               DealStatus.REVIEW),   DealStatus.VERIFIED, Who.REVIEWER, false),
         DealAction.CLOSE,  new Rule(EnumSet.of(DealStatus.VERIFIED), DealStatus.CLOSED,   Who.REVIEWER, false),
         DealAction.REOPEN, new Rule(EnumSet.of(DealStatus.VERIFIED), DealStatus.REVIEW,   Who.REVIEWER, true),
         DealAction.UNCLOSE, new Rule(EnumSet.of(DealStatus.CLOSED), DealStatus.VERIFIED, Who.REVIEWER, true),
         DealAction.REVERT, new Rule(EnumSet.of(DealStatus.REVIEW,
-                                               DealStatus.ON_HOLD),  DealStatus.NEW,      Who.REVIEWER, true));
-
-    /** The only status in which the broker who authored a deal may still change it. */
-    public static final DealStatus EDITABLE_STATUS = DealStatus.NEW;
+                                               DealStatus.ON_HOLD,
+                                               DealStatus.VERIFIED), DealStatus.NEW,      Who.REVIEWER, true));
 
     /**
-     * The statuses a firm-level reviewer may change a deal's content in.
+     * The statuses a deal's content may be changed in, by anyone who may change it at all: every
+     * status before a sign-off.
      *
-     * <p>Wider than the author's single status, because these are the states in which the
-     * deal is <em>sitting with compliance</em>: under review, or parked. A
-     * reviewer working through an ownership structure has to be able to correct and remove
-     * what they find, and bouncing the deal back to the broker to fix a typo is not a
-     * workflow, it is an obstacle.
+     * <p>One window for everyone. It used to be two — NEW alone for the agent, NEW through ON_HOLD
+     * for compliance — on the theory that submitting handed the deal over. The role redesign
+     * dropped that: an agent works their deal until it is verified, and a compliance officer or
+     * branch manager no longer has to bounce it back to fix a detail.
      *
-     * <p>VERIFIED and CLOSED are deliberately absent. Those carry a compliance sign-off, and
-     * quietly editing the evidence underneath one would make the sign-off untrue. Reverting
-     * or overriding first puts that decision on the record, which is the point.
+     * <p>VERIFIED and CLOSED are deliberately absent. Those carry a sign-off, and quietly editing
+     * the evidence underneath one would make the sign-off untrue. Reopening or reverting first puts
+     * that decision on the record, which is the point.
      */
-    public static final Set<DealStatus> REVIEWER_EDITABLE_STATUSES = EnumSet.of(
+    public static final Set<DealStatus> OPEN_STATUSES = EnumSet.of(
             DealStatus.NEW, DealStatus.REVIEW, DealStatus.ON_HOLD);
 
-    /** Whether this actor may change the content of a deal in this status. */
+    /** Whether a deal in this status is still open to changes — anyone's. */
+    public static boolean isOpen(DealStatus status) {
+        return status != null && OPEN_STATUSES.contains(status);
+    }
+
+    /**
+     * Whether this role may change the content of a deal in this status. Who the deal is theirs to
+     * change is {@link #assertEditable}'s question; this is the status half, and it is the same for
+     * every role that writes deals.
+     */
     public static boolean canEditContent(DealStatus status, Role role) {
-        return isDecider(role)
-                ? REVIEWER_EDITABLE_STATUSES.contains(status)
-                : status == EDITABLE_STATUS;
+        return writesDeals(role) && isOpen(status);
     }
 
     /* ---------- entry points ---------- */
@@ -166,24 +175,16 @@ public class DealLifecycleService {
     /**
      * May this actor change the deal's <em>content</em>?
      *
-     * <p>Two groups, and they differ twice over. The broker who created it owns the answers
-     * and may correct them, but only while the deal is still theirs — once submitted it is
-     * someone else's to work on. An AMLCO or senior manager of the firm may correct them
-     * throughout the states where the deal sits with compliance, because that is when they
-     * are doing the work. Nobody else — including ROOT, which reads and deletes but does not
+     * <p>The agent who created it (or was added to it) owns the answers and may correct them; a
+     * decider of the deal's scope may correct them too. Both only while the deal is open
+     * ({@link #OPEN_STATUSES}). Nobody else — including ROOT, which reads and deletes but does not
      * author a firm's compliance records.
-     *
-     * <p>The error names the statuses open to <em>this</em> actor. A reviewer told "only NEW
-     * deals may be edited" would reasonably conclude the feature was broken.
      */
     public void assertEditable(Deal deal, UserPrincipal actor, Long dealFirmId) {
         assertActor(deal, actor, dealFirmId, Who.EDITOR);
         if (!canEditContent(deal.getStatus(), actor.role())) {
-            String allowed = isDecider(actor.role())
-                    ? REVIEWER_EDITABLE_STATUSES.toString()
-                    : "[" + EDITABLE_STATUS + "]";
             throw new BadRequestException("A deal in " + deal.getStatus() + " cannot be edited"
-                    + " — allowed from: " + allowed + ". Revert it first.");
+                    + " — allowed from: " + OPEN_STATUSES + ". Reopen it first.");
         }
     }
 
@@ -217,21 +218,12 @@ public class DealLifecycleService {
     }
 
     /**
-     * Whether this role may add documents to a deal in this status.
-     *
-     * <p>Wider than {@link #canEditContent} on purpose. The broker (author or granted agent) adds
-     * evidence while the deal is still theirs, NEW. Everyone else who sees the deal from the
-     * branch or the firm (branch ADMIN, SALES_MANAGER, AMLCO, SENIOR_MANAGER) may add evidence
-     * throughout the states where it sits with compliance. Nobody adds to a VERIFIED or CLOSED
-     * deal: that would put new evidence under a sign-off that never saw it.
+     * Whether this role may add documents to a deal in this status: the same open window as
+     * editing, for every role that writes deals. Nobody adds to a VERIFIED or CLOSED deal: that
+     * would put new evidence under a sign-off that never saw it.
      */
     public static boolean canUploadDocuments(DealStatus status, Role role) {
-        return switch (role) {
-            case AGENT, AGENT_PA -> status == EDITABLE_STATUS;
-            case ADMIN, SALES_MANAGER, AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER, SENIOR_MANAGER ->
-                    REVIEWER_EDITABLE_STATUSES.contains(status);
-            case ROOT, AUDIT, FINANCE -> false;
-        };
+        return canEditContent(status, role);
     }
 
     /**
@@ -243,55 +235,14 @@ public class DealLifecycleService {
      */
     public void assertCanUploadDocuments(Deal deal, UserPrincipal actor, Long dealFirmId) {
         assertCanRead(deal, actor, dealFirmId);
-        if (actor.role() == Role.ROOT || actor.role() == Role.AUDIT) {
+        if (!writesDeals(actor.role())) {
             throw new ForbiddenException("Only staff of the deal's firm may add documents");
         }
         assertBranchWritable(deal);
         if (!canUploadDocuments(deal.getStatus(), actor.role())) {
-            String allowed = actor.role() == Role.AGENT || actor.role() == Role.AGENT_PA
-                    ? "[" + EDITABLE_STATUS + "]"
-                    : REVIEWER_EDITABLE_STATUSES.toString();
             throw new BadRequestException("Documents cannot be added to a deal in " + deal.getStatus()
-                    + " — allowed from: " + allowed + ". Revert it first.");
+                    + " — allowed from: " + OPEN_STATUSES + ". Reopen it first.");
         }
-    }
-
-    /**
-     * SENIOR_MANAGER-only force transition, deliberately outside the table above.
-     *
-     * <p>With no rejected state and no path out of VERIFIED or CLOSED, this is the only way to
-     * correct a deal that ended up somewhere wrong.
-     *
-     * <p>It is not a way round the order, though: CLOSED is reachable only from VERIFIED, as it
-     * is for everyone else. UNCLOSE trusts every CLOSED deal to have been signed off first.
-     */
-    public DealStatus override(Deal deal, UserPrincipal actor, DealStatus target,
-                               Long dealFirmId, String reason) {
-        if (actor.role() != Role.SENIOR_MANAGER) {
-            throw new ForbiddenException("Only senior managers may override a deal's status");
-        }
-        assertSameFirm(actor, dealFirmId);
-        assertBranchWritable(deal);
-        if (target == null) {
-            throw new BadRequestException("Target status is required");
-        }
-        requireNote(reason, "An override reason is required");
-
-        DealStatus previous = deal.getStatus();
-        if (previous == target) {
-            throw new BadRequestException("Deal is already in status " + target);
-        }
-        // CLOSED means "verified, then finished", by every route. A deal forced into CLOSED from
-        // anywhere else could be UNCLOSEd straight into VERIFIED with no readiness check, no
-        // version and no sign-off.
-        if (target == DealStatus.CLOSED && previous != DealStatus.VERIFIED) {
-            throw new BadRequestException("Only a verified deal can be closed");
-        }
-        deal.setStatus(target);
-        // A senior manager forcing CLOSED back to VERIFIED is the same move as UNCLOSE, so it
-        // keeps the original sign-off for the same reason.
-        stampDecision(deal, actor, previous, target);
-        return previous;
     }
 
     /**
@@ -312,41 +263,46 @@ public class DealLifecycleService {
         scope.assertBranchWritable(deal.getFirmBranchId());
     }
 
-    /* ---------- read scope — unchanged ---------- */
+    /* ---------- who is who ---------- */
 
-    /** Deals are authored by the branch-level deal creators: AGENT, AGENT_PA, ADMIN. */
+    /**
+     * Deals are authored by level 3: AGENT, AGENT_PA. Authorship carries rights over the agent's
+     * own deal — and one they have been added to — that the rest of their branch's deals do not
+     * give them.
+     */
     static boolean isDealAuthor(Role role) {
-        return role == Role.AGENT || role == Role.AGENT_PA || role == Role.ADMIN;
+        return role == Role.AGENT || role == Role.AGENT_PA;
     }
 
     /**
-     * Who may open a new deal.
-     *
-     * <p>Deliberately wider than {@link #isDealAuthor} and deliberately separate from it. Authorship
-     * carries rights that outlive creation — editing a NEW deal, submitting it, deleting one's own —
-     * and a sales manager or compliance officer starting a file on a broker's behalf is not meant to
-     * acquire those. Widening {@code isDealAuthor} instead would have granted all of them silently.
-     *
-     * <p>The branch-level roles create on their own branch, which {@code DealService.create} derives
-     * from them. The firm-level roles have no branch of their own, so they must name one and it must
-     * belong to their firm. ROOT is absent because it has no firm either, and AUDIT because it writes
-     * nothing anywhere.
+     * Who may open a new deal: the authors and every decider. Level 2 creates on its own branch,
+     * which {@code DealService.create} derives from them. Level 1 has no branch of its own, so it
+     * must name one and it must belong to its firm. ROOT is absent because it has no firm either,
+     * AUDIT because it writes nothing anywhere, and FINANCE because deals are outside its role.
      */
     static boolean canCreateDeal(Role role) {
-        return isDealAuthor(role)
-                || role == Role.SALES_MANAGER
-                || role.isComplianceOfficer()
-                || role == Role.SENIOR_MANAGER;
+        return isDealAuthor(role) || isDecider(role);
     }
 
-    /** Firm-level reviewers. A deal is no longer tied to one of them — any will do. */
+    /**
+     * The roles that decide deals — verify, hold, revert, reopen, close, rate the risk, build the
+     * ownership structure, mark assurance. Level 1 across its firm; level 2 within its branch.
+     * {@link #assertActor} holds each to its own scope.
+     */
     public static boolean isDecider(Role role) {
-        return role.isComplianceOfficer() || role == Role.SENIOR_MANAGER;
+        return role.isFirmLevel() || role.isBranchManager();
     }
+
+    /** Every role that changes deals at all: the authors and the deciders. */
+    private static boolean writesDeals(Role role) {
+        return isDealAuthor(role) || isDecider(role);
+    }
+
+    /* ---------- read scope ---------- */
 
     /**
      * Read scope:
-     *   AGENT / AGENT_PA           → own deals only
+     *   AGENT / AGENT_PA           → own deals, and deals they have been added to
      *   ADMIN / SALES_MANAGER /
      *     AUDIT                    → any deal in their branch (AUDIT reads only — see AuditReadOnlyFilter)
      *   AML_COMPLIANCE_OFFICER /
@@ -368,11 +324,7 @@ public class DealLifecycleService {
                 // firm kept reading the old firm's deals (NV-07).
                 assertSameFirm(actor, branchFirmId);
             }
-            case ADMIN, SALES_MANAGER, AUDIT -> {
-                if (actor.firmBranchId() == null || !actor.firmBranchId().equals(deal.getFirmBranchId())) {
-                    throw new ForbiddenException("Not your branch's deal");
-                }
-            }
+            case ADMIN, SALES_MANAGER, AUDIT -> assertSameBranch(actor, deal);
             case AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER, SENIOR_MANAGER -> {
                 if (branchFirmId == null || !branchFirmId.equals(actor.realEstateFirmId())) {
                     throw new ForbiddenException("Not your firm's deal");
@@ -388,15 +340,24 @@ public class DealLifecycleService {
     /* ---------- internals ---------- */
 
     private void assertActor(Deal deal, UserPrincipal actor, Long dealFirmId, Who who) {
-        if (isDecider(actor.role())) {
+        Role role = actor.role();
+        if (role.isFirmLevel()) {
             assertSameFirm(actor, dealFirmId);
             assertBranchWritable(deal);
             return;
         }
-        if (who == Who.EDITOR && isDealAuthor(actor.role())) {
+        if (role.isBranchManager()) {
+            // Level 2 decides for its own branch and no other. The firm check rides along so a
+            // branch id can never be the only thing standing between two reporting entities.
+            assertSameFirm(actor, dealFirmId);
+            assertSameBranch(actor, deal);
+            assertBranchWritable(deal);
+            return;
+        }
+        if (who == Who.EDITOR && isDealAuthor(role)) {
             // Same widening as assertCanRead. An agent added to a colleague's deal who could open
-            // it but not touch it while it is NEW could not actually work it, which is the whole
-            // point of adding them.
+            // it but not touch it could not actually work it, which is the whole point of adding
+            // them.
             if (!actor.id().equals(deal.getCreatedByUserId()) && !isGranted(deal, actor)) {
                 throw new ForbiddenException("Not your deal");
             }
@@ -406,9 +367,10 @@ public class DealLifecycleService {
             return;
         }
         throw new ForbiddenException(who == Who.EDITOR
-                ? "Only the broker who created this deal, or a compliance officer or senior manager "
-                  + "of the firm, may change it"
-                : "Only a compliance officer or senior manager of the firm may do this");
+                ? "Only the agent working this deal, a branch admin or sales manager of its branch, or a "
+                  + "compliance officer or senior manager of the firm may change it"
+                : "Only a branch admin or sales manager of the deal's branch, or a compliance officer or "
+                  + "senior manager of the firm, may do this");
     }
 
     /**
@@ -424,6 +386,12 @@ public class DealLifecycleService {
     private void assertSameFirm(UserPrincipal actor, Long dealFirmId) {
         if (dealFirmId == null || !dealFirmId.equals(actor.realEstateFirmId())) {
             throw new ForbiddenException("Not your firm's deal");
+        }
+    }
+
+    private static void assertSameBranch(UserPrincipal actor, Deal deal) {
+        if (actor.firmBranchId() == null || !actor.firmBranchId().equals(deal.getFirmBranchId())) {
+            throw new ForbiddenException("Not your branch's deal");
         }
     }
 

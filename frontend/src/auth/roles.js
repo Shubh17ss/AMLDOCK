@@ -1,6 +1,14 @@
 // Central role model — mirrors backend nz.amldock.user.Role.
 // Keep this in sync with Role.java / RoleRules.
-// The User Guide (features/guide/roleGuide.js) describes these rules in plain words — update it too.
+// The User Guide (features/guide/roleGuide.js) describes these rules in plain words, one tab per role — update it too.
+//
+// Four levels of access inside a reporting entity, below the platform administrator (ROOT):
+//   1  AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER, SENIOR_MANAGER — identical; everything in the
+//      firm, including managing users (adding, removing, suspending, changing role or branch).
+//   2  ADMIN (Branch Admin), SALES_MANAGER — identical; everything in the CDD section compliance
+//      does, for their own branch, plus their own training. No user management.
+//   3  AGENT, AGENT_PA — create deals and work their own until verified.
+//   4  AUDIT (reads everything, writes nothing), FINANCE (fund register + management report).
 
 export const ROLES = [
   'ROOT',
@@ -32,22 +40,21 @@ export function roleLabel(role) {
   return ROLE_LABELS[role] || role || '';
 }
 
-// Privilege rank — a user may create any role ranked strictly below their own
-// (i.e. any user can create users with lower privileges; ROOT can create everyone).
-export const PRIVILEGE_RANK = {
-  ROOT: 4,
-  AML_COMPLIANCE_OFFICER: 3,
-  AML_SUPPORT_OFFICER: 3,
-  SENIOR_MANAGER: 3,
+// The access level each role sits at (above). Mirrors Role.level(). A description, not a rank to
+// compare: who may create or manage whom is canCreateRole / canManageMember.
+export const ROLE_LEVEL = {
+  ROOT: 0,
+  AML_COMPLIANCE_OFFICER: 1,
+  AML_SUPPORT_OFFICER: 1,
+  SENIOR_MANAGER: 1,
+  ADMIN: 2,
   SALES_MANAGER: 2,
-  // Specialists rank alongside the sales manager so ROOT and firm-level staff may appoint them.
-  // canCreateRole stops them appointing anyone in turn.
-  AUDIT: 2,
-  FINANCE: 2,
-  AGENT: 1,
-  AGENT_PA: 1,
-  ADMIN: 1,
+  AGENT: 3,
+  AGENT_PA: 3,
+  AUDIT: 4,
+  FINANCE: 4,
 };
+export const roleLevel = (role) => ROLE_LEVEL[role] ?? null;
 
 // Tier helpers (match the backend firm/branch linkage rules).
 // AML_SUPPORT_OFFICER is the compliance officer under another name: every rule naming one names both.
@@ -58,15 +65,18 @@ export const isFirmLevel = (role) => FIRM_LEVEL.has(role);
 export const isBranchLevel = (role) => BRANCH_LEVEL.has(role);
 export const isComplianceOfficer = (role) =>
   role === 'AML_COMPLIANCE_OFFICER' || role === 'AML_SUPPORT_OFFICER';
+/** Level 2: the branch's own decision-makers. Mirrors Role.isBranchManager. */
+export const BRANCH_MANAGER_ROLES = ['ADMIN', 'SALES_MANAGER'];
+export const isBranchManager = (role) => BRANCH_MANAGER_ROLES.includes(role);
+/** ROOT and level 1 manage users; nobody else does. Mirrors Role.managesUsers. */
+export const managesUsers = (role) => role === 'ROOT' || isFirmLevel(role);
 /** AUDIT and FINANCE: held per branch, working one branch (the session's) at a time. */
 export const isBranchSpecialist = (role) => role === 'AUDIT' || role === 'FINANCE';
 
-// Mirrors Role.canCreate: strictly-lower rank, plus firm-level staff appointing firm-level
-// peers within their own reporting entity. The specialists manage nobody.
+// Mirrors Role.canCreate: ROOT and level 1 create every role but ROOT, level 1 its own peers
+// included; nobody else creates anyone.
 export function canCreateRole(role, target) {
-  if (role === 'AUDIT' || role === 'FINANCE') return false;
-  if (isFirmLevel(role) && isFirmLevel(target)) return true;
-  return (PRIVILEGE_RANK[role] ?? 0) > (PRIVILEGE_RANK[target] ?? 0);
+  return managesUsers(role) && target !== 'ROOT';
 }
 
 export function creatableRoles(role) {
@@ -78,34 +88,38 @@ export const requiresBranch = (role) => BRANCH_LEVEL.has(role) || isBranchSpecia
 /**
  * Whether `actor` may edit, suspend or remove `target` (a user row: { userId, role }). Mirrors
  * UserService.assertCanManage, within what the server already scoped the list to:
- *   ROOT          → anyone but another ROOT
- *   firm-level    → their firm's members, except firm-level peers — but a senior manager may
- *                   manage compliance and support officers
- *   sales manager → the branch staff they can create
- * Nobody may remove or suspend themselves; that is checked where those actions are offered.
+ *   ROOT     → anyone but another ROOT
+ *   level 1  → every member of their firm, compliance officers, support officers and senior
+ *              managers included — the three are equals
+ *   everyone else → no one
+ * Nobody may remove, suspend or re-role themselves; that is checked where those actions are offered.
  */
 export function canManageMember(actor, target) {
   if (!actor || !target) return false;
-  if (actor.role === 'ROOT') return target.role !== 'ROOT';
-  if (isFirmLevel(actor.role)) {
-    if (!isFirmLevel(target.role)) return true;
-    return actor.role === 'SENIOR_MANAGER' && isComplianceOfficer(target.role);
-  }
-  if (actor.role === 'SALES_MANAGER') return canCreateRole(actor.role, target.role);
-  return false;
+  if (!managesUsers(actor.role)) return false;
+  return target.role !== 'ROOT';
 }
 
 /**
- * Whether `actor` may mark `target` active or inactive. Mirrors UserService.assertCanChangeStatus:
- * everyone canManageMember allows, plus firm-level peers. Compliance officers, support officers
- * and senior managers may switch each other on and off, but not edit or delete each other.
- * Nobody may change their own status; that is checked where the switch is offered.
+ * Whether `actor` may mark `target` active or inactive: the same people as canManageMember. Kept as
+ * its own name because the switch is offered separately from the edit and delete controls.
  */
 export function canChangeMemberStatus(actor, target) {
-  if (!actor || !target) return false;
-  if (isFirmLevel(actor.role) && isFirmLevel(target.role)) return true;
   return canManageMember(actor, target);
 }
+
+/**
+ * Whether `actor` may move `target` to another role or branch: whoever manages them, but never on
+ * their own row — a compliance officer who demoted themselves would leave the firm with nobody to
+ * undo it. Mirrors UserService.changeSeat.
+ */
+export function canChangeMemberRole(actor, target) {
+  if (!canManageMember(actor, target)) return false;
+  return target.id !== actor.userId;
+}
+
+/** The roles `actor` may move someone into: every role they could create. */
+export const assignableRoles = (role) => creatableRoles(role);
 
 // ── The two specialist roles ────────────────────────────────────────────────
 // Mirrors nz.amldock.user.Role. Both are held per branch — one account may hold them in several
@@ -131,16 +145,19 @@ export const seesAllFirms = (role) => role === 'ROOT';
 export const FINANCE_MODULE_IDS = ['management-reports', 'intl-fund-transfers'];
 
 // Privilege groups used by route guards / page checks.
-export const DEAL_AUTHOR_ROLES = ['AGENT', 'AGENT_PA', 'ADMIN'];
-export const DEAL_REVIEWER_ROLES = ['AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER'];
-// Who may *open* a deal, which is wider than who authors one and deliberately a separate list.
-// Authorship carries rights that outlive creation — editing a NEW deal, submitting it, deleting
-// your own — and a sales manager or compliance officer starting a file does not acquire those.
-// Mirrors DealLifecycleService.canCreateDeal. ROOT is absent because it belongs to no firm, and
-// AUDIT because it writes nothing anywhere.
-export const DEAL_CREATOR_ROLES = [
-  ...DEAL_AUTHOR_ROLES, 'SALES_MANAGER', ...DEAL_REVIEWER_ROLES,
+// Level 3: the agents. Authorship carries rights over their own deal (and one they were added to)
+// that the rest of the branch's deals do not give them. Mirrors DealLifecycleService.isDealAuthor.
+export const DEAL_AUTHOR_ROLES = ['AGENT', 'AGENT_PA'];
+// The deciders: level 1 across the firm, level 2 within its branch — verify, hold, revert, reopen,
+// close, rate the risk, build the ownership structure, mark assurance. The server holds each to
+// its scope. Mirrors DealLifecycleService.isDecider.
+export const DEAL_REVIEWER_ROLES = [
+  'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER', ...BRANCH_MANAGER_ROLES,
 ];
+// Who may *open* a deal: the agents and every decider. Mirrors DealLifecycleService.canCreateDeal.
+// ROOT is absent because it belongs to no firm, AUDIT because it writes nothing anywhere, and
+// FINANCE because deals are outside its role.
+export const DEAL_CREATOR_ROLES = [...DEAL_AUTHOR_ROLES, ...DEAL_REVIEWER_ROLES];
 // Who may delete a record from a register — a compliance document version, a register entry, a
 // training course, provider or session. The firm's compliance staff plus the platform owner.
 //
@@ -150,9 +167,8 @@ export const DEAL_CREATOR_ROLES = [
 export const DELETE_ROLES = ['ROOT', 'SENIOR_MANAGER', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER'];
 // Who may set a document register's review date / mark it complete.
 export const REVIEW_MANAGER_ROLES = ['ROOT', 'SENIOR_MANAGER', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER'];
-export const USER_MANAGER_ROLES = [
-  'ROOT', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER', 'SALES_MANAGER',
-];
+// ROOT and level 1. Mirrors USER_MANAGER_ROLES on UserController.
+export const USER_MANAGER_ROLES = ['ROOT', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER'];
 // Settings › Users and Settings › Reporting Entities. ROOT sees the platform; firm-level staff
 // see the same screens scoped by the API to their own reporting entity. AUDIT has no Settings
 // section: its own settings (profile, notifications) are on the Profile page.
@@ -175,11 +191,12 @@ export const QUERY_ADMIN_ROLES = ['ROOT'];
 export const SCOPE_SETUP_ROLES = SETTINGS_ROLES.filter((r) => canWrite(r));
 // Settings › Audit Log. ROOT only — the server enforces the same on /api/audit.
 export const AUDIT_LOG_ROLES = ['ROOT'];
-// CDD › Assurance. Compliance's second look at its own sign-offs, so it is theirs to work; ROOT and
-// AUDIT read it, because checking that assurance is being done is what they are there for. Who may
-// actually mark a version is narrower again — isDealReviewer — and the server holds that line.
+// CDD › Assurance. The deciders' second look at their own sign-offs, so it is theirs to work —
+// level 1 across the firm, level 2 for its branch; ROOT and AUDIT read it, because checking that
+// assurance is being done is what they are there for. Who may actually mark a version is narrower
+// again — isDealReviewer — and the server holds that line.
 export const ASSURANCE_ROLES = [
-  'ROOT', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER', 'AUDIT',
+  'ROOT', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER', ...BRANCH_MANAGER_ROLES, 'AUDIT',
 ];
 // Settings › Notifications. Who may open the firm-wide matrix and change someone else's toggles.
 // Not AUDIT: an auditor manages only its own, on the Profile page.
@@ -242,14 +259,13 @@ export const isDealReviewer = (role) => DEAL_REVIEWER_ROLES.includes(role);
 export const canDelete = (role) => DELETE_ROLES.includes(role);
 export const canManageReview = (role) => REVIEW_MANAGER_ROLES.includes(role);
 export const canManageUsers = (role) => USER_MANAGER_ROLES.includes(role);
-export const canOverride = (role) => role === 'SENIOR_MANAGER';
 
 /**
  * Whether this user may delete this deal, as far as the browser can tell.
  *
- * Mirrors `DealService.assertCanDelete`: ROOT deletes anything, the two firm-level deciders
- * delete within their own firm, and the broker who filed it may discard it while it is still
- * theirs to finish.
+ * Mirrors `DealService.assertCanDelete`: ROOT deletes anything, level 1 within its own firm and
+ * level 2 within its own branch, and the agent who filed it may discard it while it is NEW or in
+ * review — not once it is on hold or signed off.
  *
  * One half of the server's rule cannot be repeated here — a list row carries `firmBranchId`,
  * not the firm behind it, so the client cannot check "same firm". It does not need to: every
@@ -261,32 +277,31 @@ export const canDeleteDeal = (user, deal) => {
   if (!user || !deal) return false;
   if (user.role === 'ROOT') return true;
   if (isDealReviewer(user.role)) return true;
-  // A broker discarding their own unfinished deal. Submitting is the handover, so after it the
-  // file is compliance's to judge and no longer the author's to withdraw.
+  // An agent discarding their own deal. NEW and REVIEW are the same as far as their rights go; on
+  // hold, the deciders have parked it, and it must not disappear from under them.
   return isDealAuthor(user.role)
     && user.userId === deal.createdByUserId
-    && deal.status === 'NEW';
+    && (deal.status === 'NEW' || deal.status === 'REVIEW');
 };
 
 // The phone-first roles. An agent's whole mobile job is: start a deal, check my deals, do my
 // training — so on a phone they get a home screen built around those three and nothing else.
-// ADMIN shares their permissions and their nav profile but works at a desk, so it keeps the full
-// mobile nav. Deliberately narrower than DEAL_AUTHOR_ROLES: this is about the shape of someone's
-// day, not about what they may write. Kept separate from navProfileFor for the same reason — that
-// function shapes the mobile nav for every role, which this must not disturb.
+// The same list as DEAL_AUTHOR_ROLES today, but kept separate: this is about the shape of
+// someone's day, not about what they may write. Kept apart from navProfileFor for the same reason —
+// that function shapes the mobile nav for every role, which this must not disturb.
 export const BROKER_ROLES = ['AGENT', 'AGENT_PA'];
 export const isBroker = (role) => BROKER_ROLES.includes(role);
 
 /**
  * Coarse navigation/home profile a role maps to:
- *   'agent'        → AGENT / AGENT_PA / ADMIN (author & view their own deals)
- *   'salesManager' → SALES_MANAGER (branch CDD view, creates branch users)
- *   'firmReviewer' → AML_COMPLIANCE_OFFICER / AML_SUPPORT_OFFICER / SENIOR_MANAGER (review queue, firm scope)
- *   'root'         → ROOT (platform admin)
+ *   'agent'         → AGENT / AGENT_PA (author & view their own deals)
+ *   'branchManager' → ADMIN / SALES_MANAGER (their branch's deals and their own training)
+ *   'firmReviewer'  → AML_COMPLIANCE_OFFICER / AML_SUPPORT_OFFICER / SENIOR_MANAGER (firm scope)
+ *   'root'          → ROOT (platform admin)
  */
 export function navProfileFor(role) {
   if (isDealAuthor(role)) return 'agent';
-  if (role === 'SALES_MANAGER') return 'salesManager';
+  if (isBranchManager(role)) return 'branchManager';
   if (isFirmLevel(role)) return 'firmReviewer';
   if (role === 'ROOT') return 'root';
   return 'agent';
@@ -307,11 +322,11 @@ export function canManageDealAccess(user, deal) {
     case 'AML_SUPPORT_OFFICER':
     case 'SENIOR_MANAGER':
       return true;
+    case 'ADMIN':
     case 'SALES_MANAGER':
       return user.firmBranchId != null && user.firmBranchId === deal.firmBranchId;
     case 'AGENT':
     case 'AGENT_PA':
-    case 'ADMIN':
       return user.userId === deal.createdByUserId;
     default:
       return false;

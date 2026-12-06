@@ -5,11 +5,14 @@ import nz.amldock.common.exception.NotFoundException;
 import nz.amldock.firm.DeactivationSource;
 import nz.amldock.firm.RealEstateFirm;
 import nz.amldock.firm.RealEstateFirmRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
@@ -46,12 +49,22 @@ public class MembershipService {
     private final FirmMembershipRepository memberships;
     private final UserRepository users;
     private final RealEstateFirmRepository firms;
+    /** Tells the rest of the app an account gained a working seat — see {@link SeatActivated}. */
+    private final ApplicationEventPublisher events;
 
+    @Autowired
     public MembershipService(FirmMembershipRepository memberships, UserRepository users,
-                             RealEstateFirmRepository firms) {
+                             RealEstateFirmRepository firms, ApplicationEventPublisher events) {
         this.memberships = memberships;
         this.users = users;
         this.firms = firms;
+        this.events = events;
+    }
+
+    /** For unit tests that exercise the membership rule without anyone listening. */
+    public MembershipService(FirmMembershipRepository memberships, UserRepository users,
+                             RealEstateFirmRepository firms) {
+        this(memberships, users, firms, event -> { });
     }
 
     /* ---------- reads ---------- */
@@ -154,6 +167,7 @@ public class MembershipService {
         m.setActive(true);
         memberships.save(m);
         syncAccount(u);
+        events.publishEvent(new SeatActivated(u.getId()));
         return new Joined(m, existed);
     }
 
@@ -167,32 +181,73 @@ public class MembershipService {
         m.setActive(active);
         memberships.save(m);
         syncAccount(u);
+        if (active) events.publishEvent(new SeatActivated(u.getId()));
     }
 
     /**
-     * A new role and/or branch within the same entity. A move out of firm-level staff is held to
-     * the rule too: a compliance officer in two entities cannot become an agent in one of them.
+     * A new role and/or branch for one seat, within the same entity. Returns the account's other
+     * seats in the entity that the change removed (empty for most changes).
+     *
+     * <ul>
+     *   <li><b>Up to firm level</b> (level 1) from a branch role: the firm seat covers every branch,
+     *       and a firm seat and branch seats are never held together in one entity — so every other
+     *       seat the account holds here goes, active or not. An auditor seated in three branches
+     *       becomes one compliance officer of the entity, not one plus two leftovers.</li>
+     *   <li><b>To a branch</b> (down from firm level, or across branches): the seat lands at the
+     *       chosen branch. An <em>inactive</em> old seat of theirs already there is removed to make
+     *       room; an active one is a conflict, because the account already sits there.</li>
+     * </ul>
+     *
+     * <p>A change of role is held to the same rule as joining: a compliance officer active in two
+     * entities cannot become an agent in one of them, because an agent belongs to one entity.
+     *
+     * <p>Removing a seat touches nothing but the seat. Deals, sign-offs, documents, notes and the
+     * audit trail name the account, not the membership, and the seat's refresh tokens cascade with
+     * it (V68) — the caller ends the account's sessions anyway.
      */
     @Transactional
-    public void change(User u, FirmMembership m, Role role, Long branchId, boolean revealEntity) {
+    public List<FirmMembership> change(User u, FirmMembership m, Role role, Long branchId, boolean revealEntity) {
         users.findByIdForUpdate(u.getId());
+        Long firmId = m.getRealEstateFirmId();
         Long seatBranch = role.requiresBranch() ? branchId : null;
-        if (!Objects.equals(seatBranch, m.getFirmBranchId())) {
-            memberships.findSeat(u.getId(), m.getRealEstateFirmId(), seatBranch)
+
+        List<FirmMembership> removing = new ArrayList<>();
+        if (role.isFirmLevel() && !m.getRole().isFirmLevel()) {
+            in(u.getId(), firmId).stream()
                     .filter(other -> !other.getId().equals(m.getId()))
-                    .ifPresent(other -> {
-                        throw new ApiException(HttpStatus.CONFLICT, u.getEmail()
-                                + " already has a membership there — change or remove that one instead");
-                    });
+                    .forEach(removing::add);
+        } else if (!Objects.equals(seatBranch, m.getFirmBranchId())) {
+            Optional<FirmMembership> there = memberships.findSeat(u.getId(), firmId, seatBranch)
+                    .filter(other -> !other.getId().equals(m.getId()));
+            if (there.isPresent()) {
+                if (there.get().isActive()) {
+                    throw new ApiException(HttpStatus.CONFLICT, u.getEmail()
+                            + " already has a membership there — change or remove that one instead");
+                }
+                removing.add(there.get());
+            }
         }
+
+        // Judged before anything is removed, and as though the seats going were already gone: they
+        // are this change's own doing, not something standing in its way.
         if (m.isActive() && role != m.getRole()) {
-            assertMayBeActive(u, m.getRealEstateFirmId(), role, m.getId(), revealEntity);
+            Set<Long> ignoring = new HashSet<>();
+            ignoring.add(m.getId());
+            removing.forEach(r -> ignoring.add(r.getId()));
+            assertMayBeActive(u, firmId, role, ignoring, revealEntity, true);
         }
-        branchId = seatBranch;
+
+        if (!removing.isEmpty()) {
+            removing.forEach(memberships::delete);
+            // Before the seat moves: the old row at the destination must be gone when it lands there.
+            memberships.flush();
+        }
         m.setRole(role);
-        m.setFirmBranchId(branchId);
+        m.setFirmBranchId(seatBranch);
         memberships.save(m);
         syncAccount(u);
+        events.publishEvent(new SeatActivated(u.getId()));
+        return removing;
     }
 
     /** Makes {@code m} the account's home: the entity its next sign-in starts in. */
@@ -269,6 +324,7 @@ public class MembershipService {
             m.activate();
             memberships.save(m);
             syncAccount(u);
+            events.publishEvent(new SeatActivated(u.getId()));
             restored++;
         }
         return restored;
@@ -281,9 +337,14 @@ public class MembershipService {
      * is the row being switched on or changed, which never blocks itself.
      */
     private Optional<FirmMembership> blockingMembership(User u, Long firmId, Role role, Long selfId) {
+        return blockingMembership(u, firmId, role, selfId == null ? Set.of() : Set.of(selfId));
+    }
+
+    /** As above, never blocked by any of the rows in {@code ignoring}. */
+    private Optional<FirmMembership> blockingMembership(User u, Long firmId, Role role, Set<Long> ignoring) {
         List<FirmMembership> others = memberships.findByUserIdAndActiveTrueOrderByIdAsc(u.getId())
                 .stream()
-                .filter(o -> selfId == null || !o.getId().equals(selfId))
+                .filter(o -> !ignoring.contains(o.getId()))
                 .toList();
         // Same entity: firm-level staff hold the one firm seat; branch seats may be many, but the
         // two kinds never mix.
@@ -300,7 +361,16 @@ public class MembershipService {
     }
 
     private void assertMayBeActive(User u, Long firmId, Role role, Long selfId, boolean revealEntity) {
-        Optional<FirmMembership> found = blockingMembership(u, firmId, role, selfId);
+        assertMayBeActive(u, firmId, role, selfId == null ? Set.of() : Set.of(selfId), revealEntity, false);
+    }
+
+    /**
+     * @param roleChange whether this is an existing seat changing role, rather than someone being
+     *                   added or switched on — only the wording of the refusal differs
+     */
+    private void assertMayBeActive(User u, Long firmId, Role role, Set<Long> ignoring,
+                                   boolean revealEntity, boolean roleChange) {
+        Optional<FirmMembership> found = blockingMembership(u, firmId, role, ignoring);
         if (found.isEmpty()) return;
         FirmMembership blocking = found.get();
         if (blocking.getRealEstateFirmId().equals(firmId)) {
@@ -312,12 +382,18 @@ public class MembershipService {
                 ? firms.findById(blocking.getRealEstateFirmId()).map(RealEstateFirm::getName)
                         .orElse("another reporting entity")
                 : "another reporting entity";
-        String why = role.mayServeSeveralFirms()
-                ? u.getEmail() + " is active as " + blocking.getRole() + " in " + where
-                        + ". Only compliance officers, support officers, senior managers and auditors"
-                        + " can belong to more than one reporting entity — deactivate them there first."
-                : u.getEmail() + " is active in " + where
-                        + ". Deactivate them there before adding them here.";
+        String why;
+        if (role.mayServeSeveralFirms()) {
+            why = u.getEmail() + " is active as " + blocking.getRole() + " in " + where
+                    + ". Only compliance officers, support officers, senior managers and auditors"
+                    + " can belong to more than one reporting entity — deactivate them there first.";
+        } else if (roleChange) {
+            why = u.getEmail() + " is also active in " + where + ", and " + role
+                    + " is a role held in one reporting entity only. Deactivate them there before"
+                    + " changing their role here.";
+        } else {
+            why = u.getEmail() + " is active in " + where + ". Deactivate them there before adding them here.";
+        }
         throw new ApiException(HttpStatus.CONFLICT, why);
     }
 

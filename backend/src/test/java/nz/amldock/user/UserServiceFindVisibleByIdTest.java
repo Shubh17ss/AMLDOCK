@@ -77,12 +77,14 @@ class UserServiceFindVisibleByIdTest {
     }
 
     @Test
-    void aSalesManagerReadsOnlyTheirOwnBranch() {
-        UserPrincipal sm = actor(Role.SALES_MANAGER, FIRM_A, BRANCH_10);
-        assertThat(service.findVisibleById(sm, AGENT_A10, null).user().getId()).isEqualTo(AGENT_A10);
-        // Same firm, other branch: outside the list, so outside this too.
-        assertHidden(sm, AGENT_A11);
-        assertHidden(sm, AGENT_B20);
+    void aBranchManagerReadsNobodyThroughThisEndpoint() {
+        // Level 2 has no user management since the role redesign — not even its own branch.
+        for (Role role : new Role[]{Role.SALES_MANAGER, Role.ADMIN}) {
+            UserPrincipal manager = actor(role, FIRM_A, BRANCH_10);
+            assertHidden(manager, AGENT_A10);
+            assertHidden(manager, AGENT_A11);
+            assertHidden(manager, AGENT_B20);
+        }
     }
 
     @Test

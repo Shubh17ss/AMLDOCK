@@ -10,7 +10,6 @@ import { createTrainingCourseWithFiles, updateTrainingCourse } from '../../api/t
 import { QuestionnaireEditor, questionnaireValid, questionProblem } from './QuestionnaireEditor.jsx';
 import { CourseContentUploader } from './CourseContentUploader.jsx';
 import { AssigneePicker } from '../../components/AssigneePicker.jsx';
-import { useDashboardScope } from '../../dashboard/DashboardScope.jsx';
 import { useToast } from '../../components/ToastProvider.jsx';
 import { tokens } from '../../theme/theme.js';
 import { DateField } from '../../components/DateField.jsx';
@@ -41,14 +40,17 @@ const toQuestionInput = (q) => ({
 /**
  * Create or edit a course across four tabs: Details, Content, Questionnaire, Users.
  * One component, two modes, mounted twice by the parent — the same shape as SessionDialog.
+ *
+ * `scope` is the register the course is filed in (see trainingScope.js). In AMLDOCK's own
+ * register there is no roster to pick: an AMLDOCK course goes to everyone who takes training.
  */
-export function CourseDialog({ mode, open: openProp, target, onClose }) {
+export function CourseDialog({ mode, open: openProp, target, onClose, scope }) {
   const isEdit = mode === 'edit';
   const open = isEdit ? Boolean(target) : openProp;
 
   const qc = useQueryClient();
   const { showToast } = useToast();
-  const { firm, branch } = useDashboardScope();
+  const platform = Boolean(scope?.platform);
   const [tab, setTab] = useState('details');
   const [form, setForm] = useState(emptyForm);
   const [stagedFiles, setStagedFiles] = useState([]);
@@ -95,7 +97,8 @@ export function CourseDialog({ mode, open: openProp, target, onClose }) {
         dueDate: form.dueDate,
         passMarkPercent: form.passMarkPercent,
         questions: form.questions.map(toQuestionInput),
-        assigneeUserIds: form.assigneeUserIds,
+        // AMLDOCK training has no roster to send: the server enrols everyone.
+        ...(platform ? {} : { assigneeUserIds: form.assigneeUserIds }),
       };
       // In edit mode the course already exists, so its files upload as they're picked; only a
       // new course has to save first and attach afterwards.
@@ -103,8 +106,8 @@ export function CourseDialog({ mode, open: openProp, target, onClose }) {
         ? updateTrainingCourse(target.id, payload)
         : createTrainingCourseWithFiles({
           ...payload,
-          realEstateFirmId: firm?.id,
-          firmBranchId: branch?.id,
+          realEstateFirmId: scope?.firmId ?? null,
+          firmBranchId: scope?.branchId ?? null,
           files: stagedFiles,
           onProgress: setProgress,
         });
@@ -159,7 +162,8 @@ export function CourseDialog({ mode, open: openProp, target, onClose }) {
             <Tab value="content"
                  label={countBadge('Content', isEdit ? (target?.files?.length ?? 0) : stagedFiles.length)} />
             <Tab value="questions" label={countBadge('Questionnaire', form.questions.length)} />
-            <Tab value="users" label={countBadge('Users', form.assigneeUserIds.length)} />
+            <Tab value="users"
+                 label={platform ? 'Users' : countBadge('Users', form.assigneeUserIds.length)} />
           </Tabs>
         </Box>
 
@@ -216,14 +220,22 @@ export function CourseDialog({ mode, open: openProp, target, onClose }) {
 
           <Box sx={panelSx(tab === 'users')}>
             <Box sx={{ mt: 1 }}>
-              <AssigneePicker
-                value={form.assigneeUserIds}
-                onChange={(ids) => setForm((f) => ({ ...f, assigneeUserIds: ids }))}
-                firmId={firm?.id}
-                branchId={branch?.id}
-                branchName={branch?.name}
-              />
-              {isEdit && (
+              {platform ? (
+                <Alert severity="info">
+                  Assigned to everyone who takes training, in every reporting entity — including
+                  people and entities added later. It appears in their My Training; nobody is
+                  emailed.
+                </Alert>
+              ) : (
+                <AssigneePicker
+                  value={form.assigneeUserIds}
+                  onChange={(ids) => setForm((f) => ({ ...f, assigneeUserIds: ids }))}
+                  firmId={scope?.firmId}
+                  branchId={scope?.branchId}
+                  branchName={scope?.branchName}
+                />
+              )}
+              {isEdit && !platform && (
                 <Typography sx={{ fontSize: '0.75rem', color: tokens.muted, mt: 1.5 }}>
                   Unticking someone clears their assignment. Anyone who stays keeps the completion
                   already recorded against them.

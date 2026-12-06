@@ -58,6 +58,12 @@ import java.util.stream.Collectors;
  * The list endpoint is role-aware exactly like {@link TrainingSessionService} — managers see
  * every course in the selected scope, staff see only their own assignments, only their own
  * roster row, and never the answer key.
+ *
+ * <p>A course with no reporting entity is AMLDOCK training, set by the platform administrator
+ * in the platform console: everyone who takes training is enrolled automatically
+ * ({@link PlatformTrainingEnrolment}), every entity's register lists it beside its own courses
+ * — with the roster narrowed to that entity's people — and only the platform administrator may
+ * change it.
  */
 @Service
 public class TrainingCourseService {
@@ -76,6 +82,7 @@ public class TrainingCourseService {
     private final FileStorageService storage;
     private final AuditService audit;
     private final TrainingNotifier notifier;
+    private final PlatformTrainingEnrolment enrolment;
     private final long maxBytes;
     private final Duration uploadTtl;
     private final Duration downloadTtl;
@@ -92,6 +99,7 @@ public class TrainingCourseService {
                                  FileStorageService storage,
                                  AuditService audit,
                                  TrainingNotifier notifier,
+                                 PlatformTrainingEnrolment enrolment,
                                  @Value("${S3_MAX_BYTES:26214400}") long maxBytes,
                                  @Value("${S3_UPLOAD_TTL_MINUTES:5}") long uploadTtlMinutes,
                                  @Value("${S3_DOWNLOAD_TTL_MINUTES:5}") long downloadTtlMinutes) {
@@ -107,6 +115,7 @@ public class TrainingCourseService {
         this.storage = storage;
         this.audit = audit;
         this.notifier = notifier;
+        this.enrolment = enrolment;
         this.maxBytes = maxBytes;
         this.uploadTtl = Duration.ofMinutes(uploadTtlMinutes);
         this.downloadTtl = Duration.ofMinutes(downloadTtlMinutes);
@@ -129,10 +138,18 @@ public class TrainingCourseService {
         boolean privileged = TrainingSessionService.canViewWholeRegister(actor.role()) && !mine;
 
         List<TrainingCourse> rows;
+        Set<Long> platformRoster = null;
         if (privileged) {
             Long firmId = TrainingScope.resolveTargetFirm(actor, requestedFirmId);
             Long resolvedBranch = resolveBranch(branchId, firmId);
             rows = courses.findAllScoped(firmId, resolvedBranch);
+            if (firmId != null) {
+                // An entity's register also lists AMLDOCK training, which its people take too —
+                // showing only those people's rows. With no firm (the platform console) the
+                // AMLDOCK courses are the whole list, with everyone on them.
+                rows = mergeInOrder(rows, courses.findAllScoped(null, null));
+                platformRoster = TrainingScope.membersInScope(memberships, firmId, resolvedBranch);
+            }
         } else {
             // Keyed on the caller's own id, so this can only ever return courses they are on.
             Set<Long> assigned = assignees.findAllByUserId(actor.id()).stream()
@@ -140,7 +157,20 @@ public class TrainingCourseService {
                     .collect(Collectors.toSet());
             rows = assigned.isEmpty() ? List.of() : courses.findAllByIdInOrdered(assigned);
         }
-        return toDtos(rows, actor, privileged);
+        return toDtos(rows, actor, privileged, platformRoster);
+    }
+
+    /** Soonest due first, undated last, newest first among equals — the repository's own order. */
+    private static final Comparator<TrainingCourse> REGISTER_ORDER = Comparator
+            .comparing((TrainingCourse c) -> c.getDueDate() == null ? 1 : 0)
+            .thenComparing(TrainingCourse::getDueDate, Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(TrainingCourse::getId, Comparator.reverseOrder());
+
+    private static List<TrainingCourse> mergeInOrder(List<TrainingCourse> a, List<TrainingCourse> b) {
+        List<TrainingCourse> all = new ArrayList<>(a);
+        all.addAll(b);
+        all.sort(REGISTER_ORDER);
+        return all;
     }
 
     @Transactional
@@ -162,20 +192,28 @@ public class TrainingCourseService {
         TrainingCourse saved = courses.save(c);
 
         replaceQuestions(saved, req.questions());
-        // A brand-new course has no existing roster, so everyone added is newly assigned.
-        List<Long> newlyAssigned = replaceRoster(saved, req.assigneeUserIds());
-        notifyNewlyAssigned(saved, newlyAssigned);
+        List<Long> newlyAssigned;
+        if (TrainingScope.isPlatform(firmId)) {
+            // AMLDOCK training has no roster to pick: it is everyone's, in every entity, and
+            // stays so as people join. Nobody is emailed — it appears in My Training.
+            newlyAssigned = enrolment.enrolEveryoneInCourse(saved.getId());
+        } else {
+            // A brand-new course has no existing roster, so everyone added is newly assigned.
+            newlyAssigned = replaceRoster(saved, req.assigneeUserIds());
+            notifyNewlyAssigned(saved, newlyAssigned);
+        }
 
         audit.record(AuditAction.TRAINING_COURSE_CREATED, ENTITY_TYPE, saved.getId(),
-                "Created course " + saved.getName() + " for " + newlyAssigned.size() + " staff");
-        return toDtos(List.of(saved), actor, true).get(0);
+                "Created " + (TrainingScope.isPlatform(firmId) ? "AMLDOCK course " : "course ")
+                        + saved.getName() + " for " + newlyAssigned.size() + " staff");
+        return toDtos(List.of(saved), actor, true, null).get(0);
     }
 
     @Transactional
     public TrainingCourseDto update(Long id, UpdateTrainingCourseRequest req) {
         TrainingCourse c = mustLoad(id);
         UserPrincipal actor = TrainingScope.currentPrincipal();
-        TrainingScope.assertSameFirm(actor, c.getRealEstateFirmId(), "course");
+        TrainingScope.assertMayChange(actor, c.getRealEstateFirmId(), "course");
         scope.assertWritable(c.getRealEstateFirmId(), c.getFirmBranchId());
 
         if (req.name() != null && !req.name().isBlank()) c.setName(req.name().trim());
@@ -191,13 +229,14 @@ public class TrainingCourseService {
             replaceQuestions(c, req.questions());
         }
         // Only the people this adds get an email — anyone already on the course is left alone.
-        if (req.assigneeUserIds() != null) {
+        // AMLDOCK training has no roster to edit: it is everyone's.
+        if (req.assigneeUserIds() != null && !TrainingScope.isPlatform(c.getRealEstateFirmId())) {
             notifyNewlyAssigned(c, replaceRoster(c, req.assigneeUserIds()));
         }
 
         audit.record(AuditAction.TRAINING_COURSE_UPDATED, ENTITY_TYPE, c.getId(),
                 "Updated course " + c.getName());
-        return toDtos(List.of(c), actor, true).get(0);
+        return toDtos(List.of(c), actor, true, null).get(0);
     }
 
     /** Deletes are gated by Role.canDeleteRecords() — and by @PreAuthorize on the controller. */
@@ -211,7 +250,7 @@ public class TrainingCourseService {
                     "Only ROOT, a senior manager or a compliance officer may delete a course");
         }
         if (actor.role() != Role.ROOT) {
-            TrainingScope.assertSameFirm(actor, c.getRealEstateFirmId(), "course");
+            TrainingScope.assertMayChange(actor, c.getRealEstateFirmId(), "course");
         }
 
         // Take the S3 objects out first — the rows are about to stop pointing at them.
@@ -241,7 +280,7 @@ public class TrainingCourseService {
     public CourseAttemptResultDto submitAttempt(Long courseId, SubmitCourseAttemptRequest req) {
         TrainingCourse c = mustLoad(courseId);
         UserPrincipal actor = TrainingScope.currentPrincipal();
-        TrainingScope.assertSameFirm(actor, c.getRealEstateFirmId(), "course");
+        TrainingScope.assertMayTake(actor, c.getRealEstateFirmId(), "course");
         scope.assertWritable(c.getRealEstateFirmId(), c.getFirmBranchId());
 
         TrainingCourseAssignee row = assignees
@@ -313,7 +352,7 @@ public class TrainingCourseService {
     public AnswerFeedbackDto checkAnswer(Long courseId, Long questionId, CheckAnswerRequest req) {
         TrainingCourse c = mustLoad(courseId);
         UserPrincipal actor = TrainingScope.currentPrincipal();
-        TrainingScope.assertSameFirm(actor, c.getRealEstateFirmId(), "course");
+        TrainingScope.assertMayTake(actor, c.getRealEstateFirmId(), "course");
 
         // Same gate as sitting the assessment: only the people it was assigned to.
         assignees.findByTrainingCourseIdAndUserId(c.getId(), actor.id())
@@ -371,7 +410,7 @@ public class TrainingCourseService {
         }
         TrainingCourse c = mustLoad(courseId);
         UserPrincipal actor = TrainingScope.currentPrincipal();
-        TrainingScope.assertSameFirm(actor, c.getRealEstateFirmId(), "course");
+        TrainingScope.assertMayChange(actor, c.getRealEstateFirmId(), "course");
         scope.assertWritable(c.getRealEstateFirmId(), c.getFirmBranchId());
 
         TrainingCourseFile f = new TrainingCourseFile();
@@ -393,7 +432,7 @@ public class TrainingCourseService {
     public TrainingCourseFileDto confirmUpload(Long courseId, Long fileId) {
         TrainingCourse c = mustLoad(courseId);
         UserPrincipal actor = TrainingScope.currentPrincipal();
-        TrainingScope.assertSameFirm(actor, c.getRealEstateFirmId(), "course");
+        TrainingScope.assertMayChange(actor, c.getRealEstateFirmId(), "course");
         scope.assertWritable(c.getRealEstateFirmId(), c.getFirmBranchId());
         TrainingCourseFile f = mustLoadFile(courseId, fileId);
 
@@ -435,7 +474,7 @@ public class TrainingCourseService {
     public void deleteFile(Long courseId, Long fileId) {
         TrainingCourse c = mustLoad(courseId);
         UserPrincipal actor = TrainingScope.currentPrincipal();
-        TrainingScope.assertSameFirm(actor, c.getRealEstateFirmId(), "course");
+        TrainingScope.assertMayChange(actor, c.getRealEstateFirmId(), "course");
         scope.assertWritable(c.getRealEstateFirmId(), c.getFirmBranchId());
         TrainingCourseFile f = mustLoadFile(courseId, fileId);
 
@@ -458,12 +497,16 @@ public class TrainingCourseService {
      * doesn't resolve (no course, another firm's course, no file, a file from another course),
      * gets the same 404 with the same message. Ids are sequential, and different answers would
      * map out which pairs exist (security scan F8).
+     *
+     * <p>AMLDOCK courses belong to no firm and are listed in every entity's register, so the firm
+     * test passes for them; who may read is then the same question as for any course.
      */
     private TrainingCourseFile mustLoadReadableFile(TrainingCourse c, Long courseId, Long fileId,
                                                     UserPrincipal actor) {
         NotFoundException notFound = new NotFoundException("File not found");
         if (c == null) throw notFound;
         boolean sameFirm = actor.role().seesAllFirms()
+                || TrainingScope.isPlatform(c.getRealEstateFirmId())
                 || Objects.equals(actor.realEstateFirmId(), c.getRealEstateFirmId());
         if (!sameFirm) throw notFound;
         boolean mayRead = TrainingSessionService.canViewWholeRegister(actor.role())
@@ -634,9 +677,14 @@ public class TrainingCourseService {
     /**
      * Assemble DTOs for a page of courses with a fixed number of queries — one each for files,
      * questions, options, rosters, users and branches.
+     *
+     * @param platformRoster on an AMLDOCK course, whose roster is everyone on the platform, the
+     *                       people this view may see — an entity's register passes its own people.
+     *                       Null shows the whole roster, which only the platform administrator's
+     *                       views do.
      */
     private List<TrainingCourseDto> toDtos(List<TrainingCourse> rows, UserPrincipal actor,
-                                           boolean privileged) {
+                                           boolean privileged, Set<Long> platformRoster) {
         if (rows.isEmpty()) return List.of();
 
         List<Long> courseIds = rows.stream().map(TrainingCourse::getId).toList();
@@ -655,9 +703,21 @@ public class TrainingCourseService {
                 : options.findAllByQuestionIdInOrderByPositionAsc(questionIds).stream()
                         .collect(Collectors.groupingBy(TrainingCourseQuestionOption::getQuestionId));
 
-        Map<Long, List<TrainingCourseAssignee>> rosters = assignees
+        Map<Long, List<TrainingCourseAssignee>> rosters = new HashMap<>(assignees
                 .findAllByTrainingCourseIdIn(courseIds).stream()
-                .collect(Collectors.groupingBy(TrainingCourseAssignee::getTrainingCourseId));
+                .collect(Collectors.groupingBy(TrainingCourseAssignee::getTrainingCourseId)));
+        // An AMLDOCK course's roster is everyone on the platform. An entity's view keeps only its
+        // own people, counts included; the personal view keeps only the caller's own row, so its
+        // counts are theirs too rather than a figure for the whole platform.
+        for (TrainingCourse c : rows) {
+            if (!TrainingScope.isPlatform(c.getRealEstateFirmId())) continue;
+            List<TrainingCourseAssignee> all = rosters.getOrDefault(c.getId(), List.of());
+            List<TrainingCourseAssignee> kept = !privileged
+                    ? all.stream().filter(a -> a.getUserId().equals(actor.id())).toList()
+                    : platformRoster == null ? all
+                    : all.stream().filter(a -> platformRoster.contains(a.getUserId())).toList();
+            rosters.put(c.getId(), kept);
+        }
 
         Set<Long> userIds = new HashSet<>();
         rosters.values().forEach((list) -> list.forEach((a) -> userIds.add(a.getUserId())));
@@ -706,6 +766,11 @@ public class TrainingCourseService {
                     })
                     .toList();
 
+            // The answer key goes to whoever may see it: a training manager of the course's own
+            // entity, or the auditor. An AMLDOCK course is sat by the entity's managers too, so
+            // its key stays with the platform administrator (and the auditor, who never sits one).
+            boolean showKey = privileged && (!TrainingScope.isPlatform(c.getRealEstateFirmId())
+                    || actor.role().seesAllFirms() || actor.role().isReadOnly());
             List<TrainingCourseQuestionDto> questionDtos =
                     questionsByCourse.getOrDefault(c.getId(), List.of()).stream()
                             .map((q) -> new TrainingCourseQuestionDto(
@@ -717,7 +782,7 @@ public class TrainingCourseService {
                                                     // for anyone who might be sitting the course —
                                                     // including a compliance officer, whose own
                                                     // My Training request asks for mine=true.
-                                                    privileged ? o.isCorrect() : null))
+                                                    showKey ? o.isCorrect() : null))
                                             .toList()))
                             .toList();
 

@@ -4,28 +4,28 @@ const ROLES = [
     lead: 'Start the file where the listing starts.',
     points: [
       'Record the property and the client',
-      'Build the ownership structure behind them',
       'Upload identity documents, or capture them with a phone camera',
+      'Keep working the file until it is verified',
       'Hear by email when the status changes',
     ],
   },
   {
-    name: 'Compliance officers and senior managers',
+    name: 'Compliance, branch admins and sales managers',
     lead: 'Review with the whole file in front of you.',
     points: [
-      'Check each owner against their documents',
+      'Build the ownership structure and check each owner against their documents',
       'Set the risk rating, or override it with a reason',
-      'Put a listing on hold or send it back to the agent',
+      'Put a listing on hold or send it back to New',
       'Verify, which saves a numbered version',
     ],
   },
   {
-    name: 'Managers, auditors and finance',
+    name: 'Auditors and finance',
     lead: 'See what you need to, and no more.',
     points: [
-      'Sales managers follow their own branch',
       'Auditors read everything and change nothing',
       'Finance keeps the fund transaction register',
+      'Both see the management report for their branches',
     ],
   },
 ];

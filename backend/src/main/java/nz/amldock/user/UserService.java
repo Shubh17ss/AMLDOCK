@@ -15,6 +15,7 @@ import nz.amldock.firm.RealEstateFirmRepository;
 import nz.amldock.user.dto.BulkCreateUsersRequest;
 import nz.amldock.user.dto.CreateUserRequest;
 import nz.amldock.user.dto.UpdateUserRequest;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
@@ -45,7 +46,10 @@ public class UserService {
     private final TokenStateCache tokenStates;
     private final FirmMembershipRepository membershipRepo;
     private final MembershipService memberships;
+    /** Says an account is about to go — see {@link AccountDeleting}. */
+    private final ApplicationEventPublisher events;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public UserService(UserRepository users,
                        RealEstateFirmRepository firms,
                        FirmBranchRepository branches,
@@ -53,7 +57,8 @@ public class UserService {
                        RefreshTokenRepository refreshTokens,
                        TokenStateCache tokenStates,
                        FirmMembershipRepository membershipRepo,
-                       MembershipService memberships) {
+                       MembershipService memberships,
+                       ApplicationEventPublisher events) {
         this.users = users;
         this.firms = firms;
         this.branches = branches;
@@ -62,6 +67,20 @@ public class UserService {
         this.tokenStates = tokenStates;
         this.membershipRepo = membershipRepo;
         this.memberships = memberships;
+        this.events = events;
+    }
+
+    /** For unit tests that exercise the user rules without anyone listening. */
+    public UserService(UserRepository users,
+                       RealEstateFirmRepository firms,
+                       FirmBranchRepository branches,
+                       PasswordEncoder encoder,
+                       RefreshTokenRepository refreshTokens,
+                       TokenStateCache tokenStates,
+                       FirmMembershipRepository membershipRepo,
+                       MembershipService memberships) {
+        this(users, firms, branches, encoder, refreshTokens, tokenStates, membershipRepo, memberships,
+                event -> { });
     }
 
     /**
@@ -98,9 +117,8 @@ public class UserService {
      * <ul>
      *   <li>ROOT sees every account. Without a firm, one row per account, in its home entity;
      *       with one, that entity's members plus the firm-less platform accounts (ROOT);</li>
-     *   <li>firm-level staff see their own entity's members;</li>
-     *   <li>a sales manager sees their own branch's;</li>
-     *   <li>agents, branch admins, AUDIT and FINANCE don't see the user register.</li>
+     *   <li>firm-level staff (level 1) see their own entity's members;</li>
+     *   <li>nobody else sees the user register — user management is ROOT's and level 1's.</li>
      * </ul>
      * A selected <b>branch</b> keeps that branch's members <em>and</em> the entity's branchless
      * firm-level staff, who oversee the branch without sitting inside it.
@@ -113,8 +131,6 @@ public class UserService {
             scoped = firmId == null ? everyAccount() : membersOf(firmId, true);
         } else if (role.isFirmLevel()) {
             scoped = membersOf(actor.realEstateFirmId(), false);
-        } else if (role == Role.SALES_MANAGER) {
-            scoped = withAccounts(membershipRepo.findByFirmBranchIdOrderByUserIdAsc(actor.firmBranchId()));
         } else {
             return List.of();
         }
@@ -200,10 +216,7 @@ public class UserService {
         } catch (NotFoundException | BadRequestException e) {
             throw new NotFoundException("User " + id + " not found");
         }
-        boolean visible = role.isFirmLevel()
-                || (role == Role.SALES_MANAGER && actor.firmBranchId() != null
-                    && actor.firmBranchId().equals(m.getFirmBranchId()));
-        if (!visible) {
+        if (!role.isFirmLevel()) {
             throw new NotFoundException("User " + id + " not found");
         }
         return new Member(u, m);
@@ -211,9 +224,8 @@ public class UserService {
 
     /**
      * The one membership of {@code u} in {@code firmId} a request acts on: the one
-     * {@code membershipId} names; else their only one there; else, for a sales manager, the one in
-     * their own branch. A user seated in several branches needs naming, or the request would act on
-     * whichever branch happened to come first.
+     * {@code membershipId} names, else their only one there. A user seated in several branches
+     * needs naming, or the request would act on whichever branch happened to come first.
      */
     private FirmMembership seatOf(UserPrincipal actor, User u, Long firmId, Long membershipId) {
         List<FirmMembership> rows = memberships.in(u.getId(), firmId);
@@ -223,22 +235,15 @@ public class UserService {
         }
         if (rows.isEmpty()) throw new NotFoundException("User " + u.getId() + " not found");
         if (rows.size() == 1) return rows.get(0);
-        if (actor.role() == Role.SALES_MANAGER) {
-            return rows.stream().filter(m -> Objects.equals(m.getFirmBranchId(), actor.firmBranchId()))
-                    .findFirst()
-                    .orElseThrow(() -> new NotFoundException("User " + u.getId() + " not found"));
-        }
         throw new BadRequestException(u.getEmail()
                 + " belongs to several branches here — say which membership (membershipId)");
     }
 
     /**
-     * Create a user below the actor in the hierarchy, or add an existing account to this entity.
-     * Enforces:
-     *   1. the actor may create the requested role (top tier creates the tier below, never otherwise);
-     *   2. firm/branch linkage matches the target role's tier;
-     *   3. the new user lands within the actor's own scope (firm for firm-level creators,
-     *      firm + branch for the sales manager);
+     * Create a user, or add an existing account to this entity. Enforces:
+     *   1. the actor may create the requested role (ROOT and level 1, any role but ROOT);
+     *   2. firm/branch linkage matches the target role;
+     *   3. the new user lands within the actor's own scope (level 1 creates inside its own firm);
      *   4. an address already in use joins its account to this entity rather than failing — if
      *      MembershipService's rule allows it: several entities at once for compliance officers
      *      and senior managers only, and for anyone else only once they are switched off where
@@ -389,14 +394,12 @@ public class UserService {
     }
 
     /**
-     * The branch an imported user joins. Firm-wide roles join no branch. A sales manager's new staff
-     * always go to the sales manager's own branch. Everyone else's branch-bound rows join the one
-     * branch the import was made for. bindCreationScope / validateFirmLinkage then check that the
-     * branch is in the firm, active, and the importer's to write to.
+     * The branch an imported user joins. Firm-wide roles join no branch; branch-bound rows join the
+     * one branch the import was made for. bindCreationScope / validateFirmLinkage then check that
+     * the branch is in the firm, active, and the importer's to write to.
      */
     private Long resolveBranchId(UserPrincipal creator, Role role, Long requestedBranchId) {
         if (!role.requiresBranch()) return null;
-        if (creator.role() == Role.SALES_MANAGER) return creator.firmBranchId();
         if (requestedBranchId == null) {
             throw new BadRequestException("pick a branch for " + role + " users");
         }
@@ -425,18 +428,7 @@ public class UserService {
                 : actor.realEstateFirmId();
         FirmMembership m = u.getRole().seesAllFirms() ? null
                 : seatOf(actor, u, contextFirm, membershipId);
-        // A request that only switches someone on or off is held to the wider status rule, which
-        // lets firm-level staff act on their firm-level peers. Anything else in the same request
-        // (a name, an email, a role or branch) keeps the full assertCanManage check.
-        boolean statusOnly = req.active() != null
-                && !changes(req.fullName(), u.getFullName())
-                && !changesEmail(req.email(), u.getEmail())
-                && req.role() == null && req.firmBranchId() == null;
-        if (statusOnly) {
-            assertCanChangeStatus(actor, new Member(u, m));
-        } else {
-            assertCanManage(actor, new Member(u, m));
-        }
+        assertCanManage(actor, new Member(u, m));
 
         if (changes(req.fullName(), u.getFullName()) || changesEmail(req.email(), u.getEmail())) {
             assertMayEditAccount(actor, u, m);
@@ -452,16 +444,18 @@ public class UserService {
         }
 
         boolean endSessions = false;
-        // Role and branch stay platform-admin concerns — they decide what a user *is* in an entity,
-        // which is not a firm manager's call to make. The entity itself is no longer edited here:
-        // a move is "deactivate there, add here", so the old membership keeps its history.
-        if (isRoot && m != null && (req.role() != null || req.firmBranchId() != null)) {
+        // Role and branch decide what a user *is* in an entity: ROOT's call anywhere, and level 1's
+        // within its own entity (assertCanManage has already held them to it). The entity itself
+        // is not edited here: a move between entities is "deactivate there, add here", so the old
+        // membership keeps its history.
+        if (m != null && (req.role() != null || req.firmBranchId() != null)) {
             Role role = req.role() != null ? req.role() : m.getRole();
-            Long branchId = req.role() != null ? req.firmBranchId()
-                    : (req.firmBranchId() != null ? req.firmBranchId() : m.getFirmBranchId());
-            validateFirmLinkage(role, m.getRealEstateFirmId(), branchId);
+            // A branch-bound role keeps the seat's branch unless a new one is named; a firm seat
+            // has none to keep, so moving one down has to name a branch (validateFirmLinkage asks).
+            Long branchId = !role.requiresBranch() ? null
+                    : req.firmBranchId() != null ? req.firmBranchId() : m.getFirmBranchId();
             if (role != m.getRole() || !Objects.equals(branchId, m.getFirmBranchId())) {
-                memberships.change(u, m, role, branchId, true);
+                changeSeat(actor, u, m, role, branchId);
                 endSessions = true;
             }
         } else if (isRoot && m == null && req.role() != null && req.role() != u.getRole()) {
@@ -469,16 +463,10 @@ public class UserService {
                     "A platform account's role can't be changed here — create the account it should be instead");
         }
 
-        // Suspending is held to assertCanChangeStatus above (assertCanManage, widened so firm-level
-        // staff may switch their firm-level peers on and off), less the sales manager, who may
-        // manage their branch's agents but not off-board them. It switches off this entity's
-        // membership only; an officer serving two entities stays live in the other.
+        // Suspending switches off this entity's membership only; an officer serving two entities
+        // stays live in the other. Who may is assertCanManage, above.
         boolean activeNow = m == null ? u.isActive() : m.isActive();
         if (req.active() != null && req.active() != activeNow) {
-            if (actor.role() == Role.SALES_MANAGER) {
-                throw new ForbiddenException("Only a compliance officer, senior manager or platform"
-                        + " administrator can activate or deactivate users");
-            }
             // assertCanManage deliberately lets an actor act on themselves, so that a manager can
             // fix their own name. Suspension is the one thing that must not follow from that: a
             // firm whose only compliance officer switched their own account off has nobody left
@@ -500,6 +488,40 @@ public class UserService {
             endSessions(u);
         }
         return new Member(u, m);
+    }
+
+    /**
+     * Every seat the account holds in this entity, active or not, oldest first. The controller reads
+     * it either side of an update to say in the audit trail which seats a role change folded away.
+     */
+    @Transactional(readOnly = true)
+    public List<FirmMembership> seatsIn(Long userId, Long firmId) {
+        return memberships.in(userId, firmId);
+    }
+
+    /**
+     * Moves one seat to a new role and/or branch.
+     *
+     * <p>ROOT anywhere, level 1 within its own entity — nobody else changes what a user is. Never
+     * your own: a compliance officer who demoted themselves to an agent would leave the firm one
+     * officer short with nobody to undo it, and "nobody changes their own standing" is the same
+     * line suspension and deletion already draw. ROOT is never a target; it is a platform account,
+     * not a seat in an entity.
+     */
+    private void changeSeat(UserPrincipal actor, User u, FirmMembership m, Role role, Long branchId) {
+        if (!actor.role().managesUsers()) {
+            throw new ForbiddenException("Only a compliance officer, support officer, senior manager or"
+                    + " platform administrator can change a user's role or branch");
+        }
+        if (actor.id().equals(u.getId())) {
+            throw new BadRequestException("You can't change your own role or branch — ask another compliance"
+                    + " officer, support officer or senior manager");
+        }
+        if (!actor.role().canCreate(role)) {
+            throw new ForbiddenException("Nobody can be given the " + role + " role here");
+        }
+        validateFirmLinkage(role, m.getRealEstateFirmId(), branchId);
+        memberships.change(u, m, role, branchId, actor.role().seesAllFirms());
     }
 
     private static boolean changes(String requested, String current) {
@@ -531,12 +553,6 @@ public class UserService {
 
     @Transactional
     public void delete(UserPrincipal actor, Long id, Long firmId, Long membershipId) {
-        // Held here too, not only on the controller: a sales manager may manage their branch's
-        // agents but not off-board them, by suspending or by deleting.
-        if (actor.role() == Role.SALES_MANAGER) {
-            throw new ForbiddenException("Only a compliance officer, senior manager or platform"
-                    + " administrator can delete users");
-        }
         User u = findById(id);
         if (u.getRole() == Role.ROOT) {
             throw new ForbiddenException("Administrator accounts can't be deleted");
@@ -563,6 +579,9 @@ public class UserService {
         // tokens; refresh tokens are revoked here so none can be renewed in the meantime (F6).
         refreshTokens.revokeAllForUser(u.getId(), Instant.now());
         tokenStates.evictAfterCommit(u.getId());
+        // Lets AMLDOCK training clear the rows it enrolled the account in and nobody touched; any
+        // with real progress stay, and refuse the delete below like any other record.
+        events.publishEvent(new AccountDeleting(u.getId()));
         try {
             users.delete(u);
             users.flush(); // surface FK violations now rather than at commit
@@ -573,14 +592,16 @@ public class UserService {
     }
 
     /**
-     * Who an actor may edit/delete, judged on the target's membership in the actor's entity:
-     *   ROOT        → anyone, except another ROOT account.
-     *   firm-level  → members of their own firm, except firm-level peers (their own account is fine),
-     *                 with one exception: a senior manager may manage compliance and support
-     *                 officers. Officers can't manage senior managers or each other, and nobody
-     *                 but ROOT manages a senior manager — so no officer can unseat their manager.
-     *                 Switching a peer on or off is the exception: see assertCanChangeStatus.
-     *   everyone else → no one.
+     * Who an actor may edit, suspend, delete, or move to another role or branch, judged on the
+     * target's membership in the actor's entity:
+     *   ROOT     → anyone, except another ROOT account.
+     *   level 1  → every member of their own firm, compliance officers, support officers and senior
+     *              managers included: the three are equals, and any of them can act on the others.
+     *              Their own account too, for a name — but not their own status, role or branch,
+     *              which update() and delete() refuse.
+     *   everyone else → no one. User management is ROOT's and level 1's alone.
+     *
+     * <p>Mirrored by canManageMember in frontend/src/auth/roles.js.
      */
     private void assertCanManage(UserPrincipal actor, Member target) {
         User u = target.user();
@@ -590,49 +611,14 @@ public class UserService {
             }
             return;
         }
-        if (actor.role().isFirmLevel()) {
-            if (target.firmId() == null || !target.firmId().equals(actor.realEstateFirmId())) {
-                throw new ForbiddenException("This user is not in your firm");
-            }
-            boolean managerOverOfficer = actor.role() == Role.SENIOR_MANAGER
-                    && target.role().isComplianceOfficer();
-            if (target.role().isFirmLevel() && !actor.id().equals(u.getId()) && !managerOverOfficer) {
-                throw new ForbiddenException(target.role() == Role.SENIOR_MANAGER
-                        ? "Senior managers can only be edited or deleted by a platform administrator"
-                        : "Compliance and support officers can only be edited or deleted by a senior manager");
-            }
-            return;
-        }
-        if (actor.role() == Role.SALES_MANAGER) {
-            if (target.branchId() == null || !target.branchId().equals(actor.firmBranchId())) {
-                throw new ForbiddenException("This user is not in your branch");
-            }
-            // A sales manager may only manage the branch staff they can create (agents/admins).
-            if (!actor.role().canCreate(target.role())) {
-                throw new ForbiddenException("You can only manage agents in your branch");
-            }
-            return;
-        }
-        throw new ForbiddenException("You are not permitted to manage users");
-    }
-
-    /**
-     * Who an actor may mark active or inactive: everyone {@link #assertCanManage} allows, plus
-     * firm-level peers. A compliance officer, support officer or senior manager may switch any of
-     * the others in their own firm on or off, which is how a firm suspends a departing officer or
-     * manager without waiting on ROOT. It is the status switch only: editing and deleting a peer
-     * stay with assertCanManage. Changing your own status is refused separately in update().
-     *
-     * <p>Mirrored by canChangeMemberStatus in frontend/src/auth/roles.js.
-     */
-    private void assertCanChangeStatus(UserPrincipal actor, Member target) {
-        if (actor.role().isFirmLevel() && target.role() != null && target.role().isFirmLevel()) {
+        if (actor.role().managesUsers()) {
             if (target.firmId() == null || !target.firmId().equals(actor.realEstateFirmId())) {
                 throw new ForbiddenException("This user is not in your firm");
             }
             return;
         }
-        assertCanManage(actor, target);
+        throw new ForbiddenException("Only a compliance officer, support officer, senior manager or platform"
+                + " administrator can manage users");
     }
 
     /** Password management applies to ROOT only — all other roles are passwordless (email + OTP). */
@@ -679,28 +665,17 @@ public class UserService {
     }
 
     /**
-     * Bind the new user into the creator's scope. ROOT can place firm-level users into any firm;
-     * firm-level creators must keep new sales managers in their own firm; the sales manager must
-     * keep new agents/admins in its own firm + branch.
+     * Bind the new user into the creator's scope. ROOT can place users into any firm; level 1 must
+     * keep them in its own firm. Nobody else creates users (Role.canCreate has already said so).
      */
     private void bindCreationScope(UserPrincipal creator, Role targetRole, Long firmId, Long branchId) {
         if (creator.role() == Role.ROOT) {
             return; // ROOT assigns firm freely (validateFirmLinkage still checks the firm exists & is active)
         }
-        if (creator.role().isFirmLevel()) {
-            // Creating a firm-level peer, an AUDIT/FINANCE seat or branch staff — either way, inside
-            // the creator's own firm. This is the whole difference between them and ROOT.
-            if (firmId == null || !firmId.equals(creator.realEstateFirmId())) {
-                throw new ForbiddenException("You can only create users within your own firm");
-            }
-            return;
-        }
-        if (creator.role() == Role.SALES_MANAGER) {
-            // Creating AGENT / AGENT_PA / ADMIN inside the creator's firm + branch.
-            if (firmId == null || !firmId.equals(creator.realEstateFirmId())
-                    || branchId == null || !branchId.equals(creator.firmBranchId())) {
-                throw new ForbiddenException("You can only create users within your own branch");
-            }
+        // Creating a firm-level peer, an AUDIT/FINANCE seat or branch staff — either way, inside
+        // the creator's own firm. This is the whole difference between them and ROOT.
+        if (firmId == null || !firmId.equals(creator.realEstateFirmId())) {
+            throw new ForbiddenException("You can only create users within your own firm");
         }
     }
 

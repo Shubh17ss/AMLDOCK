@@ -29,7 +29,7 @@ import java.util.List;
 /**
  * Turns a deal event into outbox rows, inside the transaction that changed the deal.
  *
- * <p>Called from {@link DealService} create, act and override, all of which are
+ * <p>Called from {@link DealService} create and act, both of which are
  * {@code @Transactional}. That placement is the whole point: the rows and the deal commit
  * together, so a rolled-back deal cannot leave an email behind and a committed one cannot lose its
  * notification. Enqueueing from the controller instead would open a second transaction and

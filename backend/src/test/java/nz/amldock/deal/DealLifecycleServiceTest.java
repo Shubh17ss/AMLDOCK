@@ -13,6 +13,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,15 +34,17 @@ class DealLifecycleServiceTest {
 
     static final Long FIRM_A = 1L;
     static final Long FIRM_B = 2L;
+    static final Long BRANCH = 10L;
+    static final Long OTHER_BRANCH = 11L;
     static final Long BROKER_ID = 7L;
 
     final DealUserRepository dealUsers = mock(DealUserRepository.class);
     final DealLifecycleService lifecycle = new DealLifecycleService(dealUsers, mock(ScopeStatusGuard.class));
 
     /** The agent who created the deal. */
-    final UserPrincipal broker = new UserPrincipal(BROKER_ID, "broker@a.com", null, Role.AGENT, FIRM_A, 10L, true);
+    final UserPrincipal broker = new UserPrincipal(BROKER_ID, "broker@a.com", null, Role.AGENT, FIRM_A, BRANCH, true);
     /** A different agent in the same firm. */
-    final UserPrincipal otherBroker = new UserPrincipal(8L, "other@a.com", null, Role.AGENT, FIRM_A, 10L, true);
+    final UserPrincipal otherBroker = new UserPrincipal(8L, "other@a.com", null, Role.AGENT, FIRM_A, BRANCH, true);
     /** A compliance officer of the deal's firm. */
     final UserPrincipal amlco = new UserPrincipal(20L, "amlco@a.com", null, Role.AML_COMPLIANCE_OFFICER, FIRM_A, null, true);
     /** A second compliance officer of the same firm — a deal is tied to neither. */
@@ -49,13 +52,18 @@ class DealLifecycleServiceTest {
     /** A compliance officer of a *different* firm. */
     final UserPrincipal foreignAmlco = new UserPrincipal(30L, "amlco@b.com", null, Role.AML_COMPLIANCE_OFFICER, FIRM_B, null, true);
     final UserPrincipal seniorManager = new UserPrincipal(40L, "sm@a.com", null, Role.SENIOR_MANAGER, FIRM_A, null, true);
-    final UserPrincipal salesManager = new UserPrincipal(50L, "sales@a.com", null, Role.SALES_MANAGER, FIRM_A, 10L, true);
+    /** Level 2 of the deal's own branch. */
+    final UserPrincipal salesManager = new UserPrincipal(50L, "sales@a.com", null, Role.SALES_MANAGER, FIRM_A, BRANCH, true);
+    final UserPrincipal branchAdmin = new UserPrincipal(51L, "admin@a.com", null, Role.ADMIN, FIRM_A, BRANCH, true);
+    /** Level 2 of another branch of the same firm. */
+    final UserPrincipal otherBranchManager =
+            new UserPrincipal(52L, "sales2@a.com", null, Role.SALES_MANAGER, FIRM_A, OTHER_BRANCH, true);
 
     static Deal dealIn(DealStatus status) {
         Deal d = new Deal();
         d.setStatus(status);
         d.setCreatedByUserId(BROKER_ID);
-        d.setFirmBranchId(10L);
+        d.setFirmBranchId(BRANCH);
         return d;
     }
 
@@ -72,7 +80,7 @@ class DealLifecycleServiceTest {
     void aDealWalksTheWholeLifecycle() {
         Deal d = dealIn(DealStatus.NEW);
 
-        // Submitting hands the deal straight to compliance: there is no staging status in between.
+        // Submitting marks the deal ready: there is no staging status in between.
         assertThat(lifecycle.transition(d, broker, DealAction.SUBMIT, FIRM_A, null)).isEqualTo(DealStatus.NEW);
         assertThat(d.getStatus()).isEqualTo(DealStatus.REVIEW);
 
@@ -88,8 +96,28 @@ class DealLifecycleServiceTest {
         assertThat(d.getDecidedByUserId()).isEqualTo(amlco2.id());
     }
 
+    /** NEW and REVIEW are the same state as far as anyone's rights go: a NEW deal verifies directly. */
     @Test
-    void holdingAndRevertingSendsTheDealBackToTheBroker() {
+    void aNewDealMayBeVerifiedWithoutBeingSubmitted() {
+        Deal d = dealIn(DealStatus.NEW);
+
+        assertThat(lifecycle.transition(d, amlco, DealAction.VERIFY, FIRM_A, null)).isEqualTo(DealStatus.NEW);
+
+        assertThat(d.getStatus()).isEqualTo(DealStatus.VERIFIED);
+        assertThat(d.getDecidedByUserId()).isEqualTo(amlco.id());
+    }
+
+    @Test
+    void aNewDealMayBePutOnHold() {
+        Deal d = dealIn(DealStatus.NEW);
+
+        lifecycle.transition(d, salesManager, DealAction.HOLD, FIRM_A, "Waiting on the trust deed");
+
+        assertThat(d.getStatus()).isEqualTo(DealStatus.ON_HOLD);
+    }
+
+    @Test
+    void holdingAndRevertingSendsTheDealBackToNew() {
         Deal d = dealIn(DealStatus.REVIEW);
 
         lifecycle.transition(d, amlco, DealAction.HOLD, FIRM_A, "Waiting on the trust deed");
@@ -99,7 +127,7 @@ class DealLifecycleServiceTest {
         assertThat(d.getStatus()).isEqualTo(DealStatus.NEW);
     }
 
-    /** Compliance can resume an on-hold deal straight into review; the broker cannot. */
+    /** A decider can resume an on-hold deal straight into review; the agent cannot. */
     @Test
     void aReviewerCanResumeAnOnHoldDealIntoReview() {
         Deal d = dealIn(DealStatus.ON_HOLD);
@@ -112,7 +140,7 @@ class DealLifecycleServiceTest {
         assertThat(d.getStatus()).isEqualTo(DealStatus.REVIEW);
     }
 
-    /** RESUME is the way back into review from hold; submit and verify still are not. */
+    /** RESUME (or revert) is the way off hold; submit and verify still are not. */
     @Test
     void anOnHoldDealIsNotSubmittedOrVerifiedDirectly() {
         Deal d = dealIn(DealStatus.ON_HOLD);
@@ -146,11 +174,11 @@ class DealLifecycleServiceTest {
     private static Set<DealStatus> allowedFrom(DealAction action) {
         return switch (action) {
             case SUBMIT        -> EnumSet.of(DealStatus.NEW);
-            case HOLD, VERIFY  -> EnumSet.of(DealStatus.REVIEW);
+            case HOLD, VERIFY  -> EnumSet.of(DealStatus.NEW, DealStatus.REVIEW);
             case RESUME        -> EnumSet.of(DealStatus.ON_HOLD);
             case CLOSE, REOPEN -> EnumSet.of(DealStatus.VERIFIED);
             case UNCLOSE       -> EnumSet.of(DealStatus.CLOSED);
-            case REVERT        -> EnumSet.of(DealStatus.REVIEW, DealStatus.ON_HOLD);
+            case REVERT        -> EnumSet.of(DealStatus.REVIEW, DealStatus.ON_HOLD, DealStatus.VERIFIED);
         };
     }
 
@@ -200,17 +228,6 @@ class DealLifecycleServiceTest {
     }
 
     @Test
-    void aSeniorManagerForcingClosedBackToVerifiedAlsoKeepsTheSignOff() {
-        Deal d = dealIn(DealStatus.CLOSED);
-        d.setDecidedByUserId(amlco.id());
-        d.setDecidedAt(Instant.parse("2026-09-20T02:00:00Z"));
-
-        lifecycle.override(d, seniorManager, DealStatus.VERIFIED, FIRM_A, "Reopening to fix the figures");
-
-        assertThat(d.getDecidedByUserId()).isEqualTo(amlco.id());
-    }
-
-    @Test
     void anAgentMayNotUncloseADeal() {
         assertThatThrownBy(() -> lifecycle.transition(
                 dealIn(DealStatus.CLOSED), broker, DealAction.UNCLOSE, FIRM_A, "let me back in"))
@@ -239,6 +256,8 @@ class DealLifecycleServiceTest {
                 .isInstanceOf(BadRequestException.class).hasMessageContaining("min 3");
         assertThatThrownBy(() -> lifecycle.transition(dealIn(DealStatus.REVIEW), amlco, DealAction.REVERT, FIRM_A, "  "))
                 .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> lifecycle.transition(dealIn(DealStatus.VERIFIED), amlco, DealAction.REVERT, FIRM_A, null))
+                .isInstanceOf(BadRequestException.class).hasMessageContaining("note is required");
     }
 
     @Test
@@ -251,21 +270,15 @@ class DealLifecycleServiceTest {
 
     /* ---------- who may revert, and from where ---------- */
 
-    /**
-     * Sending a deal back is now purely a compliance decision. With no staging status, a
-     * submitted deal is already being worked on - there is no window in which the broker could
-     * pull it back before anyone had looked, which is the only case that ever justified letting
-     * them.
-     */
+    /** Sending a deal back is the deciders' move; the agent keeps working it, they don't move it. */
     @Test
     void aBrokerMayNotRevertAtAll() {
-        assertThatThrownBy(() -> lifecycle.transition(
-                dealIn(DealStatus.REVIEW), broker, DealAction.REVERT, FIRM_A, "changed my mind"))
-                .isInstanceOf(ForbiddenException.class);
-
-        assertThatThrownBy(() -> lifecycle.transition(
-                dealIn(DealStatus.ON_HOLD), broker, DealAction.REVERT, FIRM_A, "changed my mind"))
-                .isInstanceOf(ForbiddenException.class);
+        for (DealStatus s : EnumSet.of(DealStatus.REVIEW, DealStatus.ON_HOLD, DealStatus.VERIFIED)) {
+            assertThatThrownBy(() -> lifecycle.transition(
+                    dealIn(s), broker, DealAction.REVERT, FIRM_A, "changed my mind"))
+                    .as("broker reverting a %s deal", s)
+                    .isInstanceOf(ForbiddenException.class);
+        }
     }
 
     @Test
@@ -276,7 +289,7 @@ class DealLifecycleServiceTest {
                 .hasMessageContaining("Not your deal");
     }
 
-    /* ---------- cross-firm: the hole this rewrite closes ---------- */
+    /* ---------- cross-firm and cross-branch ---------- */
 
     @Test
     void aComplianceOfficerOfAnotherFirmCannotTouchTheDeal() {
@@ -289,13 +302,28 @@ class DealLifecycleServiceTest {
         }
     }
 
+    /** Level 2 decides for its own branch and no other, even within the same firm. */
     @Test
-    void aSeniorManagerOfAnotherFirmCannotOverride() {
-        UserPrincipal foreignSm = new UserPrincipal(41L, "sm@b.com", null, Role.SENIOR_MANAGER, FIRM_B, null, true);
-
-        assertThatThrownBy(() -> lifecycle.override(
-                dealIn(DealStatus.CLOSED), foreignSm, DealStatus.REVIEW, FIRM_A, "reopening"))
+    void aBranchManagerOfAnotherBranchCannotTouchTheDeal() {
+        for (DealAction action : DealAction.values()) {
+            Deal d = dealIn(DealStatus.REVIEW);
+            assertThatThrownBy(() -> lifecycle.transition(d, otherBranchManager, action, FIRM_A, "a note"))
+                    .as("%s by another branch's sales manager", action)
+                    .isInstanceOf(ForbiddenException.class)
+                    .hasMessageContaining("Not your branch's deal");
+        }
+        assertThatThrownBy(() -> lifecycle.assertEditable(dealIn(DealStatus.NEW), otherBranchManager, FIRM_A))
                 .isInstanceOf(ForbiddenException.class);
+    }
+
+    /** A branch id is never the only thing between two reporting entities. */
+    @Test
+    void aBranchManagerOfAnotherFirmIsRefusedEvenWithAMatchingBranchId() {
+        UserPrincipal foreign = new UserPrincipal(53L, "sales@b.com", null, Role.SALES_MANAGER, FIRM_B, BRANCH, true);
+
+        assertThatThrownBy(() -> lifecycle.transition(dealIn(DealStatus.REVIEW), foreign, DealAction.VERIFY, FIRM_A, null))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessageContaining("Not your firm's deal");
     }
 
     @Test
@@ -303,63 +331,73 @@ class DealLifecycleServiceTest {
         assertThatThrownBy(() -> lifecycle.transition(
                 dealIn(DealStatus.REVIEW), amlco, DealAction.VERIFY, null, "all good"))
                 .isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> lifecycle.transition(
+                dealIn(DealStatus.REVIEW), salesManager, DealAction.VERIFY, null, "all good"))
+                .isInstanceOf(ForbiddenException.class);
     }
 
     /* ---------- who may act at all ---------- */
 
+    /** Level 2 — branch admin and sales manager alike — drives the lifecycle of its own branch. */
     @Test
-    void aBranchManagerMayNotDriveTheLifecycle() {
-        assertThatThrownBy(() -> lifecycle.transition(
-                dealIn(DealStatus.NEW), salesManager, DealAction.SUBMIT, FIRM_A, null))
-                .isInstanceOf(ForbiddenException.class);
-        assertThatThrownBy(() -> lifecycle.transition(
-                dealIn(DealStatus.REVIEW), salesManager, DealAction.VERIFY, FIRM_A, "all good"))
-                .isInstanceOf(ForbiddenException.class);
+    void aBranchManagerDrivesTheLifecycleOfTheirOwnBranch() {
+        for (UserPrincipal manager : List.of(salesManager, branchAdmin)) {
+            Deal d = dealIn(DealStatus.NEW);
+            lifecycle.transition(d, manager, DealAction.SUBMIT, FIRM_A, null);
+            lifecycle.transition(d, manager, DealAction.HOLD, FIRM_A, "waiting on the deed");
+            lifecycle.transition(d, manager, DealAction.RESUME, FIRM_A, "deed arrived");
+            lifecycle.transition(d, manager, DealAction.VERIFY, FIRM_A, null);
+            assertThat(d.getStatus()).as("%s verified", manager.role()).isEqualTo(DealStatus.VERIFIED);
+            assertThat(d.getDecidedByUserId()).isEqualTo(manager.id());
+
+            lifecycle.transition(d, manager, DealAction.REVERT, FIRM_A, "wrong client on the file");
+            assertThat(d.getStatus()).isEqualTo(DealStatus.NEW);
+            assertThat(d.getDecidedByUserId()).isNull();
+        }
     }
 
     @Test
-    void onlyAReviewerMayVerify() {
-        assertThatThrownBy(() -> lifecycle.transition(
-                dealIn(DealStatus.REVIEW), broker, DealAction.VERIFY, FIRM_A, "looks fine to me"))
-                .isInstanceOf(ForbiddenException.class);
+    void onlyADeciderMayVerify() {
+        for (DealStatus s : EnumSet.of(DealStatus.NEW, DealStatus.REVIEW)) {
+            assertThatThrownBy(() -> lifecycle.transition(
+                    dealIn(s), broker, DealAction.VERIFY, FIRM_A, "looks fine to me"))
+                    .as("broker verifying a %s deal", s)
+                    .isInstanceOf(ForbiddenException.class);
+        }
+    }
+
+    @Test
+    void whoIsWho() {
+        for (Role r : Role.values()) {
+            boolean decider = r.isFirmLevel() || r == Role.ADMIN || r == Role.SALES_MANAGER;
+            boolean author = r == Role.AGENT || r == Role.AGENT_PA;
+            assertThat(DealLifecycleService.isDecider(r)).as("%s decides", r).isEqualTo(decider);
+            assertThat(DealLifecycleService.isDealAuthor(r)).as("%s authors", r).isEqualTo(author);
+            assertThat(DealLifecycleService.canCreateDeal(r)).as("%s creates", r).isEqualTo(decider || author);
+        }
     }
 
     /* ---------- editability ---------- */
 
     @Test
-    void aNewDealIsEditableByItsBrokerAndByComplianceOfTheFirm() {
-        assertThatCode(() -> lifecycle.assertEditable(dealIn(DealStatus.NEW), broker, FIRM_A))
-                .doesNotThrowAnyException();
-        assertThatCode(() -> lifecycle.assertEditable(dealIn(DealStatus.NEW), amlco, FIRM_A))
-                .doesNotThrowAnyException();
-    }
-
-    /**
-     * A reviewer works the deal after it is submitted, so their editing window is the states
-     * where it sits with compliance. The rule this replaces stopped at NEW, which let an officer
-     * upload a document to a submitted deal and then refused to let them delete it.
-     */
-    @Test
-    void aReviewerMayEditThroughoutTheStatesTheDealSitsWithCompliance() {
-        for (DealStatus s : EnumSet.of(DealStatus.REVIEW, DealStatus.ON_HOLD)) {
-            assertThatCode(() -> lifecycle.assertEditable(dealIn(s), amlco, FIRM_A))
-                    .as("compliance officer editing a %s deal", s)
-                    .doesNotThrowAnyException();
-            assertThatCode(() -> lifecycle.assertEditable(dealIn(s), seniorManager, FIRM_A))
-                    .as("senior manager editing a %s deal", s)
-                    .doesNotThrowAnyException();
+    void anOpenDealIsEditableByItsBrokerAndByEveryDeciderOfItsScope() {
+        for (DealStatus s : DealLifecycleService.OPEN_STATUSES) {
+            for (UserPrincipal actor : List.of(broker, amlco, seniorManager, salesManager, branchAdmin)) {
+                assertThatCode(() -> lifecycle.assertEditable(dealIn(s), actor, FIRM_A))
+                        .as("%s editing a %s deal", actor.role(), s)
+                        .doesNotThrowAnyException();
+            }
         }
     }
 
     /**
-     * The two states carrying a compliance sign-off. Editing the evidence under one would
-     * make the sign-off untrue, so it takes a revert or an override — which puts the
-     * decision on the record.
+     * The two states carrying a sign-off. Editing the evidence under one would make the sign-off
+     * untrue, so it takes a reopen or a revert — which puts the decision on the record.
      */
     @Test
     void nobodyEditsASignedOffDeal() {
         for (DealStatus s : EnumSet.of(DealStatus.VERIFIED, DealStatus.CLOSED)) {
-            for (UserPrincipal actor : java.util.List.of(amlco, seniorManager, broker)) {
+            for (UserPrincipal actor : List.of(amlco, seniorManager, salesManager, branchAdmin, broker)) {
                 assertThatThrownBy(() -> lifecycle.assertEditable(dealIn(s), actor, FIRM_A))
                         .as("%s editing a %s deal", actor.role(), s)
                         .isInstanceOf(BadRequestException.class)
@@ -368,58 +406,62 @@ class DealLifecycleServiceTest {
         }
     }
 
-    /**
-     * The author's window did not widen. Once submitted the deal is somebody else's to work on,
-     * and a broker editing underneath a live review is exactly what submitting rules out.
-     */
-    @Test
-    void theBrokersEditingWindowIsStillNewOnly() {
-        for (DealStatus s : EnumSet.complementOf(EnumSet.of(DealStatus.NEW))) {
-            assertThatThrownBy(() -> lifecycle.assertEditable(dealIn(s), broker, FIRM_A))
-                    .as("broker editing a %s deal", s)
-                    .isInstanceOf(BadRequestException.class);
-        }
-    }
-
     @Test
     void aForeignReviewerIsStillRefusedOnASubmittedDeal() {
-        // The widened window is per status, not per firm. Scope is checked first and
-        // separately, so relaxing one must not quietly relax the other.
+        // The window is per status, not per firm. Scope is checked first and separately, so
+        // relaxing one must not quietly relax the other.
         assertThatThrownBy(() -> lifecycle.assertEditable(dealIn(DealStatus.REVIEW), foreignAmlco, FIRM_A))
                 .isInstanceOf(ForbiddenException.class);
     }
 
     @Test
-    void anotherBrokersNewDealIsNotEditable() {
-        assertThatThrownBy(() -> lifecycle.assertEditable(dealIn(DealStatus.NEW), otherBroker, FIRM_A))
-                .isInstanceOf(ForbiddenException.class);
+    void anotherBrokersDealIsNotEditable() {
+        for (DealStatus s : DealLifecycleService.OPEN_STATUSES) {
+            assertThatThrownBy(() -> lifecycle.assertEditable(dealIn(s), otherBroker, FIRM_A))
+                    .as("another broker editing a %s deal", s)
+                    .isInstanceOf(ForbiddenException.class);
+        }
+    }
+
+    /** Agents, auditors and finance never decide, and the read-only roles never write. */
+    @Test
+    void theOpenWindowIsTheSameForEveryRoleThatWrites() {
+        for (DealStatus s : DealStatus.values()) {
+            boolean open = EnumSet.of(DealStatus.NEW, DealStatus.REVIEW, DealStatus.ON_HOLD).contains(s);
+            for (Role r : EnumSet.of(Role.AGENT, Role.AGENT_PA, Role.ADMIN, Role.SALES_MANAGER,
+                    Role.AML_COMPLIANCE_OFFICER, Role.AML_SUPPORT_OFFICER, Role.SENIOR_MANAGER)) {
+                assertThat(DealLifecycleService.canEditContent(s, r)).as("%s edits in %s", r, s).isEqualTo(open);
+                assertThat(DealLifecycleService.canUploadDocuments(s, r)).as("%s uploads in %s", r, s).isEqualTo(open);
+            }
+            for (Role r : EnumSet.of(Role.ROOT, Role.AUDIT, Role.FINANCE)) {
+                assertThat(DealLifecycleService.canEditContent(s, r)).as("%s edits in %s", r, s).isFalse();
+                assertThat(DealLifecycleService.canUploadDocuments(s, r)).as("%s uploads in %s", r, s).isFalse();
+            }
+        }
     }
 
     /* ---------- the decision stamp ---------- */
 
     @Test
-    void revertingAVerifiedDealClearsItsSignOff() {
+    void revertingAVerifiedDealReturnsItToNewAndClearsItsSignOff() {
         Deal d = dealIn(DealStatus.REVIEW);
         lifecycle.transition(d, amlco, DealAction.VERIFY, FIRM_A, "verified");
         assertThat(d.getDecidedByUserId()).isNotNull();
 
         // Leaving VERIFIED must not leave a sign-off standing for a deal that is no longer
-        // verified. The override is one way out; REOPEN below is the other, and both clear it.
-        lifecycle.override(d, seniorManager, DealStatus.REVIEW, FIRM_A, "Reopening, new information");
+        // verified. REVERT is one way out; REOPEN below is the other, and both clear it. The
+        // version the sign-off points at is stamped as reopened by DealService.act.
+        assertThat(lifecycle.transition(d, salesManager, DealAction.REVERT, FIRM_A, "Wrong client recorded"))
+                .isEqualTo(DealStatus.VERIFIED);
 
-        assertThat(d.getStatus()).isEqualTo(DealStatus.REVIEW);
+        assertThat(d.getStatus()).isEqualTo(DealStatus.NEW);
         assertThat(d.getDecidedByUserId()).isNull();
         assertThat(d.getDecidedAt()).isNull();
     }
 
     /* ---------- reopen ---------- */
 
-    /**
-     * The verb that made VERIFIED a door rather than a wall.
-     *
-     * <p>It lands in REVIEW, not NEW: the deal is compliance's to finish correcting, and sending it
-     * back through the broker would ask them to redo work that was already accepted.
-     */
+    /** It lands in REVIEW, the counterpart to revert's NEW. */
     @Test
     void reopeningAVerifiedDealReturnsItToReview() {
         Deal d = dealIn(DealStatus.REVIEW);
@@ -448,12 +490,12 @@ class DealLifecycleServiceTest {
 
     /** Taking a sign-off back is the same decision as giving one, so it is the same people. */
     @Test
-    void onlyAReviewerOfTheFirmMayReopen() {
+    void onlyADeciderOfTheDealsScopeMayReopen() {
         assertThatThrownBy(() -> lifecycle.transition(
                 dealIn(DealStatus.VERIFIED), broker, DealAction.REOPEN, FIRM_A, "let me back in"))
                 .isInstanceOf(ForbiddenException.class);
         assertThatThrownBy(() -> lifecycle.transition(
-                dealIn(DealStatus.VERIFIED), salesManager, DealAction.REOPEN, FIRM_A, "let me back in"))
+                dealIn(DealStatus.VERIFIED), otherBranchManager, DealAction.REOPEN, FIRM_A, "let me back in"))
                 .isInstanceOf(ForbiddenException.class);
         assertThatThrownBy(() -> lifecycle.transition(
                 dealIn(DealStatus.VERIFIED), foreignAmlco, DealAction.REOPEN, FIRM_A, "let me back in"))
@@ -461,6 +503,9 @@ class DealLifecycleServiceTest {
 
         assertThatCode(() -> lifecycle.transition(
                 dealIn(DealStatus.VERIFIED), amlco, DealAction.REOPEN, FIRM_A, "new ID supplied"))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> lifecycle.transition(
+                dealIn(DealStatus.VERIFIED), salesManager, DealAction.REOPEN, FIRM_A, "new ID supplied"))
                 .doesNotThrowAnyException();
     }
 
@@ -475,10 +520,7 @@ class DealLifecycleServiceTest {
                 .isInstanceOf(BadRequestException.class).hasMessageContaining("min 3");
     }
 
-    /**
-     * A closed deal stays closed. CLOSED is terminal and reopening is not a way around that — a
-     * senior manager's override still is, which keeps that decision on the record where it belongs.
-     */
+    /** A closed deal goes back by unclosing to VERIFIED first; reopening is not a way around that. */
     @Test
     void aClosedDealCannotBeReopened() {
         assertThatThrownBy(() -> lifecycle.transition(
@@ -487,87 +529,18 @@ class DealLifecycleServiceTest {
                 .hasMessageContaining("cannot be reopened");
     }
 
-    /**
-     * The deal becomes editable again by being in REVIEW, not by any new rule. Reopening buys a
-     * reviewer nothing except the status they can already edit in.
-     */
+    /** A reopened deal is open again, for its agent as much as for the deciders. */
     @Test
-    void aReopenedDealIsEditableAgainByAReviewer() {
+    void aReopenedDealIsEditableAgain() {
         Deal d = dealIn(DealStatus.REVIEW);
         lifecycle.transition(d, amlco, DealAction.VERIFY, FIRM_A, "checked the title");
         lifecycle.transition(d, amlco, DealAction.REOPEN, FIRM_A, "new ID supplied");
 
         assertThatCode(() -> lifecycle.assertEditable(d, amlco, FIRM_A)).doesNotThrowAnyException();
-        // Still not the broker's: their window is NEW and reopening does not widen it.
-        assertThatThrownBy(() -> lifecycle.assertEditable(d, broker, FIRM_A))
-                .isInstanceOf(BadRequestException.class);
+        assertThatCode(() -> lifecycle.assertEditable(d, broker, FIRM_A)).doesNotThrowAnyException();
     }
 
-    /* ---------- override ---------- */
-
-    @Test
-    void onlyASeniorManagerMayOverride() {
-        assertThatThrownBy(() -> lifecycle.override(
-                dealIn(DealStatus.CLOSED), amlco, DealStatus.REVIEW, FIRM_A, "reopening"))
-                .isInstanceOf(ForbiddenException.class);
-    }
-
-    @Test
-    void overrideRejectsANoOpAndDemandsAReason() {
-        assertThatThrownBy(() -> lifecycle.override(
-                dealIn(DealStatus.REVIEW), seniorManager, DealStatus.REVIEW, FIRM_A, "no change"))
-                .isInstanceOf(BadRequestException.class).hasMessageContaining("already in status");
-
-        assertThatThrownBy(() -> lifecycle.override(
-                dealIn(DealStatus.REVIEW), seniorManager, DealStatus.CLOSED, FIRM_A, null))
-                .isInstanceOf(BadRequestException.class).hasMessageContaining("reason is required");
-    }
-
-    /**
-     * C-05. A force-close from anywhere but VERIFIED let UNCLOSE land a never-signed-off deal in
-     * VERIFIED. The override follows the same order as everyone else.
-     */
-    @Test
-    void overrideCannotCloseADealThatWasNeverVerified() {
-        for (DealStatus s : EnumSet.of(DealStatus.NEW, DealStatus.REVIEW, DealStatus.ON_HOLD)) {
-            Deal d = dealIn(s);
-            assertThatThrownBy(() -> lifecycle.override(d, seniorManager, DealStatus.CLOSED, FIRM_A, "abandoned"))
-                    .as("override %s -> CLOSED", s)
-                    .isInstanceOf(BadRequestException.class)
-                    .hasMessageContaining("Only a verified deal can be closed");
-            assertThat(d.getStatus()).isEqualTo(s);
-        }
-    }
-
-    /** C-07. Who may add documents, by status; scope is assertCanRead's and tested there. */
-    @Test
-    void documentUploadFollowsItsOwnStatusRule() {
-        for (DealStatus s : DealStatus.values()) {
-            boolean open = EnumSet.of(DealStatus.NEW, DealStatus.REVIEW, DealStatus.ON_HOLD).contains(s);
-            for (Role r : EnumSet.of(Role.ADMIN, Role.SALES_MANAGER, Role.AML_COMPLIANCE_OFFICER, Role.SENIOR_MANAGER)) {
-                assertThat(DealLifecycleService.canUploadDocuments(s, r)).as("%s in %s", r, s).isEqualTo(open);
-            }
-            for (Role r : EnumSet.of(Role.AGENT, Role.AGENT_PA)) {
-                assertThat(DealLifecycleService.canUploadDocuments(s, r)).as("%s in %s", r, s)
-                        .isEqualTo(s == DealStatus.NEW);
-            }
-            for (Role r : EnumSet.of(Role.ROOT, Role.AUDIT, Role.FINANCE)) {
-                assertThat(DealLifecycleService.canUploadDocuments(s, r)).as("%s in %s", r, s).isFalse();
-            }
-        }
-    }
-
-    @Test
-    void overrideMayStillCloseAVerifiedDeal() {
-        Deal d = dealIn(DealStatus.VERIFIED);
-
-        DealStatus previous = lifecycle.override(d, seniorManager, DealStatus.CLOSED, FIRM_A, "sale settled");
-
-        assertThat(previous).isEqualTo(DealStatus.VERIFIED);
-        assertThat(d.getStatus()).isEqualTo(DealStatus.CLOSED);
-    }
-
-    /* ---------- read scope is unchanged by this rework ---------- */
+    /* ---------- read scope ---------- */
 
     @Test
     void anAgentStillSeesOnlyTheirOwnDeals() {
@@ -588,8 +561,17 @@ class DealLifecycleServiceTest {
     }
 
     @Test
+    void aBranchManagerSeesTheirOwnBranchAndNoOther() {
+        Deal d = dealIn(DealStatus.REVIEW);
+
+        assertThatCode(() -> lifecycle.assertCanRead(d, branchAdmin, FIRM_A)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> lifecycle.assertCanRead(d, otherBranchManager, FIRM_A))
+                .isInstanceOf(ForbiddenException.class).hasMessageContaining("Not your branch's deal");
+    }
+
+    @Test
     void anAgentAddedToADealMayReadItAndWorkIt() {
-        Deal d = savedDealIn(DealStatus.NEW, 99L);
+        Deal d = savedDealIn(DealStatus.REVIEW, 99L);
         when(dealUsers.existsByDealIdAndUserId(99L, otherBroker.id())).thenReturn(true);
 
         assertThatCode(() -> lifecycle.assertCanRead(d, otherBroker, FIRM_A)).doesNotThrowAnyException();
@@ -636,7 +618,7 @@ class DealLifecycleServiceTest {
     @Test
     void anAgentMovedWithinTheFirmKeepsTheirDeals() {
         Deal d = dealIn(DealStatus.NEW);
-        UserPrincipal movedBroker = new UserPrincipal(BROKER_ID, "broker@a.com", null, Role.AGENT, FIRM_A, 11L, true);
+        UserPrincipal movedBroker = new UserPrincipal(BROKER_ID, "broker@a.com", null, Role.AGENT, FIRM_A, OTHER_BRANCH, true);
 
         assertThatCode(() -> lifecycle.assertCanRead(d, movedBroker, FIRM_A)).doesNotThrowAnyException();
         assertThatCode(() -> lifecycle.assertEditable(d, movedBroker, FIRM_A)).doesNotThrowAnyException();
@@ -644,7 +626,7 @@ class DealLifecycleServiceTest {
 
     @Test
     void financeSeesNoDeals() {
-        UserPrincipal finance = new UserPrincipal(60L, "fin@a.com", null, Role.FINANCE, FIRM_A, null, true);
+        UserPrincipal finance = new UserPrincipal(60L, "fin@a.com", null, Role.FINANCE, FIRM_A, BRANCH, true);
 
         assertThatThrownBy(() -> lifecycle.assertCanRead(dealIn(DealStatus.NEW), finance, FIRM_A))
                 .isInstanceOf(ForbiddenException.class);

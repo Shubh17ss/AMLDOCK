@@ -1,5 +1,6 @@
 import { Box, Tooltip, Typography } from '@mui/material';
 import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded';
+import OpenInNewRoundedIcon from '@mui/icons-material/OpenInNewRounded';
 import { tokens, fonts, shadows } from '../../theme/theme.js';
 
 /**
@@ -19,8 +20,11 @@ import { tokens, fonts, shadows } from '../../theme/theme.js';
  * <p>Its own element rather than a {@link BentoTile}: that one is glass, and this one is not. The
  * things BentoTile gave it are restated here — button role, Enter/Space, the load stagger and the
  * reduced-motion guard.
+ *
+ * <p>`subtitle` replaces the module count for a tile that is not a section (the platform
+ * console's), and `newTab` swaps the arrow for the open-in-new-tab glyph, saying where it goes.
  */
-export function SectionTile({ group, index = 0, attention = null, onOpen }) {
+export function SectionTile({ group, index = 0, attention = null, onOpen, subtitle = null, newTab = false }) {
   const count = group.items.length;
   const open = (e) => onOpen(group, e.currentTarget);
 
@@ -105,7 +109,7 @@ export function SectionTile({ group, index = 0, attention = null, onOpen }) {
           {group.title}
         </Typography>
         <Typography sx={{ fontSize: '0.82rem', lineHeight: 1.4, color: tokens.muted, mt: 0.25 }}>
-          {count} {count === 1 ? 'module' : 'modules'}
+          {subtitle ?? `${count} ${count === 1 ? 'module' : 'modules'}`}
         </Typography>
       </Box>
 
@@ -124,7 +128,9 @@ export function SectionTile({ group, index = 0, attention = null, onOpen }) {
           transition: 'opacity 0.2s ease, transform 0.3s cubic-bezier(0.22,1,0.36,1), color 0.2s ease',
         }}
       >
-        <ArrowForwardRoundedIcon sx={{ fontSize: 20 }} />
+        {newTab
+          ? <OpenInNewRoundedIcon sx={{ fontSize: 19 }} />
+          : <ArrowForwardRoundedIcon sx={{ fontSize: 20 }} />}
       </Box>
     </Box>
   );

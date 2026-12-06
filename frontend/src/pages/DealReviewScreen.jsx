@@ -11,7 +11,7 @@ import { useAuth } from '../auth/AuthContext.jsx';
 import { useDealScopeGuard } from '../dashboard/useDealScopeGuard.jsx';
 import { NotFoundPage } from './NotFoundPage.jsx';
 import {
-  canDelayCdd, canManageDealAccess, canOverride, canWrite, isDealAuthor, isDealReviewer,
+  canDelayCdd, canManageDealAccess, canWrite, isDealAuthor, isDealReviewer,
 } from '../auth/roles.js';
 import { useToast } from '../components/ToastProvider.jsx';
 import { DelayCddDialog } from '../features/deal/DelayCddDialog.jsx';
@@ -41,7 +41,7 @@ import { useCurrency } from '../dashboard/useCurrency.js';
 import { useDashboardScope } from '../dashboard/DashboardScope.jsx';
 import { dealsListHref } from './DealsPage.jsx';
 import {
-  canEditContent, canUploadDocuments, dealStatusLabel, isEditable, isCounterpartyOpen, clientSideOf, counterpartySideOf, transitionsFrom,
+  canEditContent, canUploadDocuments, dealStatusLabel, isDraft, isOpen, isCounterpartyOpen, clientSideOf, counterpartySideOf, transitionsFrom,
 } from '../data/dealStatus.js';
 
 /**
@@ -279,13 +279,18 @@ export function DealReviewScreen() {
 
   const liveDeal    = dealQ.data;
   const isOwnerAgent = isDealAuthor(user?.role) && user?.userId === liveDeal.createdByUserId;
+  // An agent can open a deal only if they created it or were added to it (assertCanRead), and the
+  // server lets them work either kind (assertEditable). So any agent looking at this deal works it —
+  // the author and an added colleague alike. Only the author may delete it or share it on.
+  const isWorkingAgent = isDealAuthor(user?.role);
 
-  // A NEW deal in the broker's hands is unfinished, and finishing it is what the form is for — so
-  // its author still gets the form rather than this screen. A reviewer does not: the work they do
-  // on a NEW deal is the ownership structure, which exists only here, and the deal's own record is
-  // editable in the drawer beside it. NewDealPage's guard is deliberately wider than this one, so
-  // a reviewer who asks for the form by name still gets it and the two routes cannot bounce.
-  if (isEditable(liveDeal.status) && isOwnerAgent) {
+  // A NEW deal in the agent's hands is unfinished, and finishing it is what the form is for — so
+  // its author still gets the form rather than this screen. Once it is marked ready (REVIEW) they
+  // land here, where its status and notes are, and can still change it: the drawer, the uploads,
+  // and an "Edit deal form" link back to the form. A decider never gets redirected: the work they
+  // do is the ownership structure, which exists only here. NewDealPage's guard is wider than this
+  // one, so anyone who may edit and asks for the form by name gets it, and the routes cannot bounce.
+  if (isDraft(liveDeal.status) && isOwnerAgent) {
     return <Navigate to={`/deals/${liveDeal.id}/edit`} replace />;
   }
 
@@ -319,9 +324,9 @@ export function DealReviewScreen() {
    *
    * Until now the answer was "you reached this URL, so yes" — the route was reviewer-only and
    * the screen carried no check of its own. Now that a deal has one address, everyone arrives
-   * here and the question has to be asked properly: the author or a firm reviewer, in a status
-   * that still allows content changes, and never the auditor, who reads every screen in the
-   * product and writes to none.
+   * here and the question has to be asked properly: the author or a decider (level 1 of the firm,
+   * level 2 of the branch), while the deal is open — NEW, in review or on hold — and never the
+   * auditor, who reads every screen in the product and writes to none.
    */
   // A deactivated branch is read-only to everyone, platform administrators included, until its
   // retention period has passed (ScopeStatusGuard on the server). Folded into every write
@@ -330,7 +335,7 @@ export function DealReviewScreen() {
   // The shell already says so when this deal's branch is the one in view (AppShell.ScopedOutlet).
   const sayBranchClosed = branchClosed && scopeBranch?.id !== liveDeal.firmBranchId;
 
-  const mayEdit = (isOwnerAgent || isDealReviewer(user?.role))
+  const mayEdit = (isWorkingAgent || isDealReviewer(user?.role))
     && canEditContent(liveDeal.status, user?.role)
     && canWrite(user?.role)
     // A version is a record of a past moment, so nothing on it is editable by anyone — regardless
@@ -342,28 +347,32 @@ export function DealReviewScreen() {
   // The other party's side answers to its own status rule — open exactly while the deal stands
   // closed as completed, when the client's is shut — for the same people. Uploading on it follows
   // the same rule as editing it (DealLifecycleService.assertCounterpartyEditable).
-  const mayEditCounterparty = (isOwnerAgent || isDealReviewer(user?.role))
+  const mayEditCounterparty = (isWorkingAgent || isDealReviewer(user?.role))
     && counterpartyAvailable
     && canWrite(user?.role)
     && !snapshot
     && !branchClosed;
 
-  // Adding evidence answers to a wider rule than editing (canUploadDocuments): the deal's own
-  // agent while it is NEW, and branch staff or firm reviewers through REVIEW and ON_HOLD. The
-  // server holds the scope; this only decides whether to show the upload control. An agent must
-  // be the deal's own (a NEW deal's author is sent to the form above anyway).
-  const isAgent = user?.role === 'AGENT' || user?.role === 'AGENT_PA';
-  const mayUpload = (isOwnerAgent || !isAgent)
-    && canUploadDocuments(liveDeal.status, user?.role)
+  // Adding evidence (canUploadDocuments) has the same open window as editing. The server holds
+  // the scope; this only decides whether to show the upload control.
+  const mayUpload = canUploadDocuments(liveDeal.status, user?.role)
     && canWrite(user?.role)
     && !snapshot
     && !branchClosed;
 
-  const showOverride = canOverride(user?.role);
+  // The ownership structure is the deciders' work (OwnershipController admits only them): an agent
+  // who may edit the deal's own record may not build or change the people behind it. On the other
+  // party's side the same holds; what the agent keeps there is adding evidence.
+  const mayEditStructure = mayEdit && isDealReviewer(user?.role);
+  const mayEditCounterpartyStructure = mayEditCounterparty && isDealReviewer(user?.role);
+
+  // The agent's way into the form from here: once the deal has left NEW, or on a colleague's deal
+  // they were added to. (The author of a NEW deal never sees this screen — the redirect above.)
+  const mayOpenForm = isWorkingAgent && mayEdit;
 
   // What the Structure tab and its owner drawer may do, for whichever side is on screen. The deal
   // drawer keeps the client's rules: the deal's own record is not the other party's to change.
-  const structureMayEdit = onCounterparty ? mayEditCounterparty : mayEdit;
+  const structureMayEdit = onCounterparty ? mayEditCounterpartyStructure : mayEditStructure;
   const structureMayUpload = onCounterparty ? mayEditCounterparty : mayUpload;
 
   const selectedNode = tree.tree?.nodes.find((n) => n.id === selectedNodeId) ?? null;
@@ -382,7 +391,7 @@ export function DealReviewScreen() {
   const canUpdateStatus = isDealReviewer(user?.role)
     && !snapshot
     && !branchClosed
-    && (transitionsFrom(liveDeal.status).length > 0 || showOverride);
+    && transitionsFrom(liveDeal.status).length > 0;
 
   /*
    * Who may approve or override the risk.
@@ -440,7 +449,7 @@ export function DealReviewScreen() {
         {/* History on the left — where the deal has been (transaction monitoring) and what was
             signed off (CDD versions). Absent until the deal has been verified once. Actions on the
             right: compliance's assurance verdict, then the deal's next move. */}
-        {(canUpdateStatus || canUpdateAssurance || showVersionLinks || canToggleDelay) && (
+        {(canUpdateStatus || canUpdateAssurance || showVersionLinks || canToggleDelay || mayOpenForm) && (
           <Stack direction="row" justifyContent="space-between" alignItems="center"
             spacing={1} flexWrap="wrap" useFlexGap sx={{ py: 1.5 }}>
             <Stack direction="row" spacing={1}>
@@ -457,6 +466,11 @@ export function DealReviewScreen() {
               )}
             </Stack>
             <Stack direction="row" spacing={1}>
+              {mayOpenForm && (
+                <Button variant="outlined" size="small" onClick={() => navigate(`/deals/${liveDeal.id}/edit`)}>
+                  Edit deal form
+                </Button>
+              )}
               {canToggleDelay && !liveDeal.cddDelayed && (
                 <Button variant="outlined" size="small" onClick={() => setDelayOpen(true)}>
                   Delay CDD
@@ -535,11 +549,13 @@ export function DealReviewScreen() {
           read-only. It is kept unchanged for its retention period.
         </Alert>
       )}
-      {!mayEdit && !snapshot && !branchClosed && (
+      {/* Only a signed-off deal is closed to changes. Someone who simply may not change an open
+          deal — an auditor, say — is not told it needs reopening. */}
+      {!mayEdit && !snapshot && !branchClosed && !isOpen(liveDeal.status) && (
         <Alert severity="info" sx={{ py: 0.5 }}>
           This deal is <strong>{dealStatusLabel(deal.status)}</strong>.
-          Move it back to in review to make changes.
-          {mayEditCounterparty && (counterpartySide === 'PURCHASER'
+          It has to be reopened before it can change.
+          {mayEditCounterpartyStructure && (counterpartySide === 'PURCHASER'
             ? ' The purchaser can still be recorded on the Purchaser side of the structure.'
             : ' The vendor can still be recorded on the Vendor side of the structure.')}
         </Alert>
@@ -729,7 +745,6 @@ export function DealReviewScreen() {
         // The live deal, never a version on screen: its status picks the moves and its id is
         // what the readiness check asks about.
         deal={liveDeal}
-        canOverride={showOverride}
         onClose={() => setStatusOpen(false)}
         submitting={statusMut.isPending}
         onSubmit={(transition, reason) => {
@@ -740,7 +755,7 @@ export function DealReviewScreen() {
             setCloseOpen(true);
             return Promise.resolve();
           }
-          return statusMut.mutateAsync({ transition, reason });
+          return statusMut.mutateAsync({ transition, reason, from: liveDeal.status });
         }}
       />
 

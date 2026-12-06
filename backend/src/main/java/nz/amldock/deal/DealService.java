@@ -52,9 +52,11 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 public class DealService {
@@ -323,8 +325,8 @@ public class DealService {
     }
 
     /**
-     * Deletes are restricted to ROOT (global) and SENIOR_MANAGER (within their own firm) — the
-     * @PreAuthorize on the controller gates the role; here we enforce the firm scope.
+     * Deletes a deal. Who may is {@link #assertCanDelete}; the @PreAuthorize on the controller only
+     * gates the role.
      */
     @Transactional
     public void delete(Long id) {
@@ -350,35 +352,56 @@ public class DealService {
         clients.deleteById(clientId);
     }
 
+    /** The statuses in which an agent may still delete a deal they created. */
+    private static final Set<DealStatus> AUTHOR_DELETABLE = EnumSet.of(DealStatus.NEW, DealStatus.REVIEW);
+
+    /**
+     * Who may delete this deal:
+     * <ul>
+     *   <li>ROOT, anything;</li>
+     *   <li>level 1 (compliance officers, support officers, senior managers), any deal in their
+     *       own firm;</li>
+     *   <li>level 2 (branch admins, sales managers), any deal in their own branch;</li>
+     *   <li>the agent who created it, while it is NEW or in review — the two statuses that are
+     *       the same as far as anyone's rights go. Not once it is on hold: a deal the deciders
+     *       have parked must not disappear from under them. Not a deal they were only added to.</li>
+     * </ul>
+     * Each scope is exactly what DealScope lists for that role, so this lets everyone delete what
+     * they can see and nothing else.
+     */
     private void assertCanDelete(Deal d) {
         UserPrincipal actor = currentPrincipal();
-        if (actor.role() == Role.ROOT) {
+        Role role = actor.role();
+        if (role == Role.ROOT) {
             return;
         }
-        // A broker discarding their own deal before handing it over. The deal form persists a
-        // deal partway through so documents have something to attach to, so without this the
-        // "Discard" button would leave an orphan the author has no way to clear.
-        // Only while they still work for the deal's firm: authorship outlives a move (NV-07).
-        if (DealLifecycleService.isDealAuthor(actor.role())
-                && actor.id().equals(d.getCreatedByUserId())
-                && d.getStatus() == DealStatus.NEW
-                && actor.realEstateFirmId() != null
-                && actor.realEstateFirmId().equals(firmOf(d))) {
+        Long dealFirmId = firmOf(d);
+        boolean sameFirm = dealFirmId != null && dealFirmId.equals(actor.realEstateFirmId());
+        if (role.isFirmLevel()) {
+            if (!sameFirm) throw new ForbiddenException("You can only delete deals within your own firm");
             return;
         }
-        // The two firm-level deciders, together: the rule is the same for both, and writing it
-        // twice is how the compliance officer's copy would later drift from the manager's.
-        // Scoped to their own firm because that is exactly what DealScope lists for them — this
-        // lets them delete what they can see, and nothing else.
-        if (actor.role() == Role.SENIOR_MANAGER || actor.role().isComplianceOfficer()) {
-            Long dealFirmId = firmOf(d);
-            if (dealFirmId == null || !dealFirmId.equals(actor.realEstateFirmId())) {
-                throw new ForbiddenException("You can only delete deals within your own firm");
+        if (role.isBranchManager()) {
+            if (!sameFirm || actor.firmBranchId() == null || !actor.firmBranchId().equals(d.getFirmBranchId())) {
+                throw new ForbiddenException("You can only delete deals within your own branch");
             }
             return;
         }
-        throw new ForbiddenException(
-                "Only ROOT, a compliance officer or a senior manager may delete a deal");
+        // An agent discarding their own deal. The deal form persists a deal partway through so
+        // documents have something to attach to, so without this the "Discard" button would
+        // leave an orphan the author has no way to clear. Only while they still work for the
+        // deal's firm: authorship outlives a move (NV-07).
+        if (DealLifecycleService.isDealAuthor(role) && actor.id().equals(d.getCreatedByUserId()) && sameFirm) {
+            if (!AUTHOR_DELETABLE.contains(d.getStatus())) {
+                throw new BadRequestException("A deal that is " + d.getStatus()
+                        + " can no longer be deleted by its agent — ask a branch admin, sales manager"
+                        + " or compliance officer");
+            }
+            return;
+        }
+        throw new ForbiddenException("Only the agent who created this deal, a branch admin or sales"
+                + " manager of its branch, or a compliance officer or senior manager of the firm may"
+                + " delete it");
     }
 
     /** The firm the deal's branch belongs to, or null if the branch is gone. */
@@ -392,10 +415,11 @@ public class DealService {
      * <p>One method behind all seven endpoints — the rules live in {@link DealLifecycleService},
      * so this only has to resolve the deal's firm (for the scope check) and append the note.
      *
-     * <p>The two version calls are the price of REOPEN existing at all. Verifying has to freeze the
-     * deal before anything can move it again, and reopening has to say on the version it is leaving
-     * who took it back and why. Both run inside this transaction: a deal that reached VERIFIED
-     * without its snapshot would be a sign-off pointing at nothing.
+     * <p>The two version calls are the price of a sign-off being reversible. Verifying has to
+     * freeze the deal before anything can move it again, and leaving VERIFIED backwards — reopen to
+     * REVIEW, or revert to NEW — has to say on the version it is leaving who took it back and why.
+     * Both run inside this transaction: a deal that reached VERIFIED without its snapshot would be
+     * a sign-off pointing at nothing.
      */
     @Transactional
     public TransitionResult act(Long id, DealAction action, String note) {
@@ -405,7 +429,10 @@ public class DealService {
         // After the transition's own checks, so a caller who may not verify at all is told that
         // rather than handed the deal's gaps. Throwing here rolls the status change back.
         if (action == DealAction.VERIFY) readiness.assertReady(d);
-        if (action == DealAction.REOPEN) versions.recordReopen(d, actor, note);
+        // Any way out of VERIFIED but forwards into CLOSED takes the sign-off back.
+        if (previous == DealStatus.VERIFIED && d.getStatus() != DealStatus.CLOSED) {
+            versions.recordReopen(d, actor, note);
+        }
         // Close is recorded by closeWithSale, once the sale it closed at is known.
         if (action == DealAction.UNCLOSE) monitoring.recordUnclose(d, actor.id(), note);
         versions.snapshotIfVerified(d, actor, note, previous);
@@ -706,17 +733,19 @@ public class DealService {
     }
 
     /**
-     * Whoever is asking has to be one of the two roles that decide a deal.
+     * Whoever is asking has to decide deals: level 1 of the deal's firm, or level 2 of its branch.
      *
      * <p>The controller's {@code @PreAuthorize} says the same thing, and this says it again
-     * scoped to <em>this</em> deal's firm — the annotation cannot see which firm a deal belongs
-     * to, so on its own it would let a compliance officer of one firm rate another's deals.
+     * scoped to <em>this</em> deal — read scope is the firm for level 1 and the branch for level
+     * 2. The annotation cannot see where a deal belongs, so on its own it would let a compliance
+     * officer of one firm rate another's deals.
      */
     private UserPrincipal mustBeDecider(Deal d) {
         UserPrincipal actor = currentPrincipal();
         lifecycle.assertCanRead(d, actor, firmIdOf(d));
         if (!DealLifecycleService.isDecider(actor.role())) {
-            throw new ForbiddenException("Only compliance may set a deal's risk level");
+            throw new ForbiddenException(
+                    "Only a compliance officer, senior manager, branch admin or sales manager may set a deal's risk level");
         }
         // A verified or closed deal carries a sign-off, and its risk is part of what was signed.
         // Changing it means reopening the deal first, the same as any other content.
@@ -784,33 +813,7 @@ public class DealService {
                 : users.findById(userId).map(User::getFullName).orElse(null);
     }
 
-    /** Returns a pair of (deal, previousStatus) so the controller can audit the transition. */
-    @Transactional
-    public OverrideResult override(Long id, DealStatus target, String reason) {
-        Deal d = deals.findById(id).orElseThrow(() -> new NotFoundException("Deal " + id + " not found"));
-        DealStatus previous = lifecycle.override(d, currentPrincipal(), target, firmIdOf(d), reason);
-        // An override chooses where the deal goes, not what counts as a complete file: forcing it
-        // into VERIFIED still needs everything verifying it the ordinary way would.
-        if (target == DealStatus.VERIFIED) readiness.assertReady(d);
-        // An override is still a way into VERIFIED, so it still owes a version. Leaving it out
-        // would make the sign-off's completeness depend on which door compliance came through.
-        if (previous == DealStatus.VERIFIED) versions.recordReopen(d, currentPrincipal(), reason);
-        versions.snapshotIfVerified(d, currentPrincipal(), reason, previous);
-        // Forced moves are moves too. A close by override records no sale outcome, because none
-        // was asked; leaving CLOSED by any route is an unclose.
-        if (previous == DealStatus.VERIFIED && target == DealStatus.CLOSED) {
-            monitoring.recordClose(d, currentPrincipal().id(), reason, null, null);
-        } else if (previous == DealStatus.CLOSED) {
-            monitoring.recordUnclose(d, currentPrincipal().id(), reason);
-        }
-        dealNotes.appendTransition(d, currentPrincipal(), reason, previous, d.getStatus());
-        notifier.enqueueStatusChanged(d, currentPrincipal(), previous);
-        return new OverrideResult(d, previous);
-    }
-
     public record TransitionResult(Deal deal, DealStatus previousStatus) {}
-
-    public record OverrideResult(Deal deal, DealStatus previousStatus) {}
 
     public record MoveNoteEdit(Deal deal, String previousNote) {}
 

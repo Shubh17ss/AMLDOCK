@@ -111,7 +111,7 @@ public class InternationalFundTransactionService {
 
     /**
      * Presign the entry's supporting PDF. Replacing an ACTIVE (confirmed) attachment destroys the
-     * old evidence, so it needs {@code canDeleteRecords()}, the same right as DELETE, and is
+     * old evidence, so it needs the same right as DELETE ({@link #mayDeleteEntry}), and is
      * audited. A PENDING upload that was never confirmed may be restarted by anyone in scope.
      */
     @Transactional
@@ -132,7 +132,7 @@ public class InternationalFundTransactionService {
         scope.assertWritable(t.getRealEstateFirmId(), t.getFirmBranchId());
 
         if (t.getDocumentStatus() == DocumentStatus.ACTIVE) {
-            if (!actor.role().canDeleteRecords()) {
+            if (!mayDeleteEntry(actor, t)) {
                 throw new ForbiddenException(
                         "Replacing an attached document needs delete rights — ask a compliance officer");
             }
@@ -199,15 +199,15 @@ public class InternationalFundTransactionService {
         return new DownloadUrlResponse(url, (int) downloadTtl.toSeconds());
     }
 
-    /** Deletes are gated by Role.canDeleteRecords() — and by @PreAuthorize on the controller. */
+    /** Deletes are gated by {@link #mayDeleteEntry} — and by @PreAuthorize on the controller. */
     @Transactional
     public void delete(Long id) {
         InternationalFundTransaction t = transactions.findById(id)
                 .orElseThrow(() -> new NotFoundException("Transaction " + id + " not found"));
         UserPrincipal actor = currentPrincipal();
-        if (!actor.role().canDeleteRecords()) {
-            throw new ForbiddenException(
-                    "Only ROOT, a senior manager or a compliance officer may delete a register entry");
+        if (!mayDeleteEntry(actor, t)) {
+            throw new ForbiddenException("Only ROOT, a compliance officer, a senior manager, or finance"
+                    + " for its own branch's entries, may delete a register entry");
         }
         if (actor.role() != Role.ROOT) assertSameScope(actor, t);
         scope.assertWritable(t.getRealEstateFirmId(), t.getFirmBranchId());
@@ -243,6 +243,22 @@ public class InternationalFundTransactionService {
     }
 
     /** A user may only touch entries in their own firm's register (ROOT: any, incl. the firm-less one). */
+    /**
+     * Who may remove an entry, or replace its confirmed attachment (which destroys the old one):
+     * the firm's compliance staff and ROOT ({@link Role#canDeleteRecords()}), and FINANCE for an
+     * entry of the branch it is working. Keeping this register is FINANCE's job, and that includes
+     * taking out an entry filed in error. Not a firm-wide entry, though: FINANCE answers for its
+     * branch, and an entry with no branch is compliance's.
+     *
+     * <p>Scope is checked separately, by {@link #assertSameScope}.
+     */
+    private static boolean mayDeleteEntry(UserPrincipal actor, InternationalFundTransaction t) {
+        if (actor.role().canDeleteRecords()) return true;
+        return actor.role() == Role.FINANCE
+                && t.getFirmBranchId() != null
+                && t.getFirmBranchId().equals(actor.firmBranchId());
+    }
+
     private static void assertSameScope(UserPrincipal actor, InternationalFundTransaction t) {
         boolean sameFirm = actor.realEstateFirmId() == null
                 ? t.getRealEstateFirmId() == null

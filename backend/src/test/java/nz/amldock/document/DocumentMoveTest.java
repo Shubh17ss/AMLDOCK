@@ -243,9 +243,10 @@ class DocumentMoveTest {
                 .isInstanceOf(BadRequestException.class);
     }
 
+    /** An agent is not elevated: only their own uploads. (Level 2 is — it decides deals now.) */
     @Test
     void refusesSomeoneElsesDocumentWithoutAnElevatedRole() {
-        actAs(Role.SALES_MANAGER, 8L);
+        actAs(Role.AGENT, 8L);
         Document d = doc(DocumentType.OTHER, anna.getId());   // uploaded by user 7
         assertThatThrownBy(() -> service.move(d.getId(), ben.getId()))
                 .isInstanceOf(ForbiddenException.class);

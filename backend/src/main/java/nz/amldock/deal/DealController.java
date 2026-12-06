@@ -13,7 +13,6 @@ import nz.amldock.deal.dto.DealSummaryDto;
 import nz.amldock.deal.dto.NoteRequest;
 import nz.amldock.deal.dto.OptionalNoteRequest;
 import nz.amldock.deal.dto.CloseDealRequest;
-import nz.amldock.deal.dto.OverrideRequest;
 import nz.amldock.deal.dto.SaleDto;
 import nz.amldock.deal.dto.RiskAssessmentDto;
 import nz.amldock.deal.dto.RiskOverrideRequest;
@@ -41,21 +40,23 @@ import java.util.List;
 public class DealController {
 
     /**
-     * Who may reach an editing or submission endpoint at all.
+     * Who may reach an editing or submission endpoint at all: the agents, and every decider.
      *
      * <p>Wider than the roles that may actually succeed — {@code DealLifecycleService} decides
-     * that, scoped to the deal's own firm and its current status. These annotations only keep
-     * roles with no business here from getting as far as asking.
-     *
-     * <p>Compliance officers and senior managers are included because they may correct a NEW
-     * deal on the broker's behalf rather than bounce it back over a typo.
+     * that, scoped to the deal's own firm (and branch, for level 2) and its current status. These
+     * annotations only keep roles with no business here from getting as far as asking.
      */
     private static final String EDITOR_ROLES =
-            "hasAnyRole('AGENT','AGENT_PA','ADMIN','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')";
+            "hasAnyRole('AGENT','AGENT_PA','ADMIN','SALES_MANAGER',"
+                    + "'AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')";
 
-    /** Firm-level reviewers. A deal is not assigned to one of them — any will do. */
+    /**
+     * The deciders: level 1 (compliance officers, support officers, senior managers) across their
+     * firm, level 2 (branch admins, sales managers) within their branch. A deal is not assigned
+     * to one of them — any will do. DealLifecycleService holds each to its own scope.
+     */
     private static final String REVIEWER_ROLES =
-            "hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')";
+            "hasAnyRole('ADMIN','SALES_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')";
 
     private final DealService deals;
     private final DealListService dealList;
@@ -136,13 +137,14 @@ public class DealController {
     }
 
     /**
-     * ROOT deletes anything; a firm's compliance officer or senior manager deletes within their
-     * own firm; the deal's author deletes only their own, and only while it is NEW.
+     * ROOT deletes anything; level 1 deletes within their own firm and level 2 within their own
+     * branch; an agent deletes only their own deal, and only while it is NEW or in review.
      * {@code DealService.assertCanDelete} draws those lines — this annotation only decides who
      * gets as far as asking.
      */
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','AGENT','AGENT_PA','ADMIN')")
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER',"
+            + "'ADMIN','SALES_MANAGER','AGENT','AGENT_PA')")
     public ResponseEntity<Void> delete(@DealRef("id") Long id) {
         deals.delete(id);
         return ResponseEntity.noContent().build();
@@ -151,9 +153,9 @@ public class DealController {
     /* ---------- lifecycle ---------- */
     // One endpoint per verb rather than a generic /transition taking a target status. @PreAuthorize
     // is per-method, so a generic endpoint would need the union of every role and then re-check
-    // inside — which is exactly how the annotation and the service drift apart. A generic endpoint
-    // accepting an arbitrary target is also what /override already is, and that is deliberately
-    // senior-manager-only.
+    // inside — which is exactly how the annotation and the service drift apart. There is no
+    // endpoint that forces an arbitrary status: the senior manager's override was removed in the
+    // role redesign, and every move now goes through DealLifecycleService.RULES.
 
     @PostMapping("/{id}/submit")
     @PreAuthorize(EDITOR_ROLES)
@@ -215,7 +217,7 @@ public class DealController {
     /**
      * Takes a closed deal back to verified so its sale detail can be corrected.
      *
-     * <p>Not {@code reopen}, which lands in REVIEW because a reopened sign-off is compliance's to
+     * <p>Not {@code reopen}, which lands in REVIEW because a reopened sign-off is the deciders' to
      * redo. Nothing about the verification is in question here; the answers recorded on the way
      * out are, and correcting them means closing again.
      */
@@ -235,11 +237,11 @@ public class DealController {
     }
 
     /**
-     * Sends a deal back to the broker for changes.
+     * Sends a deal back to NEW — from review, from hold, or from verified, in which case the
+     * signed-off version is stamped as reopened (DealService.act) exactly as {@link #reopen} does.
      *
-     * <p>A compliance decision, and only theirs: a submitted deal is already being worked on, so
-     * there is no window in which the broker could pull it back unnoticed. The annotation is the
-     * wider editor set only so the rejection comes from the lifecycle service, which can say why.
+     * <p>A decider's move, and only theirs. The annotation is the wider editor set only so an
+     * agent's attempt is refused by the lifecycle service, which can say why.
      */
     @PostMapping("/{id}/revert")
     @PreAuthorize(EDITOR_ROLES)
@@ -251,11 +253,11 @@ public class DealController {
     }
 
     /**
-     * Puts a verified deal back in front of compliance for changes.
+     * Puts a verified deal back into review for changes.
      *
-     * <p>The counterpart to verify, and it only exists because verify now writes a
-     * {@code DealVersion} first. What was signed off is a copy, so reopening changes nothing about
-     * it — which is the difference between this and simply unlocking VERIFIED for editing.
+     * <p>The counterpart to verify, and it only exists because verify writes a {@code DealVersion}
+     * first. What was signed off is a copy, so reopening changes nothing about it — which is the
+     * difference between this and simply unlocking VERIFIED for editing.
      *
      * <p>REVIEWER_ROLES rather than the wider editor set: taking back a sign-off is the same
      * decision as giving one, and belongs to the same people.
@@ -269,22 +271,12 @@ public class DealController {
         return deals.toDtoAfterMutation(r.deal());
     }
 
-    @PostMapping("/{id}/override")
-    @PreAuthorize("hasRole('SENIOR_MANAGER')")
-    public DealDto override(@DealRef("id") Long id, @Valid @RequestBody OverrideRequest req) {
-        DealService.OverrideResult result = deals.override(id, req.targetStatus(), req.reason());
-        audit.record(AuditAction.DEAL_OVERRIDDEN, "Deal", result.deal().getId(),
-                "Deal " + result.deal().getReference()
-                        + " overridden: " + result.previousStatus() + " → " + req.targetStatus());
-        return deals.toDtoAfterMutation(result.deal());
-    }
-
     /* ---------- the risk position ---------- */
     // Read is open to anyone who may read the deal — the workings are the part worth showing
     // widely, since a rating nobody outside compliance can account for is what this replaced.
-    // Both writes are REVIEWER_ROLES, and DealService re-checks against the deal's own firm:
-    // @PreAuthorize cannot see which firm a deal belongs to, so on its own it would let a
-    // compliance officer of one firm rate another's deals.
+    // Both writes are REVIEWER_ROLES, and DealService re-checks against the deal's own firm and,
+    // for level 2, its branch: @PreAuthorize cannot see where a deal belongs, so on its own it
+    // would let a compliance officer of one firm rate another's deals.
 
     @GetMapping("/{id}/risk")
     public RiskAssessmentDto risk(@DealRef("id") Long id) {
@@ -298,12 +290,9 @@ public class DealController {
     }
 
     /**
-     * Manually overrides the risk band.
-     *
-     * <p>Not SENIOR_MANAGER-only, unlike {@code /override}. That one overrules the lifecycle —
-     * it can put a deal into any status from any other — whereas this is a compliance judgement
-     * about a compliance figure, and rating a deal is what an AML compliance officer is for. The
-     * audit line records both ratings either way.
+     * Manually overrides the risk band, with a written reason. A judgement about a compliance
+     * figure, and rating a deal is what its deciders are for. The audit line records both ratings
+     * either way.
      */
     @PostMapping("/{id}/risk/override")
     @PreAuthorize(REVIEWER_ROLES)
@@ -339,11 +328,6 @@ public class DealController {
     }
 
     /**
-     * Whether the deal could be verified right now, and what is missing if not. Read-only and
-     * unannotated for the same reason as the notes: DealService runs assertCanRead. The verify
-     * and override endpoints enforce the same answer, so this only lets the dialog say it first.
-     */
-    /**
      * Every move between Verified and Closed, newest first, with the figures each was made at.
      * Unannotated like the notes: DealService runs assertCanRead.
      */
@@ -353,7 +337,7 @@ public class DealController {
     }
 
     /**
-     * Adds or corrects the note on one move; a blank note clears it. Reviewers only, as for the
+     * Adds or corrects the note on one move; a blank note clears it. Deciders only, as for the
      * close and unclose that write the note in the first place. Returns the refreshed history.
      */
     @PatchMapping("/{id}/transaction-monitoring/{moveId}/note")
@@ -368,6 +352,11 @@ public class DealController {
         return deals.transactionMonitoring(id);
     }
 
+    /**
+     * Whether the deal could be verified right now, and what is missing if not. Read-only and
+     * unannotated for the same reason as the notes: DealService runs assertCanRead. The verify
+     * endpoint enforces the same answer, so this only lets the dialog say it first.
+     */
     @GetMapping("/{id}/verification-readiness")
     public Readiness verificationReadiness(@DealRef("id") Long id) {
         return deals.verificationReadiness(id);

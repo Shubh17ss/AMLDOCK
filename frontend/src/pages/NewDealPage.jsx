@@ -21,8 +21,8 @@ import { Section3Details } from '../features/deal/create/Section3Details.jsx';
 import { Section4Identity } from '../features/deal/create/Section4Identity.jsx';
 import { Section5Risk } from '../features/deal/create/Section5Risk.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
-import { isDealAuthor, isDealReviewer } from '../auth/roles.js';
-import { canEditContent } from '../data/dealStatus.js';
+import { canDeleteDeal, isDealAuthor, isDealReviewer } from '../auth/roles.js';
+import { canEditContent, isDraft } from '../data/dealStatus.js';
 import { tokens } from '../theme/theme.js';
 import { dealName } from '../utils/dealName.js';
 import { formatPropertyAddressShort } from '../data/addressFinderMeta.js';
@@ -233,6 +233,29 @@ export function NewDealPage() {
   };
 
   /**
+   * The last step on a deal that has already left NEW: there is nothing to submit — it is marked
+   * ready, or on hold — so the button saves what was changed and goes back to the deal.
+   */
+  const handleSaveChanges = async () => {
+    if (!canAdvance) { setShowGaps(true); return; }
+    setOverlay({ title: 'Saving your changes' });
+    try {
+      await draft.saveNow();
+      await flushVoice(notesBlob, 'VOICE_NOTE', dealId);
+      setNotesBlob(null);
+      queryClient.invalidateQueries({ queryKey: ['deals'] });
+      showToast({ severity: 'success', message: 'Changes saved' });
+      navigate(`/deals/${dealId}`);
+    } catch (e) {
+      const msg = e.response?.data?.message || 'Could not save your changes';
+      setError(msg);
+      showToast({ severity: 'error', message: msg });
+    } finally {
+      setOverlay(null);
+    }
+  };
+
+  /**
    * Discarding always asks first. It deletes a real deal from the server — with whatever ID
    * scans are already attached to it — and the button sits next to Back on a form used
    * one-handed on a phone, where a mis-tap is not a remote possibility.
@@ -272,24 +295,27 @@ export function NewDealPage() {
   }
   if (scopeGuard.blocked) return scopeGuard.element;
 
-  // Editing is only possible while a deal is NEW, and only by its broker or a reviewer of the
-  // firm. Anyone else — or anyone still here after the deal moved on — goes to the deal page.
+  // Editing is possible while a deal is open — NEW, in review or on hold — by its agent or a
+  // decider of its scope. Anyone else, or anyone here after it was verified, goes to the deal page.
   //
-  // Deliberately wider than DealReviewScreen's redirect, which now sends only the owning broker
-  // here. A reviewer is no longer routed to this form, but is not turned away from it either: the
-  // form is still the only place the sections behind the deal's creation can be revisited, and
-  // because the redirect no longer reaches for reviewers, admitting them here cannot loop.
-  const isOwnerAgent = isDealAuthor(user?.role) && user?.userId === deal?.createdByUserId;
-  // Status and role together: a reviewer may still open a handed-over deal, its author may
-  // not. Checking the status alone sent reviewers to the read-only view on every deal they
-  // were actually meant to be working on.
-  const mayEdit = (isOwnerAgent || isDealReviewer(user?.role))
+  // Deliberately wider than DealReviewScreen's redirect, which sends only the owning agent of a
+  // NEW deal here. Everyone else who may edit is not routed to this form, but is not turned away
+  // from it either: it is the one place the sections behind the deal's creation can be revisited,
+  // and because the redirect does not reach for them, admitting them here cannot loop.
+  // Any agent who can load the deal may work it: an agent reads only deals they created or were
+  // added to (assertCanRead), and the server lets them edit and submit either. Deleting stays the
+  // author's — see mayDiscard below.
+  const mayEdit = (isDealAuthor(user?.role) || isDealReviewer(user?.role))
     && canEditContent(deal?.status, user?.role);
   if (isEditMode && deal && !mayEdit) {
     return <Navigate to={`/deals/${resumeDealId}`} replace />;
   }
 
   const isLast = section === SECTIONS.length - 1;
+  // A resumed deal that has already left NEW: its last step saves rather than submits.
+  const pastDraft = Boolean(deal) && !isDraft(deal.status);
+  // An existing deal is deleted only by those the server lets; a draft not yet created is free.
+  const mayDiscard = !dealId || canDeleteDeal(user, deal);
   // Section 2 ends the creation run, but only on a form that has not created its deal yet.
   // Once one exists — in edit mode, or after stepping back — it is an ordinary Next, so the
   // address stays correctable without creating a second deal.
@@ -374,9 +400,18 @@ export function NewDealPage() {
 
       {isLast && dealId && (
         <Alert severity="info">
-          Submitting moves <strong>{dealLabel}</strong> to <strong>In review</strong> and
-          locks it from further edits. It's already saved, so you can leave and finish later from{' '}
-          <strong>Deals</strong> — once it is with compliance, only they can send it back.
+          {pastDraft ? (
+            <>
+              Your changes to <strong>{dealLabel}</strong> are saved as you go. Save changes takes you
+              back to the deal. It stays open to changes until it is verified.
+            </>
+          ) : (
+            <>
+              Submitting marks <strong>{dealLabel}</strong> as <strong>In review</strong>. It's
+              already saved, so you can leave and finish later from <strong>Deals</strong> — and you
+              can keep changing it until it is verified.
+            </>
+          )}
         </Alert>
       )}
 
@@ -391,18 +426,20 @@ export function NewDealPage() {
         <Box sx={{ width: { xs: '100%', sm: 'auto' }, pt: { xs: 4, sm: 0 } }}>
           {/* Named for what it does. In edit mode the broker arrived from a deal page, where
               "Discard" would read as "cancel my edits" rather than "delete this deal". */}
-          <Button
-            onClick={requestDiscard}
-            disabled={busy}
-            startIcon={<DeleteOutlineIcon />}
-            sx={{
-              width: { xs: '100%', sm: 'auto' },
-              color: tokens.rejected,
-              '&:hover': { backgroundColor: 'var(--cl-err-wash)', color: tokens.rejected },
-            }}
-          >
-            {isEditMode ? 'Delete deal' : 'Discard'}
-          </Button>
+          {mayDiscard && (
+            <Button
+              onClick={requestDiscard}
+              disabled={busy}
+              startIcon={<DeleteOutlineIcon />}
+              sx={{
+                width: { xs: '100%', sm: 'auto' },
+                color: tokens.rejected,
+                '&:hover': { backgroundColor: 'var(--cl-err-wash)', color: tokens.rejected },
+              }}
+            >
+              {isEditMode ? 'Delete deal' : 'Discard'}
+            </Button>
+          )}
         </Box>
 
         {/* Back and the primary action, and nothing else. On the last section the two share a
@@ -423,12 +460,14 @@ export function NewDealPage() {
           </Button>
           <Button
             variant="contained"
-            onClick={isLast ? handleSubmit : isCreateStep ? handleCreate : goNext}
+            onClick={isLast ? (pastDraft ? handleSaveChanges : handleSubmit) : isCreateStep ? handleCreate : goNext}
             // Not disabled on incomplete input — clicking says what's missing, which beats a
             // dead button the broker has to reverse-engineer.
             disabled={busy}
           >
-            {busy ? 'Saving…' : isLast ? 'Submit for review' : isCreateStep ? 'Create' : 'Next'}
+            {busy ? 'Saving…'
+              : isLast ? (pastDraft ? 'Save changes' : 'Submit for review')
+                : isCreateStep ? 'Create' : 'Next'}
           </Button>
         </Box>
       </Stack>

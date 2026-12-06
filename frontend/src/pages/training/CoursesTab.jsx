@@ -17,8 +17,9 @@ import { CourseDialog } from './CourseDialog.jsx';
 import { formatBytes } from './CourseContentUploader.jsx';
 import { CompletionProgress } from '../../components/CompletionProgress.jsx';
 import { SearchField, matchesSearch } from '../../components/SearchField.jsx';
-import { useDashboardScope } from '../../dashboard/DashboardScope.jsx';
 import { useToast } from '../../components/ToastProvider.jsx';
+import { AmldockTag } from '../../components/AmldockTag.jsx';
+import { scopeKey, scopeParams } from './trainingScope.js';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { canDelete, canManageTraining, roleLabel } from '../../auth/roles.js';
 import { tokens, fonts } from '../../theme/theme.js';
@@ -33,24 +34,35 @@ const isOverdue = (c) =>
 
 const TYPE_LABEL = { SINGLE_CHOICE: 'Single choice', MULTI_CHOICE: 'Multiple choice' };
 
-/** AML Training › Courses — self-paced material plus the questionnaire that proves it was read. */
-export function CoursesTab({ createOpen, onCloseCreate }) {
+/**
+ * AML Training › Courses — self-paced material plus the questionnaire that proves it was read.
+ *
+ * `scope` is the register (see trainingScope.js): a branch of an entity, or AMLDOCK's own in the
+ * platform console. An entity's register lists AMLDOCK courses too, tagged, with only its own
+ * people on the roster and no answer key — its managers sit them as well. Only the platform
+ * administrator edits or deletes them.
+ */
+export function CoursesTab({ createOpen, onCloseCreate, scope }) {
   const qc = useQueryClient();
   const { showToast } = useToast();
   const { user } = useAuth();
-  const { firm, branch } = useDashboardScope();
   const [editTarget, setEditTarget] = useState(null);
   const [toDelete, setToDelete] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [showPeople, setShowPeople] = useState(false);
   const [search, setSearch] = useState('');
 
   const mayManage = canManageTraining(user?.role);
   const mayDelete = canDelete(user?.role);
+  const isRoot = user?.role === 'ROOT';
+  // AMLDOCK training is the platform's to change, wherever it is listed.
+  const mayEditRow = (c) => mayManage && (!c.platform || isRoot);
+  const mayDeleteRow = (c) => mayDelete && (!c.platform || isRoot);
   const colCount = 6 + (mayManage ? 1 : 0) + (mayDelete ? 1 : 0);
 
   const coursesQ = useQuery({
-    queryKey: ['trainingCourses', firm?.id ?? null, branch?.id ?? null],
-    queryFn: () => listTrainingCourses({ firmId: firm?.id, branchId: branch?.id }),
+    queryKey: ['trainingCourses', ...scopeKey(scope)],
+    queryFn: () => listTrainingCourses(scopeParams(scope)),
   });
   const all = coursesQ.data ?? [];
   const rows = useMemo(
@@ -107,8 +119,14 @@ export function CoursesTab({ createOpen, onCloseCreate }) {
           </TableHead>
           <TableBody>
             {rows.map((c) => (
-              <TableRow key={c.id} hover onClick={() => setDetail(c)} sx={{ cursor: 'pointer' }}>
-                <TableCell sx={{ color: tokens.ink, fontWeight: 600 }}>{c.name}</TableCell>
+              <TableRow key={c.id} hover onClick={() => { setDetail(c); setShowPeople(false); }}
+                        sx={{ cursor: 'pointer' }}>
+                <TableCell sx={{ color: tokens.ink, fontWeight: 600 }}>
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <span>{c.name}</span>
+                    {c.platform && !scope?.platform && <AmldockTag />}
+                  </Stack>
+                </TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>
                   <Stack direction="row" spacing={0.75} alignItems="center">
                     <span>{dateFmt(c.dueDate)}</span>
@@ -134,22 +152,26 @@ export function CoursesTab({ createOpen, onCloseCreate }) {
                 </TableCell>
                 {mayManage && (
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap', width: 56 }}>
-                    <Tooltip title="Edit this course">
-                      <IconButton size="small"
-                                  onClick={(e) => { e.stopPropagation(); setEditTarget(c); }}>
-                        <EditOutlinedIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
+                    {mayEditRow(c) && (
+                      <Tooltip title="Edit this course">
+                        <IconButton size="small"
+                                    onClick={(e) => { e.stopPropagation(); setEditTarget(c); }}>
+                          <EditOutlinedIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    )}
                   </TableCell>
                 )}
                 {mayDelete && (
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap', width: 56 }}>
-                    <Tooltip title="Delete this course">
-                      <IconButton size="small"
-                                  onClick={(e) => { e.stopPropagation(); setToDelete(c); }}>
-                        <DeleteOutlineIcon fontSize="small" sx={{ color: tokens.rejected }} />
-                      </IconButton>
-                    </Tooltip>
+                    {mayDeleteRow(c) && (
+                      <Tooltip title="Delete this course">
+                        <IconButton size="small"
+                                    onClick={(e) => { e.stopPropagation(); setToDelete(c); }}>
+                          <DeleteOutlineIcon fontSize="small" sx={{ color: tokens.rejected }} />
+                        </IconButton>
+                      </Tooltip>
+                    )}
                   </TableCell>
                 )}
               </TableRow>
@@ -159,7 +181,9 @@ export function CoursesTab({ createOpen, onCloseCreate }) {
                 <TableCell colSpan={colCount} align="center" sx={{ py: 5, color: tokens.muted }}>
                   {search
                     ? `No courses match “${search}”.`
-                    : 'No courses yet — create the first one to start the training catalogue.'}
+                    : scope?.platform
+                      ? 'No AMLDOCK courses yet — create one and everyone who takes training gets it.'
+                      : 'No courses yet — create the first one to start the training catalogue.'}
                 </TableCell>
               </TableRow>
             )}
@@ -167,14 +191,19 @@ export function CoursesTab({ createOpen, onCloseCreate }) {
         </Table>
       </TableContainer>
 
-      <CourseDialog mode="create" open={createOpen} onClose={onCloseCreate} />
-      <CourseDialog mode="edit" target={liveRow(editTarget)} onClose={() => setEditTarget(null)} />
+      <CourseDialog mode="create" open={createOpen} onClose={onCloseCreate} scope={scope} />
+      <CourseDialog mode="edit" target={liveRow(editTarget)} onClose={() => setEditTarget(null)} scope={scope} />
 
       {/* Read-only view of everything the course holds. */}
       <Dialog open={Boolean(detail)} onClose={() => setDetail(null)} maxWidth="md" fullWidth>
         {detailRow && (
           <>
-            <DialogTitle sx={{ pb: 1 }}>{detailRow.name}</DialogTitle>
+            <DialogTitle sx={{ pb: 1 }}>
+              <Stack direction="row" spacing={1} alignItems="center">
+                <span>{detailRow.name}</span>
+                {detailRow.platform && !scope?.platform && <AmldockTag />}
+              </Stack>
+            </DialogTitle>
             <DialogContent>
               <Stack spacing={3} sx={{ mt: 1 }}>
                 <Typography sx={{ fontSize: '0.8rem', color: tokens.muted }}>
@@ -218,6 +247,13 @@ export function CoursesTab({ createOpen, onCloseCreate }) {
                 </DetailSection>
 
                 <DetailSection label={`Questionnaire — ${detailRow.questions?.length ?? 0} question${detailRow.questions?.length === 1 ? '' : 's'}`}>
+                  {/* An AMLDOCK course is sat by this entity's managers too, so its key stays
+                      with AMLDOCK (the server sends none). */}
+                  {detailRow.platform && !isRoot && (detailRow.questions ?? []).length > 0 && (
+                    <Typography sx={{ fontSize: '0.75rem', color: tokens.muted, mb: 1 }}>
+                      The answers to an AMLDOCK course are kept by AMLDOCK.
+                    </Typography>
+                  )}
                   {(detailRow.questions ?? []).length === 0
                     ? <Muted>Material only — no questions.</Muted>
                     : (
@@ -253,9 +289,15 @@ export function CoursesTab({ createOpen, onCloseCreate }) {
                 </DetailSection>
 
                 <DetailSection label={`Assigned — ${detailRow.completedCount} of ${detailRow.assignedCount} completed`}>
+                  {/* AMLDOCK's own register lists everyone on the platform — behind a click. */}
+                  {scope?.platform && !showPeople && (detailRow.assignees ?? []).length > 0 && (
+                    <Button size="small" onClick={() => setShowPeople(true)}>
+                      Show all {detailRow.assignees.length} people
+                    </Button>
+                  )}
                   {(detailRow.assignees ?? []).length === 0
                     ? <Muted>Nobody is assigned to this course yet.</Muted>
-                    : (
+                    : (scope?.platform && !showPeople) ? null : (
                       <Stack spacing={1}>
                         {detailRow.assignees.map((a) => (
                           <Stack key={a.userId} direction="row" spacing={1.25} alignItems="center">

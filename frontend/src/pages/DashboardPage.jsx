@@ -16,6 +16,11 @@ import { useDashboardScope } from '../dashboard/DashboardScope.jsx';
 import { greeting } from './dashboard/greeting.js';
 import { hasUserGuide } from '../features/guide/roleGuide.js';
 import { tokens, fonts } from '../theme/theme.js';
+import PublicRoundedIcon from '@mui/icons-material/PublicRounded';
+import { PLATFORM_CONSOLE_PATH } from '../platform/paths.js';
+
+// ROOT's way into the platform console, which opens in its own tab with no firm or branch in scope.
+const CONSOLE_TILE = { slug: 'platform-console', title: 'Platform console', icon: <PublicRoundedIcon />, items: [] };
 
 // Widest a tile gets, and the page's measure with it — three of these across is the widest the
 // grid ever gets, so the greeting and the grid share one left edge at every width above a phone.
@@ -71,7 +76,8 @@ export function DashboardPage() {
   };
 
   const groups = visibleGroupsFor(user?.role);
-  const cols = Math.min(groups.length, COLS);
+  const isRoot = user?.role === 'ROOT';
+  const cols = Math.min(groups.length + (isRoot ? 1 : 0), COLS);
 
   // Which tile is open, and the tile element it was opened from — the panel scales out of that
   // rect, so the movement says where it came from.
@@ -182,6 +188,15 @@ export function DashboardPage() {
             onOpen={openSection}
           />
         ))}
+        {isRoot && (
+          <SectionTile
+            group={CONSOLE_TILE}
+            index={groups.length}
+            subtitle="AMLDOCK-wide · opens in a new tab"
+            newTab
+            onOpen={() => window.open(PLATFORM_CONSOLE_PATH, '_blank', 'noopener')}
+          />
+        )}
       </Box>
 
       <SectionOverlay

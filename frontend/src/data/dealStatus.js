@@ -4,22 +4,23 @@
 // (backend/src/main/java/nz/amldock/deal/). The server is authoritative and rejects anything
 // these predicates let through — they exist only to decide which buttons render.
 //
-//                 ┌──────────reopen──────────┐
-//                 ▼                          │
-//   NEW ──submit──▶ REVIEW ──verify──▶ VERIFIED ──close──▶ CLOSED
-//                                          ▲                │
-//                                          └─────unclose────┘
-//    ▲                │
-//    │                └──hold──▶ ON_HOLD
-//    └──────revert────┴──────────────┘
+//   submit   NEW                        → REVIEW     (the agent's "this is ready")
+//   hold     NEW, REVIEW                → ON_HOLD
+//   resume   ON_HOLD                    → REVIEW
+//   verify   NEW, REVIEW                → VERIFIED
+//   revert   REVIEW, ON_HOLD, VERIFIED  → NEW
+//   reopen   VERIFIED                   → REVIEW
+//   close    VERIFIED                   → CLOSED
+//   unclose  CLOSED                     → VERIFIED
 //
-// There is no staging status between the broker and compliance: submitting hands the deal
-// straight to review. There is no rejected state either — a deal that cannot pass sits in
-// ON_HOLD, or goes back to NEW for the broker to fix. ON_HOLD's only exit is back to NEW.
+// NEW and REVIEW are the same state as far as anyone's rights go: both are open for editing, both
+// can be put on hold, and both can be verified directly. REVIEW survives as the agent's marker
+// that the file is ready, not as a lock. There is no rejected state — a deal that cannot pass sits
+// in ON_HOLD, or goes back to NEW.
 //
-// Reopening is the newest edge and the only one that runs backwards from a sign-off. It is safe
-// because verifying writes a *version* first: what was signed off is a copy, so the live deal can
-// move without rewriting it. See DealVersion on the backend.
+// Two edges run backwards from a sign-off, reopen and revert. Both are safe because verifying
+// writes a *version* first: what was signed off is a copy, so the live deal can move without
+// rewriting it. See DealVersion on the backend.
 
 import { tokens } from '../theme/theme.js';
 import { isDealAuthor } from '../auth/roles.js';
@@ -58,38 +59,31 @@ export const dealStatusDot = (s) => (s === 'ALL' ? tokens.muted : DEAL_STATUS_ME
 
 /* ---------- lifecycle predicates ---------- */
 
-/** Content may only be changed while the deal is NEW. */
-export const isEditable = (s) => s === 'NEW';
+/** A deal nobody has signed off: still open to changes. Mirrors DealLifecycleService.OPEN_STATUSES. */
+export const OPEN_STATUSES = ['NEW', 'REVIEW', 'ON_HOLD'];
+export const isOpen = (s) => OPEN_STATUSES.includes(s);
+
+/** The agent's unfinished draft — the one status whose author is sent to the form to finish it. */
+export const isDraft = (s) => s === 'NEW';
+
+// The roles that change deals at all: the agents and the deciders. Mirrors
+// DealLifecycleService.writesDeals.
+const DEAL_WRITERS = [
+  'AGENT', 'AGENT_PA', 'ADMIN', 'SALES_MANAGER', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER',
+];
 
 /**
  * Whether this role may change a deal's content in this status.
  *
- * Mirrors `DealLifecycleService.canEditContent`. The broker who authored it edits while it
- * is still theirs (NEW); a firm-level reviewer edits throughout the states where the deal
- * sits with compliance, because that is when they are working on it. VERIFIED and CLOSED
- * carry a sign-off and are closed to both — revert or override first.
+ * Mirrors `DealLifecycleService.canEditContent`: one open window for every role that writes deals
+ * — the agent works their deal until it is verified, and the deciders do the same. VERIFIED and
+ * CLOSED carry a sign-off and are closed to everyone — reopen or revert first. *Whose* deal it is
+ * to change is a separate question (the author or added agent, or a decider of its scope).
  */
-const REVIEWER_EDITABLE = ['NEW', 'REVIEW', 'ON_HOLD'];
+export const canEditContent = (status, role) => DEAL_WRITERS.includes(role) && isOpen(status);
 
-export const canEditContent = (status, role) =>
-  (role === 'AML_COMPLIANCE_OFFICER' || role === 'AML_SUPPORT_OFFICER' || role === 'SENIOR_MANAGER')
-    ? REVIEWER_EDITABLE.includes(status)
-    : isEditable(status);
-
-/**
- * Whether this role may add documents to a deal in this status.
- *
- * Mirrors `DealLifecycleService.canUploadDocuments`. Wider than canEditContent: the broker adds
- * evidence while the deal is NEW; branch staff (admin, sales manager) and firm-level reviewers add
- * it through NEW, REVIEW and ON_HOLD. Nobody adds to a VERIFIED or CLOSED deal.
- */
-export const canUploadDocuments = (status, role) => {
-  if (role === 'AGENT' || role === 'AGENT_PA') return isEditable(status);
-  if (['ADMIN', 'SALES_MANAGER', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER', 'SENIOR_MANAGER'].includes(role)) {
-    return REVIEWER_EDITABLE.includes(status);
-  }
-  return false;
-};
+/** Whether this role may add documents to a deal in this status: the same window as editing. */
+export const canUploadDocuments = (status, role) => canEditContent(status, role);
 
 /**
  * The client's side of a deal — the one its compliance checks are about: the vendor's on a sale,
@@ -136,11 +130,12 @@ export const isCounterpartyOpen = (status, propertySold) =>
 export const STATUS_TRANSITIONS = [
   { to: 'REVIEW', from: ['NEW'], action: 'submit', noteRequired: false },
   // A note is optional when verifying: the readiness check covers what it used to vouch for.
-  { to: 'VERIFIED', from: ['REVIEW'], action: 'verify', noteRequired: false, noteOptional: true },
-  { to: 'ON_HOLD', from: ['REVIEW'], action: 'hold', noteRequired: true },
-  // Compliance picks a parked deal back up without sending it to the broker.
+  { to: 'VERIFIED', from: ['NEW', 'REVIEW'], action: 'verify', noteRequired: false, noteOptional: true },
+  { to: 'ON_HOLD', from: ['NEW', 'REVIEW'], action: 'hold', noteRequired: true },
+  // The deciders pick a parked deal back up without sending it back to NEW.
   { to: 'REVIEW', from: ['ON_HOLD'], action: 'resume', noteRequired: true },
-  { to: 'NEW', from: ['REVIEW', 'ON_HOLD'], action: 'revert', noteRequired: true },
+  // From VERIFIED it takes the sign-off back, like reopen; the signed-off version is kept.
+  { to: 'NEW', from: ['REVIEW', 'ON_HOLD', 'VERIFIED'], action: 'revert', noteRequired: true },
   { to: 'REVIEW', from: ['VERIFIED'], action: 'reopen', noteRequired: true },
   { to: 'CLOSED', from: ['VERIFIED'], action: 'close', noteRequired: false },
   {
@@ -188,4 +183,4 @@ export const isOpenForReview = (s) => s === 'REVIEW' || s === 'ON_HOLD';
  * it opened the form. One predicate, so they cannot drift again.
  */
 export const opensDealForm = (deal, user) =>
-  isEditable(deal.status) && isDealAuthor(user?.role) && user?.userId === deal.createdByUserId;
+  isDraft(deal.status) && isDealAuthor(user?.role) && user?.userId === deal.createdByUserId;

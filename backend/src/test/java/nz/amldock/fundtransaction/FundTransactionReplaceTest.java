@@ -37,12 +37,17 @@ import static org.mockito.Mockito.when;
  * F3: asking for a new upload URL used to delete the entry's confirmed evidence for anyone in the
  * firm, FINANCE included, with no audit row. Replacing an ACTIVE attachment now needs the same
  * right as deleting it, and is audited.
+ *
+ * <p>Since the role redesign FINANCE holds that right for its own branch's entries: keeping the
+ * register is its job. Not for a firm-wide entry, and not for another branch's.
  */
 @ExtendWith(MockitoExtension.class)
 class FundTransactionReplaceTest {
 
     static final Long ENTRY_ID = 9L;
     static final Long FIRM = 1L;
+    static final Long BRANCH = 10L;
+    static final Long OTHER_BRANCH = 11L;
     static final String OLD_KEY = "fund-transactions/firms/1/9/old-statement.pdf";
 
     @Mock InternationalFundTransactionRepository transactions;
@@ -69,9 +74,9 @@ class FundTransactionReplaceTest {
     }
 
     @Test
-    void financeCannotReplaceAConfirmedDocument() {
+    void financeCannotReplaceTheConfirmedDocumentOfAFirmWideEntry() {
         entry(DocumentStatus.ACTIVE, OLD_KEY);
-        signedInAs(Role.FINANCE);
+        signedInAs(Role.FINANCE, BRANCH);
 
         assertThatThrownBy(() -> service.presignUpload(ENTRY_ID, req))
                 .isInstanceOf(ForbiddenException.class)
@@ -97,9 +102,21 @@ class FundTransactionReplaceTest {
     }
 
     @Test
+    void financeMayReplaceTheConfirmedDocumentOfItsOwnBranchsEntry() {
+        entry(DocumentStatus.ACTIVE, OLD_KEY, BRANCH);
+        signedInAs(Role.FINANCE, BRANCH);
+        when(storage.presignIncomingUpload(anyString(), anyString(), any())).thenReturn("https://s3/put");
+
+        service.presignUpload(ENTRY_ID, req);
+
+        verify(audit).record(eq(AuditAction.DOCUMENT_DELETED), any(), eq(ENTRY_ID), any());
+        verify(storage).delete(OLD_KEY);
+    }
+
+    @Test
     void financeMayRestartAnUnconfirmedUpload() {
         entry(DocumentStatus.PENDING, OLD_KEY);
-        signedInAs(Role.FINANCE);
+        signedInAs(Role.FINANCE, BRANCH);
         when(storage.presignIncomingUpload(anyString(), anyString(), any())).thenReturn("https://s3/put");
 
         service.presignUpload(ENTRY_ID, req);
@@ -111,17 +128,65 @@ class FundTransactionReplaceTest {
     @Test
     void financeMayAttachTheFirstDocument() {
         entry(null, null);
-        signedInAs(Role.FINANCE);
+        signedInAs(Role.FINANCE, BRANCH);
         when(storage.presignIncomingUpload(anyString(), anyString(), any())).thenReturn("https://s3/put");
 
         assertThat(service.presignUpload(ENTRY_ID, req)).isNotNull();
         verify(storage, never()).delete(any());
     }
 
+    /* ---------- deleting an entry ---------- */
+
+    @Test
+    void financeDeletesAnEntryOfItsOwnBranch() {
+        entry(DocumentStatus.ACTIVE, OLD_KEY, BRANCH);
+        signedInAs(Role.FINANCE, BRANCH);
+
+        service.delete(ENTRY_ID);
+
+        verify(transactions).delete(entry);
+        verify(storage).delete(OLD_KEY);
+        verify(audit).record(eq(AuditAction.FUND_TRANSACTION_DELETED), any(), eq(ENTRY_ID), any());
+    }
+
+    @Test
+    void financeCannotDeleteAnotherBranchsEntry() {
+        entry(DocumentStatus.ACTIVE, OLD_KEY, OTHER_BRANCH);
+        signedInAs(Role.FINANCE, BRANCH);
+
+        assertThatThrownBy(() -> service.delete(ENTRY_ID)).isInstanceOf(ForbiddenException.class);
+        verify(transactions, never()).delete(any());
+    }
+
+    @Test
+    void financeCannotDeleteAFirmWideEntry() {
+        entry(DocumentStatus.ACTIVE, OLD_KEY);
+        signedInAs(Role.FINANCE, BRANCH);
+
+        assertThatThrownBy(() -> service.delete(ENTRY_ID))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessageContaining("own branch's entries");
+        verify(transactions, never()).delete(any());
+    }
+
+    @Test
+    void anAuditorCannotDeleteAnEntry() {
+        entry(DocumentStatus.ACTIVE, OLD_KEY, BRANCH);
+        signedInAs(Role.AUDIT, BRANCH);
+
+        assertThatThrownBy(() -> service.delete(ENTRY_ID)).isInstanceOf(ForbiddenException.class);
+        verify(transactions, never()).delete(any());
+    }
+
     private void entry(DocumentStatus status, String s3Key) {
+        entry(status, s3Key, null);
+    }
+
+    private void entry(DocumentStatus status, String s3Key, Long branchId) {
         entry = new InternationalFundTransaction();
         ReflectionTestUtils.setField(entry, "id", ENTRY_ID);
         entry.setRealEstateFirmId(FIRM);
+        entry.setFirmBranchId(branchId);
         entry.setDocumentStatus(status);
         entry.setS3Key(s3Key);
         entry.setOriginalFilename(s3Key == null ? null : "old-statement.pdf");
@@ -130,9 +195,13 @@ class FundTransactionReplaceTest {
     }
 
     private static void signedInAs(Role role) {
+        signedInAs(role, null);
+    }
+
+    private static void signedInAs(Role role, Long branchId) {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(
-                        new UserPrincipal(7L, "someone@firm.nz", null, role, FIRM, null, true),
+                        new UserPrincipal(7L, "someone@firm.nz", null, role, FIRM, branchId, true),
                         null, List.of()));
     }
 }

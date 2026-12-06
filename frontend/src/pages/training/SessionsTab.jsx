@@ -15,8 +15,9 @@ import {
 import { SessionDialog } from './SessionDialog.jsx';
 import { CompletionProgress } from '../../components/CompletionProgress.jsx';
 import { SearchField, matchesSearch } from '../../components/SearchField.jsx';
-import { useDashboardScope } from '../../dashboard/DashboardScope.jsx';
 import { useToast } from '../../components/ToastProvider.jsx';
+import { AmldockTag } from '../../components/AmldockTag.jsx';
+import { scopeKey, scopeParams } from './trainingScope.js';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { canDelete, canManageTraining, roleLabel } from '../../auth/roles.js';
 import { tokens, fonts } from '../../theme/theme.js';
@@ -31,26 +32,37 @@ const isOverdue = (session) =>
   && session.completedCount < session.assignedCount
   && new Date(session.sessionDate) < new Date(new Date().toDateString());
 
-/** AML Training › Sessions — the branch's training schedule and who has completed what. */
-export function SessionsTab({ createOpen, onCloseCreate }) {
+/**
+ * AML Training › Sessions — a register's training schedule and who has completed what.
+ *
+ * `scope` is the register (see trainingScope.js): a branch of an entity, or AMLDOCK's own in the
+ * platform console. An entity's register lists AMLDOCK sessions too, tagged, with only its own
+ * people on the roster; only the platform administrator edits or deletes them, while the
+ * entity's managers still record their people's attendance.
+ */
+export function SessionsTab({ createOpen, onCloseCreate, scope }) {
   const qc = useQueryClient();
   const { showToast } = useToast();
   const { user } = useAuth();
-  const { firm, branch } = useDashboardScope();
   const [editTarget, setEditTarget] = useState(null);
   const [toDelete, setToDelete] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [showPeople, setShowPeople] = useState(false);
   const [search, setSearch] = useState('');
 
   // The route already restricts this page to training managers, but gate the row controls on
   // the role too so the table stays correct wherever it gets mounted.
   const mayManage = canManageTraining(user?.role);
   const mayDelete = canDelete(user?.role);
+  const isRoot = user?.role === 'ROOT';
+  // AMLDOCK training is the platform's to change, wherever it is listed.
+  const mayEditRow = (s) => mayManage && (!s.platform || isRoot);
+  const mayDeleteRow = (s) => mayDelete && (!s.platform || isRoot);
   const colCount = 6 + (mayManage ? 1 : 0) + (mayDelete ? 1 : 0);
 
   const sessionsQ = useQuery({
-    queryKey: ['trainingSessions', firm?.id ?? null, branch?.id ?? null],
-    queryFn: () => listTrainingSessions({ firmId: firm?.id, branchId: branch?.id }),
+    queryKey: ['trainingSessions', ...scopeKey(scope)],
+    queryFn: () => listTrainingSessions(scopeParams(scope)),
   });
   const all = sessionsQ.data ?? [];
   const rows = useMemo(
@@ -111,8 +123,14 @@ export function SessionsTab({ createOpen, onCloseCreate }) {
           </TableHead>
           <TableBody>
             {rows.map((s) => (
-              <TableRow key={s.id} hover onClick={() => setDetail(s)} sx={{ cursor: 'pointer' }}>
-                <TableCell sx={{ color: tokens.ink, fontWeight: 600 }}>{s.name}</TableCell>
+              <TableRow key={s.id} hover onClick={() => { setDetail(s); setShowPeople(false); }}
+                        sx={{ cursor: 'pointer' }}>
+                <TableCell sx={{ color: tokens.ink, fontWeight: 600 }}>
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <span>{s.name}</span>
+                    {s.platform && !scope?.platform && <AmldockTag />}
+                  </Stack>
+                </TableCell>
                 <TableCell sx={{ color: tokens.ink }}>{s.providerName || '—'}</TableCell>
                 <TableCell sx={{ color: tokens.ink }}>{s.location}</TableCell>
                 <TableCell sx={{ whiteSpace: 'nowrap' }}>
@@ -136,26 +154,30 @@ export function SessionsTab({ createOpen, onCloseCreate }) {
                 </TableCell>
                 {mayManage && (
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap', width: 56 }}>
-                    <Tooltip title="Edit this session">
-                      <IconButton
-                        size="small"
-                        onClick={(e) => { e.stopPropagation(); setEditTarget(s); }}
-                      >
-                        <EditOutlinedIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
+                    {mayEditRow(s) && (
+                      <Tooltip title="Edit this session">
+                        <IconButton
+                          size="small"
+                          onClick={(e) => { e.stopPropagation(); setEditTarget(s); }}
+                        >
+                          <EditOutlinedIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    )}
                   </TableCell>
                 )}
                 {mayDelete && (
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap', width: 56 }}>
-                    <Tooltip title="Delete this session">
-                      <IconButton
-                        size="small"
-                        onClick={(e) => { e.stopPropagation(); setToDelete(s); }}
-                      >
-                        <DeleteOutlineIcon fontSize="small" sx={{ color: tokens.rejected }} />
-                      </IconButton>
-                    </Tooltip>
+                    {mayDeleteRow(s) && (
+                      <Tooltip title="Delete this session">
+                        <IconButton
+                          size="small"
+                          onClick={(e) => { e.stopPropagation(); setToDelete(s); }}
+                        >
+                          <DeleteOutlineIcon fontSize="small" sx={{ color: tokens.rejected }} />
+                        </IconButton>
+                      </Tooltip>
+                    )}
                   </TableCell>
                 )}
               </TableRow>
@@ -165,7 +187,9 @@ export function SessionsTab({ createOpen, onCloseCreate }) {
                 <TableCell colSpan={colCount} align="center" sx={{ py: 5, color: tokens.muted }}>
                   {search
                     ? `No sessions match “${search}”.`
-                    : 'No sessions yet — create the first one to start the training record.'}
+                    : scope?.platform
+                      ? 'No AMLDOCK sessions yet — create one and everyone who takes training gets it.'
+                      : 'No sessions yet — create the first one to start the training record.'}
                 </TableCell>
               </TableRow>
             )}
@@ -173,14 +197,19 @@ export function SessionsTab({ createOpen, onCloseCreate }) {
         </Table>
       </TableContainer>
 
-      <SessionDialog mode="create" open={createOpen} onClose={onCloseCreate} />
-      <SessionDialog mode="edit" target={editTarget} onClose={() => setEditTarget(null)} />
+      <SessionDialog mode="create" open={createOpen} onClose={onCloseCreate} scope={scope} />
+      <SessionDialog mode="edit" target={editTarget} onClose={() => setEditTarget(null)} scope={scope} />
 
       {/* Roster — who is assigned and who has completed. */}
       <Dialog open={Boolean(detail)} onClose={() => setDetail(null)} maxWidth="sm" fullWidth>
         {detail && (
           <>
-            <DialogTitle sx={{ pb: 1 }}>{detail.name}</DialogTitle>
+            <DialogTitle sx={{ pb: 1 }}>
+              <Stack direction="row" spacing={1} alignItems="center">
+                <span>{detail.name}</span>
+                {detail.platform && !scope?.platform && <AmldockTag />}
+              </Stack>
+            </DialogTitle>
             <DialogContent>
               <Stack spacing={2.5} sx={{ mt: 1 }}>
                 <Typography sx={{ fontSize: '0.8rem', color: tokens.muted }}>
@@ -215,12 +244,19 @@ export function SessionsTab({ createOpen, onCloseCreate }) {
                   </Typography>
                   {mayManage && (
                     <Typography sx={{ fontSize: '0.75rem', color: tokens.muted, mb: 1 }}>
-                      Tick someone off once they&apos;ve attended. Staff can see their own status
-                      but can&apos;t set it.
+                      {detail.platform && !scope?.platform
+                        ? 'An AMLDOCK session: tick off your own people once they\'ve attended. Staff can see their own status but can\'t set it.'
+                        : 'Tick someone off once they\'ve attended. Staff can see their own status but can\'t set it.'}
                     </Typography>
                   )}
+                  {/* AMLDOCK's own register lists everyone on the platform — behind a click. */}
+                  {scope?.platform && !showPeople && detail.attendees.length > 0 && (
+                    <Button size="small" onClick={() => setShowPeople(true)}>
+                      Show all {detail.attendees.length} people
+                    </Button>
+                  )}
                   <Stack spacing={1}>
-                    {detail.attendees.map((a) => {
+                    {(scope?.platform && !showPeople ? [] : detail.attendees).map((a) => {
                       const done = Boolean(a.completedAt);
                       const icon = done
                         ? <CheckCircleIcon sx={{ fontSize: 18, color: tokens.approved }} />

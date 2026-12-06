@@ -3,6 +3,7 @@ package nz.amldock.deal;
 import nz.amldock.firm.ScopeStatusGuard;
 import nz.amldock.beneficialowner.BeneficialOwnerService;
 import nz.amldock.client.ClientRepository;
+import nz.amldock.common.exception.BadRequestException;
 import nz.amldock.common.exception.ForbiddenException;
 import nz.amldock.deal.access.DealUserRepository;
 import nz.amldock.dealnote.DealNoteRepository;
@@ -43,8 +44,9 @@ import static org.mockito.Mockito.verify;
  * until now the rule behind it had no test at all. It is also now reachable in two clicks from
  * the register, which is the reason to pin it.
  *
- * <p>Three shapes of deleter: ROOT anywhere; the two firm-level deciders within their own firm;
- * and the broker who filed it, only while it is still theirs to finish.
+ * <p>Four shapes of deleter: ROOT anywhere; level 1 (compliance officers, senior managers) within
+ * their own firm; level 2 (branch admins, sales managers) within their own branch; and the agent
+ * who filed it, while it is NEW or in review.
  */
 @ExtendWith(MockitoExtension.class)
 class DealDeleteAuthorizationTest {
@@ -67,8 +69,9 @@ class DealDeleteAuthorizationTest {
 
     DealService service;
 
-    /** Branch 10 belongs to firm 1; branch 20 belongs to firm 2. */
+    /** Branches 10 and 11 belong to firm 1; branch 20 belongs to firm 2. */
     private static final Long OWN_BRANCH = 10L;
+    private static final Long SIBLING_BRANCH = 11L;
     private static final Long OTHER_FIRM_BRANCH = 20L;
     private static final Long AUTHOR_ID = 7L;
 
@@ -83,6 +86,7 @@ class DealDeleteAuthorizationTest {
                 org.mockito.Mockito.mock(nz.amldock.document.storage.StoredFileReaper.class));
 
         lenient().when(branches.findById(OWN_BRANCH)).thenReturn(Optional.of(branch(OWN_BRANCH, 1L)));
+        lenient().when(branches.findById(SIBLING_BRANCH)).thenReturn(Optional.of(branch(SIBLING_BRANCH, 1L)));
         lenient().when(branches.findById(OTHER_FIRM_BRANCH))
                 .thenReturn(Optional.of(branch(OTHER_FIRM_BRANCH, 2L)));
     }
@@ -155,14 +159,30 @@ class DealDeleteAuthorizationTest {
         verify(deals).delete(d);
     }
 
+    /** NEW and REVIEW are the same as far as anyone's rights go, deleting included. */
     @Test
-    void theAuthorCannotDeleteItOnceItHasBeenHandedOver() {
-        dealIn(OWN_BRANCH, DealStatus.REVIEW, AUTHOR_ID);
-        signedInAs(Role.AGENT, 1L, OWN_BRANCH, AUTHOR_ID);
+    void theAuthorMayStillDeleteTheirDealWhileItIsInReview() {
+        Deal d = dealIn(OWN_BRANCH, DealStatus.REVIEW, AUTHOR_ID);
+        signedInAs(Role.AGENT_PA, 1L, OWN_BRANCH, AUTHOR_ID);
 
-        // Submitting is the handover. After it the deal is compliance's to judge, and a broker
-        // who could still delete it could withdraw a file already under review.
-        assertThatThrownBy(() -> service.delete(1L)).isInstanceOf(ForbiddenException.class);
+        assertThatCode(() -> service.delete(1L)).doesNotThrowAnyException();
+        verify(deals).delete(d);
+    }
+
+    /**
+     * On hold, the deciders have parked it: a deal they are holding must not disappear from under
+     * them. Verified or closed, it carries a sign-off.
+     */
+    @Test
+    void theAuthorCannotDeleteADealOnHoldOrSignedOff() {
+        for (DealStatus s : java.util.EnumSet.of(DealStatus.ON_HOLD, DealStatus.VERIFIED, DealStatus.CLOSED)) {
+            dealIn(OWN_BRANCH, s, AUTHOR_ID);
+            signedInAs(Role.AGENT, 1L, OWN_BRANCH, AUTHOR_ID);
+
+            assertThatThrownBy(() -> service.delete(1L)).as("author deleting a %s deal", s)
+                    .isInstanceOf(BadRequestException.class)
+                    .hasMessageContaining("can no longer be deleted by its agent");
+        }
         verify(deals, never()).delete(any());
     }
 
@@ -185,22 +205,47 @@ class DealDeleteAuthorizationTest {
         verify(deals, never()).delete(any());
     }
 
+    /* ---------- level 2 ---------- */
+
+    /** Branch admin and sales manager alike: any deal of their own branch, whatever its status. */
+    @Test
+    void aBranchManagerDeletesAnyDealOfTheirOwnBranch() {
+        for (Role role : java.util.EnumSet.of(Role.SALES_MANAGER, Role.ADMIN)) {
+            Deal d = dealIn(OWN_BRANCH, DealStatus.VERIFIED, AUTHOR_ID);
+            signedInAs(role, 1L, OWN_BRANCH, 50L);
+
+            assertThatCode(() -> service.delete(1L)).as(role.name()).doesNotThrowAnyException();
+            verify(deals, org.mockito.Mockito.atLeastOnce()).delete(d);
+        }
+    }
+
+    @Test
+    void aBranchManagerIsRefusedAnotherBranchsDeal() {
+        dealIn(SIBLING_BRANCH, DealStatus.NEW, AUTHOR_ID);
+        signedInAs(Role.SALES_MANAGER, 1L, OWN_BRANCH, 50L);
+
+        assertThatThrownBy(() -> service.delete(1L))
+                .isInstanceOf(ForbiddenException.class)
+                .hasMessageContaining("within your own branch");
+        verify(deals, never()).delete(any());
+    }
+
     /* ---------- everybody else ---------- */
 
     @Test
     void aReadOnlyAuditorIsRefused() {
         dealIn(OWN_BRANCH, DealStatus.NEW, AUTHOR_ID);
-        signedInAs(Role.AUDIT, 1L, null, 60L);
+        signedInAs(Role.AUDIT, 1L, OWN_BRANCH, 60L);
 
         assertThatThrownBy(() -> service.delete(1L))
                 .isInstanceOf(ForbiddenException.class)
-                .hasMessageContaining("may delete a deal");
+                .hasMessageContaining("may delete it");
     }
 
     @Test
-    void aSalesManagerIsRefused() {
+    void financeIsRefused() {
         dealIn(OWN_BRANCH, DealStatus.NEW, AUTHOR_ID);
-        signedInAs(Role.SALES_MANAGER, 1L, OWN_BRANCH, 50L);
+        signedInAs(Role.FINANCE, 1L, OWN_BRANCH, 61L);
 
         assertThatThrownBy(() -> service.delete(1L)).isInstanceOf(ForbiddenException.class);
     }
