@@ -175,7 +175,7 @@ export function UsersTab({ scope }) {
 
       <UserTrainingDetailDialog
         record={detail}
-        branchName={branch?.name}
+        branchName={scope?.branchName}
         onClose={() => setDetail(null)}
       />
     </Stack>
