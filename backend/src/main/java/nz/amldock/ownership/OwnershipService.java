@@ -1324,8 +1324,8 @@ public class OwnershipService {
 
     /**
      * The gate for every change to a structure: the same rule as editing the deal itself, so a
-     * VERIFIED or CLOSED deal's owners cannot move under its sign-off without a revert or
-     * override on the record (C-15). Read scope alone used to be enough.
+     * VERIFIED or CLOSED deal's owners cannot move under its sign-off without a reopen or
+     * revert on the record (C-15). Read scope alone used to be enough.
      *
      * <p>ROOT keeps read scope, as in {@code DocumentService.delete}: it belongs to no firm, so the
      * firm check inside assertEditable could never pass. It reaches only the two delete endpoints.

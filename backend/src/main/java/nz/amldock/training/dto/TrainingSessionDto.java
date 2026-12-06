@@ -11,7 +11,11 @@ import java.util.List;
  *
  * {@code attendees} is the full roster for training managers; for a staff member it holds only
  * their own row, so the register never leaks who else was assigned. {@code assignedCount} and
- * {@code completedCount} are always the true totals so the progress figure stays honest.
+ * {@code completedCount} are always the true totals so the progress figure stays honest — within
+ * what the viewer may see: on AMLDOCK training an entity sees its own people's figures.
+ *
+ * <p>{@code platform} marks AMLDOCK training: set by the platform for every reporting entity,
+ * tagged as such in the UI, and changed only by the platform administrator.
  */
 public record TrainingSessionDto(
         Long id,
@@ -32,7 +36,8 @@ public record TrainingSessionDto(
         int assignedCount,
         int completedCount,
         boolean assignedToMe,
-        Instant myCompletedAt
+        Instant myCompletedAt,
+        boolean platform
 ) {
     public static TrainingSessionDto from(TrainingSession s,
                                           String providerName,
@@ -49,6 +54,7 @@ public record TrainingSessionDto(
                 s.getTotalMinutes(),
                 s.getRealEstateFirmId(), s.getFirmBranchId(), branchName,
                 createdByEmail, s.getCreatedAt(),
-                attendees, assignedCount, completedCount, assignedToMe, myCompletedAt);
+                attendees, assignedCount, completedCount, assignedToMe, myCompletedAt,
+                s.getRealEstateFirmId() == null);
     }
 }

@@ -270,8 +270,27 @@ class ManagementReportQuery {
         if (w.from() != null) params.addValue("fromDate", w.from());
         if (scope.branchIds() != null) params.addValue("branches", scope.branchIds());
 
-        String courseScope = " c.real_estate_firm_id = :firm" + (scope.branchIds() != null ? " AND c.firm_branch_id IN (:branches)" : "");
-        String sessionScope = " s.real_estate_firm_id = :firm" + (scope.branchIds() != null ? " AND s.firm_branch_id IN (:branches)" : "");
+        // The firm's own training, plus AMLDOCK training (no firm) — which is everyone's, so it
+        // counts here only for the people holding a seat in this firm, at a reported branch when
+        // the report is narrowed to branches.
+        String seatHere = scope.branchIds() != null
+                ? "fm.real_estate_firm_id = :firm AND fm.firm_branch_id IN (:branches)"
+                : "fm.real_estate_firm_id = :firm";
+        String courseScope = " (c.real_estate_firm_id = :firm"
+                + (scope.branchIds() != null ? " AND c.firm_branch_id IN (:branches)" : "")
+                + " OR (c.real_estate_firm_id IS NULL AND EXISTS (SELECT 1 FROM firm_membership fm"
+                + "      WHERE fm.app_user_id = a.user_id AND " + seatHere + ")))";
+        String sessionScope = " (s.real_estate_firm_id = :firm"
+                + (scope.branchIds() != null ? " AND s.firm_branch_id IN (:branches)" : "")
+                + " OR (s.real_estate_firm_id IS NULL AND EXISTS (SELECT 1 FROM firm_membership fm"
+                + "      WHERE fm.app_user_id = t.user_id AND " + seatHere + ")))";
+        // Sessions held, for the summary: an AMLDOCK session counts when any of its attendees has
+        // a seat here — it was held for them too.
+        String heldScope = " (s.real_estate_firm_id = :firm"
+                + (scope.branchIds() != null ? " AND s.firm_branch_id IN (:branches)" : "")
+                + " OR (s.real_estate_firm_id IS NULL AND EXISTS (SELECT 1 FROM training_session_attendee t"
+                + "      JOIN firm_membership fm ON fm.app_user_id = t.user_id"
+                + "      WHERE t.training_session_id = s.id AND " + seatHere + ")))";
         String sessionInWindow = "(s.session_date <= :toDate" + (w.from() != null ? " AND s.session_date >= :fromDate" : "") + ")";
 
         String sql = "WITH courses AS ("
@@ -337,7 +356,7 @@ class ManagementReportQuery {
         });
 
         Long held = jdbc.queryForObject(
-                "SELECT count(*) FROM training_session s WHERE" + sessionScope + " AND " + sessionInWindow,
+                "SELECT count(*) FROM training_session s WHERE" + heldScope + " AND " + sessionInWindow,
                 params, Long.class);
 
         TrainingReportDto.Summary summary = new TrainingReportDto.Summary(

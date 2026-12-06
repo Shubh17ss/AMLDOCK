@@ -60,11 +60,11 @@ function navItemsFor(role) {
       { label: 'New',      to: '/deals/new', Icon: PlusIcon,  accent: true },
       { label: 'Profile',  to: '/profile',   Icon: ProfileIcon },
     ];
-    case 'salesManager': return [
-      { label: 'Home',   to: '/dashboard',    Icon: HomeIcon },
-      { label: 'Deals',  to: '/firm/deals',   Icon: DealsIcon },
-      { label: 'Users',  to: '/branch-users', Icon: ProfileIcon },
-      { label: 'Profile',to: '/profile',      Icon: ProfileIcon },
+    case 'branchManager': return [
+      { label: 'Home',     to: '/dashboard',   Icon: HomeIcon },
+      { label: 'Deals',    to: '/firm/deals',  Icon: DealsIcon },
+      { label: 'Learning', to: '/my-training', Icon: LearningIcon },
+      { label: 'Profile',  to: '/profile',     Icon: ProfileIcon },
     ];
     case 'firmReviewer': return [
       { label: 'Home',    to: '/dashboard', Icon: HomeIcon },

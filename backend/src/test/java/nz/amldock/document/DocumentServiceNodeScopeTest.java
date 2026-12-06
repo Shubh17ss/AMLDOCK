@@ -313,14 +313,16 @@ class DocumentServiceNodeScopeTest {
 
     static final Long AUTHOR_ID = 321L;
 
+    /** The agent works their deal until it is verified, evidence included. */
     @Test
-    void theAuthoringAgentUploadsOnlyWhileTheDealIsNew() {
-        dealStatus(DealStatus.NEW);
+    void theAuthoringAgentUploadsUntilTheDealIsVerified() {
         signedInAs(Role.AGENT, AUTHOR_ID);
-        assertPresignAllowed();
+        for (DealStatus s : java.util.EnumSet.of(DealStatus.NEW, DealStatus.REVIEW, DealStatus.ON_HOLD)) {
+            dealStatus(s);
+            assertPresignAllowed();
+        }
 
-        for (DealStatus s : java.util.EnumSet.of(DealStatus.REVIEW, DealStatus.ON_HOLD,
-                DealStatus.VERIFIED, DealStatus.CLOSED)) {
+        for (DealStatus s : java.util.EnumSet.of(DealStatus.VERIFIED, DealStatus.CLOSED)) {
             dealStatus(s);
             assertPresignRefused(BadRequestException.class);
         }

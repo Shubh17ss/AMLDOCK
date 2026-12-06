@@ -244,7 +244,8 @@ function ClosingValue({ row, format }) {
   if (row.propertySold === false) {
     return <Typography component="span" sx={{ color: tokens.muted }}>Not completed</Typography>;
   }
-  // A close forced by override records no outcome at all.
+  // A close forced by an override (a status override existed until the role redesign) records no
+  // outcome at all.
   if (row.saleTotal == null) return <Typography component="span" sx={{ color: tokens.muted }}>—</Typography>;
   return <Typography component="span" sx={{ fontWeight: 600 }}>{format(row.saleTotal)}</Typography>;
 }

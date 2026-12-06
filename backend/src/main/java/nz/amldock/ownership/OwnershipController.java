@@ -33,6 +33,19 @@ import java.util.List;
 @RequestMapping("/api/deals/{dealId}/ownership")
 public class OwnershipController {
 
+    /**
+     * Who builds a deal's ownership structure: the deciders — level 1 across the firm, level 2
+     * (branch admins, sales managers) within their branch. Agents fill in the deal form; the
+     * structure behind the client is the deciders' work. OwnershipService holds each to its scope.
+     */
+    private static final String DECIDER_ROLES =
+            "hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER','ADMIN','SALES_MANAGER')";
+
+    /** The deciders plus ROOT, which may remove what it reads but authors nothing. */
+    private static final String DELETE_ROLES =
+            "hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER',"
+                    + "'ADMIN','SALES_MANAGER')";
+
     private final OwnershipService ownership;
     private final AuditService audit;
 
@@ -58,7 +71,7 @@ public class OwnershipController {
     /* ---------- nodes ---------- */
 
     @PostMapping("/nodes")
-    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize(DECIDER_ROLES)
     public NodeDto createNode(@DealRef Long dealId,
                               @RequestParam(required = false) StructureSide side,
                               @Valid @RequestBody CreateNodeRequest req) {
@@ -74,7 +87,7 @@ public class OwnershipController {
      * Same roles as adding an owner by hand: it is one, many times over.
      */
     @PostMapping("/nodes/copy")
-    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize(DECIDER_ROLES)
     public NodeDto copyOwner(@DealRef Long dealId,
                              @RequestParam(required = false) StructureSide side,
                              @Valid @RequestBody CopyOwnerRequest req) {
@@ -88,7 +101,7 @@ public class OwnershipController {
     }
 
     @PatchMapping("/nodes/{nodeId}")
-    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize(DECIDER_ROLES)
     public NodeDto updateNode(@DealRef Long dealId, @PathVariable Long nodeId,
                               @RequestBody UpdateNodeRequest req) {
         NodeDto node = ownership.updateNode(dealId, nodeId, req);
@@ -105,7 +118,7 @@ public class OwnershipController {
      * the body can decide who gets the credit.
      */
     @PostMapping("/nodes/{nodeId}/verification")
-    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize(DECIDER_ROLES)
     public NodeDto verifyNode(@DealRef Long dealId, @PathVariable Long nodeId,
                               @Valid @RequestBody VerifyNodeRequest req) {
         NodeDto node = ownership.verifyNode(dealId, nodeId, req);
@@ -121,7 +134,7 @@ public class OwnershipController {
     // previous gate let an AMLCO build an ownership structure and then refused to let them
     // correct it, which is not a permission boundary so much as a dead end.
     @DeleteMapping("/nodes/{nodeId}")
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
+    @PreAuthorize(DELETE_ROLES)
     public ResponseEntity<Void> deleteNode(@DealRef Long dealId, @PathVariable Long nodeId,
                                            @RequestParam(defaultValue = "false") boolean force) {
         List<Long> removed = ownership.deleteNode(dealId, nodeId, force);
@@ -139,7 +152,7 @@ public class OwnershipController {
     /* ---------- edges ---------- */
 
     @PostMapping("/edges")
-    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize(DECIDER_ROLES)
     public EdgeDto createEdge(@DealRef Long dealId, @Valid @RequestBody CreateEdgeRequest req) {
         EdgeDto edge = ownership.createEdge(dealId, req);
         audit.record(AuditAction.EDGE_CREATED, "OwnershipEdge", edge.id(),
@@ -150,7 +163,7 @@ public class OwnershipController {
     }
 
     @PatchMapping("/edges/{edgeId}")
-    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize(DECIDER_ROLES)
     public EdgeDto updateEdge(@DealRef Long dealId, @PathVariable Long edgeId,
                               @Valid @RequestBody UpdateEdgeRequest req) {
         EdgeDto edge = ownership.updateEdge(dealId, edgeId, req);
@@ -160,7 +173,7 @@ public class OwnershipController {
     }
 
     @DeleteMapping("/edges/{edgeId}")
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
+    @PreAuthorize(DELETE_ROLES)
     public ResponseEntity<Void> deleteEdge(@DealRef Long dealId, @PathVariable Long edgeId) {
         ownership.deleteEdge(dealId, edgeId);
         audit.record(AuditAction.EDGE_DELETED, "OwnershipEdge", edgeId, "Removed edge " + edgeId);
@@ -178,7 +191,7 @@ public class OwnershipController {
      * for the same reason — the caller’s copy of the order is stale the moment it drags.
      */
     @PostMapping("/order")
-    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize(DECIDER_ROLES)
     public TreeDto reorder(@DealRef Long dealId,
                            @RequestParam(required = false) StructureSide side,
                            @Valid @RequestBody ReorderRequest req) {
@@ -195,7 +208,7 @@ public class OwnershipController {
     /* ---------- root ---------- */
 
     @PostMapping("/root")
-    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize(DECIDER_ROLES)
     public TreeDto setRoot(@DealRef Long dealId,
                            @RequestParam(required = false) StructureSide side,
                            @RequestBody SetRootRequest req) {

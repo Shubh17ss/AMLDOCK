@@ -26,6 +26,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.mockito.Mockito.mock;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -92,6 +93,34 @@ class DealUserServiceStatusTest {
         verify(dealUsers, org.mockito.Mockito.times(2)).save(any(DealUser.class));
         verify(audit, org.mockito.Mockito.times(2))
                 .record(eq(AuditAction.DEAL_USER_ADDED), eq("Deal"), eq(DEAL_ID), anyString());
+    }
+
+    /**
+     * Level 2 manages who sees its own branch's deals — the branch admin now as much as the sales
+     * manager, since the two carry the same rights. Another branch's deal is not theirs to share.
+     */
+    @Test
+    void aBranchAdminManagesAccessToAnyDealOfTheirBranch() {
+        signedInAs(new UserPrincipal(6L, "admin@firm.com", null, Role.ADMIN, 1L, BRANCH_ID, true));
+        deal.setStatus(DealStatus.REVIEW);
+
+        service.add(DEAL_ID, Set.of(GRANTEE_ID));
+
+        verify(dealUsers).save(any(DealUser.class));
+    }
+
+    @Test
+    void butNotToAnotherBranchsDeal() {
+        signedInAs(new UserPrincipal(6L, "admin@firm.com", null, Role.ADMIN, 1L, 11L, true));
+
+        assertThatThrownBy(() -> service.add(DEAL_ID, Set.of(GRANTEE_ID)))
+                .isInstanceOf(nz.amldock.common.exception.ForbiddenException.class);
+        verify(dealUsers, org.mockito.Mockito.never()).save(any(DealUser.class));
+    }
+
+    private static void signedInAs(UserPrincipal who) {
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(who, null, who.getAuthorities()));
     }
 
     @Test

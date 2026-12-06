@@ -64,7 +64,8 @@ class TrainingCourseDownloadTest {
     @BeforeEach
     void setUp() {
         service = new TrainingCourseService(courses, files, questions, options, assignees, users,
-                org.mockito.Mockito.mock(nz.amldock.user.FirmMembershipRepository.class), branches, org.mockito.Mockito.mock(nz.amldock.firm.ScopeStatusGuard.class), storage, audit, notifier, 26214400L, 5L, 5L);
+                org.mockito.Mockito.mock(nz.amldock.user.FirmMembershipRepository.class), branches, org.mockito.Mockito.mock(nz.amldock.firm.ScopeStatusGuard.class), storage, audit, notifier,
+                org.mockito.Mockito.mock(PlatformTrainingEnrolment.class), 26214400L, 5L, 5L);
 
         lenient().when(courses.findById(COURSE)).thenReturn(Optional.of(course(COURSE, FIRM)));
         lenient().when(courses.findById(OTHER_COURSE)).thenReturn(Optional.of(course(OTHER_COURSE, OTHER_FIRM)));
@@ -102,6 +103,24 @@ class TrainingCourseDownloadTest {
     void theAuditorGetsTheFile() {
         signedInAs(Role.AUDIT, FIRM, 81L);
         assertThat(service.presignDownload(COURSE, FILE)).isNotNull();
+    }
+
+    /** An AMLDOCK course belongs to no firm: whoever is assigned to it, in any firm, gets its files. */
+    @Test
+    void anAgentOfAnyFirmGetsAnAmldockCoursesFileWhenAssigned() {
+        Long platformCourse = 60L;
+        when(courses.findById(platformCourse)).thenReturn(Optional.of(course(platformCourse, null)));
+        when(files.findById(61L)).thenReturn(Optional.of(file(61L, platformCourse)));
+        when(assignees.findByTrainingCourseIdAndUserId(platformCourse, ASSIGNED_AGENT))
+                .thenReturn(Optional.of(new TrainingCourseAssignee()));
+
+        signedInAs(Role.AGENT, OTHER_FIRM, ASSIGNED_AGENT);
+        assertThat(service.presignDownload(platformCourse, 61L)).isNotNull();
+
+        SecurityContextHolder.clearContext();
+        signedInAs(Role.AGENT, OTHER_FIRM, UNASSIGNED_AGENT);
+        assertThatThrownBy(() -> service.presignDownload(platformCourse, 61L))
+                .isInstanceOf(NotFoundException.class).hasMessage("File not found");
     }
 
     /* ---------- who may not ---------- */

@@ -33,8 +33,8 @@ import java.util.stream.Collectors;
 /**
  * Writes and stamps deal versions. The read side is {@link DealVersionReadService}.
  *
- * <p>Everything here runs inside the caller's transaction — {@code DealService.act} and
- * {@code DealService.override} — so a verification either records its snapshot or does not happen.
+ * <p>Everything here runs inside the caller's transaction — {@code DealService.act} — so a
+ * verification either records its snapshot or does not happen.
  * A deal that reached VERIFIED with no version behind it would be a sign-off pointing at nothing,
  * and the reopen that follows would then quietly lose the record it was supposed to preserve.
  */
@@ -94,20 +94,18 @@ public class DealVersionService {
      * Freezes the deal if this transition has just verified it.
      *
      * <p>Called from every path that changes a status, and it decides for itself whether there is
-     * anything to do. That is the point: the two callers — the VERIFY verb and a senior manager's
-     * override — should not each have to remember the rule, and a third one added later gets it
-     * without being told.
+     * anything to do. That is the point: a caller should not have to remember the rule, and one
+     * added later gets it without being told.
      *
      * <p>The test is <em>entering</em> VERIFIED, not being in it, so a version is one
      * verification and never a re-save of the same one.
      *
      * <p>Two ways in are excluded. VERIFIED to VERIFIED cannot happen anyway (no rule leaves
-     * VERIFIED for VERIFIED, and {@code override} rejects a no-op target), but stating it makes
-     * the rule the method's own rather than the caller's. CLOSED to VERIFIED can happen, from
-     * {@code UNCLOSE} or a senior manager's override, and it is not a verification at all: the
-     * deal was signed off before it was closed, nothing about it has changed on the way back, and
-     * snapshotting here would file a second copy of the same evidence under a second version
-     * number — one that no sign-off points at.
+     * VERIFIED for VERIFIED), but stating it makes the rule the method's own rather than the
+     * caller's. CLOSED to VERIFIED can happen, from {@code UNCLOSE}, and it is not a verification
+     * at all: the deal was signed off before it was closed, nothing about it has changed on the
+     * way back, and snapshotting here would file a second copy of the same evidence under a
+     * second version number — one that no sign-off points at.
      *
      * @param previous the status the deal came from
      * @param note     the verification note; it is the version's own record of why it passed

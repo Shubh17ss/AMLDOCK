@@ -11,7 +11,6 @@ import { useFirmRef } from '../hooks/useFirmRef.js';
 import { emailFieldProps, isBadEmail, isValidEmail } from '../utils/email.js';
 import { creatableRoles, requiresFirm, requiresBranch, roleLabel } from '../auth/roles.js';
 import { MAX_BULK_USERS, downloadUserTemplate, parseUserWorkbook } from '../utils/userImportExcel.js';
-import { useDashboardScope } from '../dashboard/DashboardScope.jsx';
 import { useToast } from './ToastProvider.jsx';
 import { tokens } from '../theme/theme.js';
 
@@ -50,10 +49,10 @@ export function CreateUserDialog({ open, onClose, currentUser, lockedFirmId, loc
 }
 
 /**
- * Single-user form scoped to the logged-in user's privileges:
- *   - role options = roles they may create (strictly lower rank)
+ * Single-user form scoped to the logged-in user's privileges (ROOT and level 1 only):
+ *   - role options = roles they may create (every role but ROOT)
  *   - ROOT picks the firm; firm-level creators are pinned to their own firm
- *   - branch picker appears for branch roles; a sales manager's new users inherit their branch
+ *   - branch picker appears for branch roles, unless the scope already fixes the branch
  */
 function ManualUserForm({ open, onClose, currentUser, lockedFirmId, lockedFirm, lockedBranch }) {
   const qc = useQueryClient();
@@ -61,7 +60,6 @@ function ManualUserForm({ open, onClose, currentUser, lockedFirmId, lockedFirm, 
   const creatorRole = currentUser?.role;
   const allowedRoles = creatableRoles(creatorRole);
   const isRoot = creatorRole === 'ROOT';
-  const isSalesManager = creatorRole === 'SALES_MANAGER';
   // Firm/branch come from the selected scope (Settings › Users follows the scope selector):
   // when present they're shown as fixed, read-only fields instead of pickers.
   const lockedFirmIdEff = lockedFirm?.id ?? lockedFirmId ?? null;
@@ -90,7 +88,7 @@ function ManualUserForm({ open, onClose, currentUser, lockedFirmId, lockedFirm, 
   const firmsQ = useQuery({ queryKey: ['firms'], queryFn: listFirms, enabled: showFirmPicker });
   const activeFirms = (firmsQ.data ?? []).filter((f) => f.active);
 
-  const showBranchPicker = needsBranch && !isSalesManager && !branchPinned;
+  const showBranchPicker = needsBranch && !branchPinned;
   const firmRef = useFirmRef(firmId);
   const branchesQ = useQuery({
     queryKey: ['firms', firmRef, 'branches'],
@@ -105,7 +103,6 @@ function ManualUserForm({ open, onClose, currentUser, lockedFirmId, lockedFirm, 
 
   const resolvedBranchId = () => {
     if (!needsBranch) return null;
-    if (isSalesManager) return currentUser?.firmBranchId ?? null;
     if (branchPinned) return lockedBranch.id;
     return form.firmBranchId ? Number(form.firmBranchId) : null;
   };
@@ -142,7 +139,7 @@ function ManualUserForm({ open, onClose, currentUser, lockedFirmId, lockedFirm, 
   const submittable =
     form.email && !isBadEmail(form.email) && form.fullName && form.role &&
     (!needsFirm || firmId) &&
-    (!needsBranch || isSalesManager || branchPinned || form.firmBranchId);
+    (!needsBranch || branchPinned || form.firmBranchId);
 
   return (
     <Box component="form" onSubmit={submit}>
@@ -166,7 +163,7 @@ function ManualUserForm({ open, onClose, currentUser, lockedFirmId, lockedFirm, 
             <TextField label="Reporting entity" value={lockedFirm.name ?? ''} disabled fullWidth
                        helperText="From the selected scope" />
           )}
-          {branchPinned && needsBranch && !isSalesManager && (
+          {branchPinned && needsBranch && (
             <TextField label="Branch" value={lockedBranch.name ?? ''} disabled fullWidth
                        helperText="From the selected scope" />
           )}
@@ -208,12 +205,6 @@ function ManualUserForm({ open, onClose, currentUser, lockedFirmId, lockedFirm, 
             </FormControl>
           )}
 
-          {needsBranch && isSalesManager && (
-            <Typography variant="caption" sx={{ color: tokens.muted }}>
-              This user will be created in your branch.
-            </Typography>
-          )}
-
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
       </DialogContent>
@@ -231,9 +222,8 @@ function ManualUserForm({ open, onClose, currentUser, lockedFirmId, lockedFirm, 
  * Bulk add from an Excel file: Name, Email, Role (a dropdown in the template).
  *
  * Where each person goes follows from their role. Branch-bound roles (sales manager, branch admin,
- * agent, agent PA, auditor, finance) join one branch — a sales manager's own, else the branch in
- * scope, else one picked here. Firm-wide roles (compliance and support officers, senior managers)
- * join the whole firm.
+ * agent, agent PA, auditor, finance) join one branch — the branch in scope, else one picked here.
+ * Firm-wide roles (compliance and support officers, senior managers) join the whole firm.
  *
  * The whole file is checked here before Import is offered, and again on the server, which creates
  * all-or-nothing: if any row fails nothing is created and every reason comes back by row.
@@ -241,11 +231,9 @@ function ManualUserForm({ open, onClose, currentUser, lockedFirmId, lockedFirm, 
 function ExcelUserImport({ onClose, currentUser, firmId, lockedBranch }) {
   const qc = useQueryClient();
   const { showToast } = useToast();
-  const { branch: scopeBranch } = useDashboardScope();
   const creatorRole = currentUser?.role;
   const allowedRoles = creatableRoles(creatorRole);
   const allowedSet = new Set(allowedRoles);
-  const isSalesManager = creatorRole === 'SALES_MANAGER';
 
   const fileInputRef = useRef(null);
   const [fileName, setFileName] = useState(null);
@@ -257,10 +245,7 @@ function ExcelUserImport({ onClose, currentUser, firmId, lockedBranch }) {
   const [pickedBranchId, setPickedBranchId] = useState('');
 
   // The branch branch-bound rows join. Picked here only when nothing on screen already fixes it.
-  const fixedBranch = isSalesManager
-    ? { id: currentUser?.firmBranchId,
-        name: scopeBranch?.id === currentUser?.firmBranchId ? scopeBranch?.name : 'your branch' }
-    : (lockedBranch?.id ? lockedBranch : null);
+  const fixedBranch = lockedBranch?.id ? lockedBranch : null;
   const needsPicker = !fixedBranch;
   const firmRef = useFirmRef(firmId);
   const branchesQ = useQuery({
@@ -357,13 +342,9 @@ function ExcelUserImport({ onClose, currentUser, firmId, lockedBranch }) {
           <Typography variant="body2" sx={{ color: tokens.muted }}>
             Fill in <strong>Name</strong>, <strong>Email</strong> and <strong>Role</strong> (pick from
             the dropdown) in the template.{' '}
-            {isSalesManager
-              ? <>Everyone is added to <strong>{fixedBranch.name}</strong>.</>
-              : <>
-                  Branch roles are added to{' '}
-                  <strong>{targetBranch?.name ?? 'the branch you pick below'}</strong>;
-                  {' '}AML Compliance Officers, AML Support Officers and Senior Managers are added to the whole firm.
-                </>}
+            Branch roles are added to{' '}
+            <strong>{targetBranch?.name ?? 'the branch you pick below'}</strong>;
+            {' '}AML Compliance Officers, AML Support Officers and Senior Managers are added to the whole firm.
             {` Up to ${MAX_BULK_USERS} users per file. Each person gets a welcome email once the whole list is added.`}
           </Typography>
 

@@ -13,6 +13,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -35,6 +37,55 @@ final class TrainingScope {
     static Long resolveTargetFirm(UserPrincipal actor, Long requestedFirmId) {
         if (actor.role().seesAllFirms()) return requestedFirmId;
         return actor.realEstateFirmId();
+    }
+
+    /** Whether a record is AMLDOCK training: set by the platform, with no reporting entity. */
+    static boolean isPlatform(Long recordFirmId) {
+        return recordFirmId == null;
+    }
+
+    /**
+     * The gate for changing a training record — its details, roster, files, or deleting it. A
+     * firm's own records answer to {@link #assertSameFirm}; AMLDOCK training is the platform
+     * administrator's alone. Firms take it, and cannot edit it.
+     */
+    static void assertMayChange(UserPrincipal actor, Long recordFirmId, String label) {
+        if (isPlatform(recordFirmId) && !actor.role().seesAllFirms()) {
+            throw new ForbiddenException("AMLDOCK training can't be changed here — it is set by the platform");
+        }
+        assertSameFirm(actor, recordFirmId, label);
+    }
+
+    /**
+     * The firm half of the gate for sitting a course. AMLDOCK courses are taken in every
+     * reporting entity, so being assigned (checked by the caller) is the whole test for them.
+     */
+    static void assertMayTake(UserPrincipal actor, Long recordFirmId, String label) {
+        if (isPlatform(recordFirmId)) return;
+        assertSameFirm(actor, recordFirmId, label);
+    }
+
+    /**
+     * Who of AMLDOCK training's everyone-roster a reporting entity's register shows: anyone with a
+     * seat (active or not, so a departed person's record stays visible) in {@code firmId} — at
+     * {@code branchId} or firm-wide when a branch is in view, the same two tiers the register
+     * assigns firm training to. Everyone else's row belongs to another entity and never leaves
+     * the server.
+     */
+    static Set<Long> membersInScope(FirmMembershipRepository memberships, Long firmId, Long branchId) {
+        if (firmId == null) return Set.of();
+        return memberships.findByRealEstateFirmIdOrderByUserIdAsc(firmId).stream()
+                .filter(m -> branchId == null || m.getFirmBranchId() == null
+                        || Objects.equals(branchId, m.getFirmBranchId()))
+                .map(FirmMembership::getUserId)
+                .collect(Collectors.toSet());
+    }
+
+    /** Whether {@code userId} holds an active seat in {@code firmId}. */
+    static boolean holdsActiveSeat(FirmMembershipRepository memberships, Long userId, Long firmId) {
+        if (firmId == null || userId == null) return false;
+        return memberships.findByUserIdAndRealEstateFirmIdOrderByIdAsc(userId, firmId).stream()
+                .anyMatch(FirmMembership::isActive);
     }
 
     /** A user may only touch records in their own firm (ROOT: any, including the firm-less one). */

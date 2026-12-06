@@ -47,7 +47,8 @@ class UserServiceBulkTest {
     UserService service;
     MembershipFixture memberships;
 
-    // A sales manager in firm 1, branch 10 — creates agents in their own branch.
+    // A sales manager in firm 1, branch 10. Level 2 manages no users since the role redesign, so
+    // it appears only to be refused; the imports below are a compliance officer's.
     final UserPrincipal salesManager =
             new UserPrincipal(99L, "sm@firm.com", null, Role.SALES_MANAGER, 1L, 10L, true);
 
@@ -84,12 +85,12 @@ class UserServiceBulkTest {
         stubActiveFirmAndBranch();
         stubSave();
 
-        var req = new BulkCreateUsersRequest(1L, null, List.of(
+        var req = new BulkCreateUsersRequest(1L, 10L, List.of(
                 new Row("Alice", "alice@firm.com", "AGENT"),
                 new Row("Bob", "bob@firm.com", "agent_pa")
         ));
 
-        List<UserService.Member> created = service.createBulk(salesManager, req).stream()
+        List<UserService.Member> created = service.createBulk(complianceOfficer, req).stream()
                 .map(UserService.Created::member).toList();
 
         assertThat(created).hasSize(2);
@@ -108,13 +109,13 @@ class UserServiceBulkTest {
         stubActiveFirmAndBranch();
         stubSave();
 
-        var req = new BulkCreateUsersRequest(1L, null, List.of(
+        var req = new BulkCreateUsersRequest(1L, 10L, List.of(
                 new Row("Alice", "alice@firm.com", "AGENT"),
-                new Row("Cara", "cara@firm.com", "SENIOR_MANAGER"), // not creatable by a sales manager
-                new Row("Dan", "not-an-email", "AGENT")             // invalid email
+                new Row("Cara", "cara@firm.com", "Platform Administrator"), // nobody creates ROOT here
+                new Row("Dan", "not-an-email", "AGENT")                     // invalid email
         ));
 
-        assertThatThrownBy(() -> service.createBulk(salesManager, req))
+        assertThatThrownBy(() -> service.createBulk(complianceOfficer, req))
                 .isInstanceOf(BulkValidationException.class)
                 .satisfies(ex -> {
                     var errors = ((BulkValidationException) ex).getErrors();
@@ -128,12 +129,12 @@ class UserServiceBulkTest {
         stubActiveFirmAndBranch();
         stubSave();
 
-        var req = new BulkCreateUsersRequest(1L, null, List.of(
+        var req = new BulkCreateUsersRequest(1L, 10L, List.of(
                 new Row("Alice", "dup@firm.com", "AGENT"),
                 new Row("Alice 2", "DUP@firm.com", "AGENT")
         ));
 
-        assertThatThrownBy(() -> service.createBulk(salesManager, req))
+        assertThatThrownBy(() -> service.createBulk(complianceOfficer, req))
                 .isInstanceOf(BulkValidationException.class)
                 .satisfies(ex -> assertThat(((BulkValidationException) ex).getErrors())
                         .extracting("field").containsExactly("row 2"));
@@ -153,11 +154,11 @@ class UserServiceBulkTest {
         when(users.findByEmailIgnoreCase("taken@firm.com")).thenReturn(Optional.of(taken));
         memberships.addHome(taken);
 
-        var req = new BulkCreateUsersRequest(1L, null, List.of(
+        var req = new BulkCreateUsersRequest(1L, 10L, List.of(
                 new Row("Taken", "taken@firm.com", "AGENT")
         ));
 
-        assertThatThrownBy(() -> service.createBulk(salesManager, req))
+        assertThatThrownBy(() -> service.createBulk(complianceOfficer, req))
                 .isInstanceOf(BulkValidationException.class)
                 .satisfies(ex -> assertThat(((BulkValidationException) ex).getErrors())
                         .extracting("message").singleElement().asString()
@@ -175,9 +176,9 @@ class UserServiceBulkTest {
 
     @Test
     void rejectsMoreThanFiftyRows_beforeReadingAny() {
-        var req = new BulkCreateUsersRequest(1L, null, agentRows(UserService.MAX_BULK_ROWS + 1));
+        var req = new BulkCreateUsersRequest(1L, 10L, agentRows(UserService.MAX_BULK_ROWS + 1));
 
-        assertThatThrownBy(() -> service.createBulk(salesManager, req))
+        assertThatThrownBy(() -> service.createBulk(complianceOfficer, req))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("at most 50");
         verifyNoInteractions(users, firms, branches);
@@ -188,9 +189,9 @@ class UserServiceBulkTest {
         stubActiveFirmAndBranch();
         stubSave();
 
-        var req = new BulkCreateUsersRequest(1L, null, agentRows(UserService.MAX_BULK_ROWS));
+        var req = new BulkCreateUsersRequest(1L, 10L, agentRows(UserService.MAX_BULK_ROWS));
 
-        assertThat(service.createBulk(salesManager, req)).hasSize(50);
+        assertThat(service.createBulk(complianceOfficer, req)).hasSize(50);
     }
 
     @Test
@@ -207,10 +208,10 @@ class UserServiceBulkTest {
     @Test
     void rejectsOverlongEmail() {
         String local = "a".repeat(250);
-        var req = new BulkCreateUsersRequest(1L, null, List.of(
+        var req = new BulkCreateUsersRequest(1L, 10L, List.of(
                 new Row("Long", local + "@x.co", "AGENT"))); // 255 chars
 
-        assertThatThrownBy(() -> service.createBulk(salesManager, req))
+        assertThatThrownBy(() -> service.createBulk(complianceOfficer, req))
                 .isInstanceOf(BulkValidationException.class)
                 .satisfies(ex -> assertThat(((BulkValidationException) ex).getErrors())
                         .extracting("message").containsExactly("email is too long"));
@@ -220,10 +221,10 @@ class UserServiceBulkTest {
     void dotRunEmailFailsFast() {
         // The old regex took ~n² steps on this shape; at 254 chars and with the linear pattern it is instant.
         String evil = "a@" + ".".repeat(240) + "@";
-        var req = new BulkCreateUsersRequest(1L, null, List.of(new Row("Evil", evil, "AGENT")));
+        var req = new BulkCreateUsersRequest(1L, 10L, List.of(new Row("Evil", evil, "AGENT")));
 
         assertTimeoutPreemptively(Duration.ofSeconds(1), () ->
-                assertThatThrownBy(() -> service.createBulk(salesManager, req))
+                assertThatThrownBy(() -> service.createBulk(complianceOfficer, req))
                         .isInstanceOf(BulkValidationException.class));
     }
 
@@ -232,11 +233,11 @@ class UserServiceBulkTest {
         stubActiveFirmAndBranch();
         stubSave();
 
-        var req = new BulkCreateUsersRequest(1L, null, List.of(
+        var req = new BulkCreateUsersRequest(1L, 10L, List.of(
                 new Row("Jane", "jane.doe+aml@sub.example.co.nz", "AGENT"),
                 new Row("Raj", "r_k-1@firm.com", "AGENT")));
 
-        assertThat(service.createBulk(salesManager, req)).hasSize(2);
+        assertThat(service.createBulk(complianceOfficer, req)).hasSize(2);
     }
 
     /* ---------- branch routing ---------- */
@@ -288,19 +289,14 @@ class UserServiceBulkTest {
                         }));
     }
 
+    /** Level 2 manages no users, so it imports none — refused before a row is read. */
     @Test
-    void salesManagerRowsAlwaysJoinTheirOwnBranch() {
-        stubActiveFirmAndBranch();
-        stubSave();
+    void aSalesManagerCannotImportAtAll() {
+        var req = new BulkCreateUsersRequest(1L, 10L, List.of(
+                new Row("Alice", "alice@firm.com", "Agent")));
 
-        var req = new BulkCreateUsersRequest(1L, 77L, List.of(
-                new Row("Alice", "alice@firm.com", "Branch Admin")));
-
-        List<UserService.Member> created = members(service.createBulk(salesManager, req));
-
-        assertThat(created).singleElement().satisfies(m -> {
-            assertThat(m.role()).isEqualTo(Role.ADMIN);
-            assertThat(m.branchId()).isEqualTo(10L);
-        });
+        assertThatThrownBy(() -> service.createBulk(salesManager, req))
+                .isInstanceOf(ForbiddenException.class);
+        verifyNoInteractions(users, firms, branches);
     }
 }

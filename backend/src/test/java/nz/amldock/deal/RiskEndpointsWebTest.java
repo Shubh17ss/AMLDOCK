@@ -137,6 +137,25 @@ class RiskEndpointsWebTest {
                 .andExpect(status().isOk());
     }
 
+    /** Level 2 rates its own branch's deals; DealService holds it to the branch. */
+    @Test
+    @WithMockUser(roles = "SALES_MANAGER")
+    void aSalesManagerMayApprove() throws Exception {
+        when(deals.approveRisk(1L)).thenReturn(ASSESSMENT);
+
+        mvc.perform(post("/api/deals/abcdefghjkmn/risk/approve").with(csrf()))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void aBranchAdminMayApprove() throws Exception {
+        when(deals.approveRisk(1L)).thenReturn(ASSESSMENT);
+
+        mvc.perform(post("/api/deals/abcdefghjkmn/risk/approve").with(csrf()))
+                .andExpect(status().isOk());
+    }
+
     @Test
     @WithMockUser(roles = "AGENT")
     void anAgentMayNotApprove() throws Exception {

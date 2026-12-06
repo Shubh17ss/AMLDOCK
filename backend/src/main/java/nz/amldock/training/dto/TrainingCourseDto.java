@@ -12,6 +12,9 @@ import java.util.List;
  * Two things are narrowed for anyone who isn't a training manager: {@code assignees} holds only
  * their own row, and every option's {@code correct} flag comes back null. The counts stay true
  * either way.
+ *
+ * <p>{@code platform} marks AMLDOCK training: set by the platform for every reporting entity,
+ * tagged as such in the UI, and changed only by the platform administrator.
  */
 public record TrainingCourseDto(
         Long id,
@@ -33,7 +36,8 @@ public record TrainingCourseDto(
         Instant myCompletedAt,
         Integer myScorePercent,
         Boolean myPassed,
-        int myAttemptCount
+        int myAttemptCount,
+        boolean platform
 ) {
     public static TrainingCourseDto from(TrainingCourse c,
                                          String branchName,
@@ -53,6 +57,6 @@ public record TrainingCourseDto(
                 c.getRealEstateFirmId(), c.getFirmBranchId(), branchName, createdByEmail,
                 c.getCreatedAt(), files, questions, assignees,
                 assignedCount, completedCount, assignedToMe, myCompletedAt,
-                myScorePercent, myPassed, myAttemptCount);
+                myScorePercent, myPassed, myAttemptCount, c.getRealEstateFirmId() == null);
     }
 }

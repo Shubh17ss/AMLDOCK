@@ -1,39 +1,49 @@
 import { useState } from 'react';
-import { Navigate } from 'react-router-dom';
-import { Box, Chip, Link, Stack, Typography } from '@mui/material';
+import { Navigate, useSearchParams } from 'react-router-dom';
+import { Box, Chip, Link, Stack, Tab, Tabs, Typography } from '@mui/material';
 import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded';
 import CancelRoundedIcon from '@mui/icons-material/CancelRounded';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { QUERY_RAISER_ROLES, roleLabel } from '../auth/roles.js';
 import { PageHeader } from '../components/PageHeader.jsx';
 import { ContactAdminDialog } from '../features/firm/ContactAdminDialog.jsx';
-import { guideTiersFor, isOwnRole } from '../features/guide/roleGuide.js';
+import { ROLE_GUIDES, guideFor, hasUserGuide } from '../features/guide/roleGuide.js';
 import { tokens, fonts, shadows } from '../theme/theme.js';
 
-/** How far each lower tier steps in from the one above it — the indentation is the hierarchy. */
-const STEP = { xs: 1.25, sm: 3 };
-
 /**
- * Help › User guide: what the signed-in user's role may and may not do, followed by every role
- * below theirs, so a manager can see what their staff can and can't do too.
+ * Help › User guide: what every firm role may and may not do, one tab per role.
+ *
+ * <p>Every firm user sees every role, so a manager can check what their staff can do and anyone
+ * can see who to ask for what. The page opens on the signed-in user's own role; the chosen tab
+ * lives in `?role=` so a link can point straight at one.
  *
  * <p>Content lives in features/guide/roleGuide.js. Contact Support raises the same query the
  * Reporting Entity page does, and is offered to the same roles.
  */
 export function UserGuidePage() {
   const { user } = useAuth();
+  const [params, setParams] = useSearchParams();
   const [contactOpen, setContactOpen] = useState(false);
-  const tiers = guideTiersFor(user?.role);
   const mayContact = QUERY_RAISER_ROLES.includes(user?.role);
 
-  if (tiers.length === 0) return <Navigate to="/dashboard" replace />;
+  if (!hasUserGuide(user?.role)) return <Navigate to="/dashboard" replace />;
+
+  const requested = params.get('role');
+  const selected = guideFor(requested) ? requested : user.role;
+  const guide = guideFor(selected);
+
+  const select = (role) => {
+    const next = new URLSearchParams(params);
+    if (role === user.role) next.delete('role'); else next.set('role', role);
+    setParams(next, { replace: true });
+  };
 
   return (
     <Stack spacing={3} sx={{ width: '100%', maxWidth: 960, mx: 'auto' }}>
       <PageHeader
         eyebrow="help · user guide"
         title="User guide"
-        subtitle={`You are signed in as ${roleLabel(user?.role)}. Your role comes first, then each role below it.`}
+        subtitle={`You are signed in as ${roleLabel(user.role)}. Pick any role to see what it can and can’t do.`}
         actions={mayContact && (
           <Link
             component="button"
@@ -47,13 +57,32 @@ export function UserGuidePage() {
         )}
       />
 
+      <Tabs
+        value={selected}
+        onChange={(_, v) => select(v)}
+        variant="scrollable"
+        scrollButtons="auto"
+        allowScrollButtonsMobile
+        aria-label="Roles"
+        sx={{
+          borderBottom: `1px solid ${tokens.hairline}`,
+          '& .MuiTab-root': { fontSize: '0.82rem' },
+        }}
+      >
+        {ROLE_GUIDES.map((g) => (
+          <Tab
+            key={g.role}
+            value={g.role}
+            id={`guide-tab-${g.role}`}
+            aria-controls={`guide-panel-${g.role}`}
+            label={g.role === user.role ? `${g.label} (you)` : g.label}
+          />
+        ))}
+      </Tabs>
+
       <Legend />
 
-      <Stack spacing={2}>
-        {tiers.map((tier, depth) => (
-          <TierCard key={tier.id} tier={tier} depth={depth} role={user?.role} />
-        ))}
-      </Stack>
+      <RolePanel key={guide.role} guide={guide} own={guide.role === user.role} />
 
       {mayContact && <ContactAdminDialog open={contactOpen} onClose={() => setContactOpen(false)} />}
     </Stack>
@@ -63,8 +92,8 @@ export function UserGuidePage() {
 function Legend() {
   return (
     <Stack direction="row" spacing={2.5} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
-      <LegendItem Icon={CheckCircleRoundedIcon} color="var(--cl-ok-text)" label="What you can do" />
-      <LegendItem Icon={CancelRoundedIcon} color="var(--cl-err-text)" label="What you can’t do" />
+      <LegendItem Icon={CheckCircleRoundedIcon} color="var(--cl-ok-text)" label="What this role can do" />
+      <LegendItem Icon={CancelRoundedIcon} color="var(--cl-err-text)" label="What this role can’t do" />
     </Stack>
   );
 }
@@ -78,22 +107,23 @@ function LegendItem({ Icon, color, label }) {
   );
 }
 
-/** One tier: a card indented by its depth, ruled and washed in the tier's colour. */
-function TierCard({ tier, depth, role }) {
-  const own = tier.roles.some((r) => isOwnRole(r, role));
+/** One role's tab panel: a card ruled and washed in the role's colour, then the two lists. */
+function RolePanel({ guide, own }) {
+  const twin = guide.sameAs ? guideFor(guide.sameAs) : null;
   return (
     <Box
+      role="tabpanel"
+      id={`guide-panel-${guide.role}`}
+      aria-labelledby={`guide-tab-${guide.role}`}
       sx={{
-        ml: { xs: depth * STEP.xs, sm: depth * STEP.sm },
         borderRadius: '16px',
         border: `1px solid ${tokens.hairline}`,
-        borderLeft: `4px solid ${tier.accent}`,
-        background: `linear-gradient(90deg, color-mix(in srgb, ${tier.accent} 9%, ${tokens.tile}) 0%, ${tokens.tile} 55%)`,
+        borderLeft: `4px solid ${guide.accent}`,
+        background: `linear-gradient(90deg, color-mix(in srgb, ${guide.accent} 9%, ${tokens.tile}) 0%, ${tokens.tile} 55%)`,
         boxShadow: own ? shadows.md : shadows.sm,
         p: { xs: 2, sm: 2.5 },
         opacity: 0,
-        animation: 'guideRise 0.5s cubic-bezier(0.22,1,0.36,1) forwards',
-        animationDelay: `${depth * 70}ms`,
+        animation: 'guideRise 0.4s cubic-bezier(0.22,1,0.36,1) forwards',
         '@keyframes guideRise': {
           from: { opacity: 0, transform: 'translateY(8px)' },
           to: { opacity: 1, transform: 'translateY(0)' },
@@ -101,58 +131,47 @@ function TierCard({ tier, depth, role }) {
         '@media (prefers-reduced-motion: reduce)': { opacity: 1, animation: 'none' },
       }}
     >
-      <Stack direction="row" spacing={1.25} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 0.75 }}>
-        <Box sx={{
-          width: 26, height: 26, borderRadius: '8px', flexShrink: 0,
-          display: 'grid', placeItems: 'center',
-          backgroundColor: tier.accent, color: '#fff',
-          fontFamily: fonts.mono, fontSize: '0.75rem', fontWeight: 600,
-        }}>
-          {depth + 1}
-        </Box>
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 0.75 }}>
         <Typography component="h2" sx={{
           fontFamily: fonts.display, fontWeight: 600, fontSize: '1.15rem',
-          letterSpacing: '-0.02em', color: tokens.ink,
+          letterSpacing: '-0.02em', color: tokens.ink, mr: 0.5,
         }}>
-          {tier.title}
+          {guide.label}
         </Typography>
-      </Stack>
-      <Typography sx={{ fontSize: '0.9rem', color: tokens.muted, mt: 0.75 }}>{tier.summary}</Typography>
-
-      <Stack spacing={2} sx={{ mt: 2 }}>
-        {tier.roles.map((entry) => (
-          <RoleBlock key={entry.role} entry={entry} accent={tier.accent} own={isOwnRole(entry, role)} />
-        ))}
-      </Stack>
-    </Box>
-  );
-}
-
-/** One role inside a tier: its name, then the can and can't lists side by side (stacked on a phone). */
-function RoleBlock({ entry, accent, own }) {
-  return (
-    <Box sx={{
-      pl: { xs: 1.25, sm: 2 },
-      borderLeft: `2px dashed color-mix(in srgb, ${accent} 45%, transparent)`,
-    }}>
-      <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.25, flexWrap: 'wrap', rowGap: 0.5 }}>
-        <Typography sx={{ fontWeight: 700, fontSize: '0.95rem', color: tokens.ink }}>{entry.label}</Typography>
+        <Chip
+          size="small"
+          label={guide.level}
+          variant="outlined"
+          sx={{
+            height: 20, fontSize: '0.68rem', fontFamily: fonts.mono, letterSpacing: '0.06em',
+            textTransform: 'uppercase', borderColor: guide.accent, color: tokens.ink,
+          }}
+        />
         {own && (
           <Chip
             size="small"
             label="You"
-            sx={{ height: 20, fontSize: '0.7rem', fontWeight: 700, backgroundColor: accent, color: '#fff' }}
+            sx={{ height: 20, fontSize: '0.7rem', fontWeight: 700, backgroundColor: guide.accent, color: '#fff' }}
           />
         )}
       </Stack>
+      <Typography sx={{ fontSize: '0.9rem', color: tokens.muted, mt: 0.75 }}>{guide.summary}</Typography>
+      {twin && (
+        <Typography sx={{ fontSize: '0.85rem', color: tokens.ink, mt: 0.75 }}>
+          Same rights as {twin.label} — only the title differs.
+        </Typography>
+      )}
+
       <Box sx={{
+        mt: 2,
         display: 'grid',
         gap: { xs: 1.5, md: 2.5 },
         gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' },
+        alignItems: 'start',
       }}>
         <PointList
           heading="Can"
-          items={entry.can}
+          items={guide.can}
           Icon={CheckCircleRoundedIcon}
           color="var(--cl-ok-text)"
           wash="var(--cl-ok-wash)"
@@ -160,7 +179,7 @@ function RoleBlock({ entry, accent, own }) {
         />
         <PointList
           heading="Can’t"
-          items={entry.cannot}
+          items={guide.cannot}
           Icon={CancelRoundedIcon}
           color="var(--cl-err-text)"
           wash="var(--cl-err-wash)"

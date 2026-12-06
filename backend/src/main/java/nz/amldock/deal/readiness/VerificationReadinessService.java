@@ -18,9 +18,9 @@ import java.util.List;
  * {@code @Order}, and collects what they find. Spring injects the list, so a new rule is a new
  * class and nothing here changes.
  *
- * <p>Enforced on the server at every way into VERIFIED — the verify transition and a senior
- * manager's override alike — and exposed read-only so the status dialog can say what is missing
- * before anyone presses the button.
+ * <p>Enforced on the server on the way into VERIFIED — the verify transition, from NEW or from
+ * REVIEW — and exposed read-only so the status dialog can say what is missing before anyone
+ * presses the button.
  */
 @Service
 public class VerificationReadinessService {

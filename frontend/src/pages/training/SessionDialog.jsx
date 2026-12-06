@@ -10,8 +10,8 @@ import {
   createTrainingSession, updateTrainingSession, listTrainingProviders,
 } from '../../api/training.js';
 import { AssigneePicker } from '../../components/AssigneePicker.jsx';
-import { useDashboardScope } from '../../dashboard/DashboardScope.jsx';
 import { useToast } from '../../components/ToastProvider.jsx';
+import { scopeKey, scopeParams } from './trainingScope.js';
 import { tokens } from '../../theme/theme.js';
 import { DateField } from '../../components/DateField.jsx';
 
@@ -35,21 +35,24 @@ const panelSx = (active) => (active ? {} : { display: 'none' });
 /**
  * Create or edit a training session across two tabs: Details and Users.
  * One component, two modes, mounted twice by the parent.
+ *
+ * `scope` is the register the session is filed in (see trainingScope.js). In AMLDOCK's own
+ * register there is no roster to pick: an AMLDOCK session goes to everyone who takes training.
  */
-export function SessionDialog({ mode, open: openProp, target, onClose }) {
+export function SessionDialog({ mode, open: openProp, target, onClose, scope }) {
   const isEdit = mode === 'edit';
   const open = isEdit ? Boolean(target) : openProp;
 
   const qc = useQueryClient();
   const { showToast } = useToast();
-  const { firm, branch } = useDashboardScope();
+  const platform = Boolean(scope?.platform);
   const [tab, setTab] = useState('details');
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState(null);
 
   const providersQ = useQuery({
-    queryKey: ['trainingProviders', firm?.id ?? null, branch?.id ?? null],
-    queryFn: () => listTrainingProviders({ firmId: firm?.id, branchId: branch?.id }),
+    queryKey: ['trainingProviders', ...scopeKey(scope)],
+    queryFn: () => listTrainingProviders(scopeParams(scope)),
     enabled: open,
   });
   const providers = providersQ.data ?? [];
@@ -90,11 +93,14 @@ export function SessionDialog({ mode, open: openProp, target, onClose }) {
         trainingProviderId: form.trainingProviderId,
         sessionDate: form.sessionDate,
         totalMinutes: form.totalMinutes,
-        assigneeUserIds: form.assigneeUserIds,
+        // AMLDOCK training has no roster to send: the server enrols everyone.
+        ...(platform ? {} : { assigneeUserIds: form.assigneeUserIds }),
       };
       return isEdit
         ? updateTrainingSession(target.id, payload)
-        : createTrainingSession({ ...payload, realEstateFirmId: firm?.id, firmBranchId: branch?.id });
+        : createTrainingSession({
+          ...payload, realEstateFirmId: scope?.firmId ?? null, firmBranchId: scope?.branchId ?? null,
+        });
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['trainingSessions'] });
@@ -134,7 +140,7 @@ export function SessionDialog({ mode, open: openProp, target, onClose }) {
             <Tab label="Details" value="details" />
             <Tab
               value="users"
-              label={(
+              label={platform ? 'Users' : (
                 <Badge color="primary" badgeContent={form.assigneeUserIds.length}
                        sx={{ '& .MuiBadge-badge': { right: -12, top: 2 } }}>
                   Users
@@ -194,7 +200,8 @@ export function SessionDialog({ mode, open: openProp, target, onClose }) {
                 </Select>
                 {noProviders && (
                   <Typography variant="caption" color="warning.main" sx={{ mt: 0.5 }}>
-                    This branch has no providers yet — add one on the <strong>Providers</strong> tab first.
+                    {platform ? 'There are no AMLDOCK providers yet' : 'This branch has no providers yet'}
+                    {' '}— add one on the <strong>Providers</strong> tab first.
                   </Typography>
                 )}
               </FormControl>
@@ -224,14 +231,23 @@ export function SessionDialog({ mode, open: openProp, target, onClose }) {
 
           <Box sx={panelSx(tab === 'users')}>
             <Box sx={{ mt: 1 }}>
-              <AssigneePicker
-                value={form.assigneeUserIds}
-                onChange={(ids) => setForm((f) => ({ ...f, assigneeUserIds: ids }))}
-                firmId={firm?.id}
-                branchId={branch?.id}
-                branchName={branch?.name}
-              />
-              {isEdit && (
+              {platform ? (
+                <Alert severity="info">
+                  Assigned to everyone who takes training, in every reporting entity — including
+                  people and entities added later. It appears in their My Training; nobody is
+                  emailed. Each entity&apos;s compliance officers record attendance for their own
+                  people.
+                </Alert>
+              ) : (
+                <AssigneePicker
+                  value={form.assigneeUserIds}
+                  onChange={(ids) => setForm((f) => ({ ...f, assigneeUserIds: ids }))}
+                  firmId={scope?.firmId}
+                  branchId={scope?.branchId}
+                  branchName={scope?.branchName}
+                />
+              )}
+              {isEdit && !platform && (
                 <Typography sx={{ fontSize: '0.75rem', color: tokens.muted, mt: 1.5 }}>
                   Unticking someone clears their assignment. Anyone who stays keeps the completion
                   already recorded against them.

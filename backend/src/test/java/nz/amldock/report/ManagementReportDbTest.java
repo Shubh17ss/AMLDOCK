@@ -358,6 +358,31 @@ class ManagementReportDbTest {
         assertThat(t.summary()).isEqualTo(new TrainingReportDto.Summary(2, 3, 1, 1, 1, 1, 2, 1, 60));
     }
 
+    /**
+     * AMLDOCK training (no firm) is everyone's, so a firm's report counts it for the firm's own
+     * people — those holding a seat here — and nobody else's.
+     */
+    @Test
+    void amldockTrainingCountsForThisFirmsOwnPeopleOnly() {
+        Long platformCourse = course(null, null, "2999-01-01");
+        try {
+            assign(platformCourse, officer, true, "2025-08-02T10:00:00+12:00");
+            Long outsider = jdbc.queryForObject("SELECT id FROM app_user WHERE real_estate_firm_id = :f LIMIT 1",
+                    Map.of("f", otherFirm), Long.class);
+            assign(platformCourse, outsider, false, null);
+
+            Map<String, TrainingReportDto.Person> people =
+                    byKey(reports.training(window(null, null)).people(), TrainingReportDto.Person::fullName);
+
+            // The firm's own open course, plus the AMLDOCK one they passed.
+            assertThat(people.get("Olive Officer").coursesAssigned()).isEqualTo(2);
+            assertThat(people.get("Olive Officer").coursesPassed()).isEqualTo(1);
+            assertThat(people).doesNotContainKey("Other Agent");
+        } finally {
+            jdbc.update("DELETE FROM training_course WHERE id = :c", Map.of("c", platformCourse));
+        }
+    }
+
     /* ---------- scope and window ---------- */
 
     @Test

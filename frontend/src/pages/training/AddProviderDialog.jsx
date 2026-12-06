@@ -5,16 +5,15 @@ import {
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import { createTrainingProvider } from '../../api/training.js';
-import { useDashboardScope } from '../../dashboard/DashboardScope.jsx';
 import { useToast } from '../../components/ToastProvider.jsx';
 
 const emptyForm = () => ({ name: '', email: '' });
 
 /** Adds a training provider to the branch currently selected in the sidebar. */
-export function AddProviderDialog({ open, onClose }) {
+/** `scope` is the register the provider is added to — see trainingScope.js. */
+export function AddProviderDialog({ open, onClose, scope }) {
   const qc = useQueryClient();
   const { showToast } = useToast();
-  const { firm, branch } = useDashboardScope();
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState(null);
 
@@ -31,8 +30,8 @@ export function AddProviderDialog({ open, onClose }) {
     mutationFn: () => createTrainingProvider({
       name: form.name.trim(),
       email: form.email.trim(),
-      realEstateFirmId: firm?.id,
-      firmBranchId: branch?.id,
+      realEstateFirmId: scope?.firmId ?? null,
+      firmBranchId: scope?.branchId ?? null,
     }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['trainingProviders'] });

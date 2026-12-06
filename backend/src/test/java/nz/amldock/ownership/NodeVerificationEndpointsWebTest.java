@@ -134,6 +134,20 @@ class NodeVerificationEndpointsWebTest {
                 .andExpect(status().isOk());
     }
 
+    /** Level 2 builds and checks its own branch's ownership structures. */
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void aBranchAdminMayVerify() throws Exception {
+        when(ownership.verifyNode(eq(1L), eq(42L), any()))
+                .thenReturn(verified(NodeVerificationStatus.VERIFIED, null));
+
+        mvc.perform(post(ROUTE)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"outcome\":\"VERIFIED\"}"))
+                .andExpect(status().isOk());
+    }
+
     @Test
     @WithMockUser(roles = "AGENT")
     void anAgentMayNotVerify() throws Exception {

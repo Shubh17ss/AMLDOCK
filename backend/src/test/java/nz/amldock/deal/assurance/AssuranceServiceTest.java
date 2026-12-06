@@ -222,6 +222,28 @@ class AssuranceServiceTest {
         verify(audit, never()).record(any(), anyString(), anyLong(), anyString());
     }
 
+    /** Level 2 assures its own branch's deals, as compliance does the firm's. */
+    @Test
+    void aSalesManagerOfTheDealsBranchMayAssure() {
+        UserPrincipal salesManager = new UserPrincipal(
+                8L, "sales@firm.com", null, Role.SALES_MANAGER, FIRM_ID, BRANCH_ID, true);
+        asUser(salesManager);
+
+        AssuranceVersionDto dto = service.update(DEAL_ID, 1, assured());
+
+        assertThat(dto.assuranceStatus()).isEqualTo(AssuranceStatus.ASSURED);
+        assertThat(v1.getAssuranceByUserId()).isEqualTo(salesManager.id());
+    }
+
+    @Test
+    void aBranchAdminOfAnotherBranchMayNotAssure() {
+        asUser(new UserPrincipal(9L, "admin@firm.com", null, Role.ADMIN, FIRM_ID, 11L, true));
+
+        assertThatThrownBy(() -> service.update(DEAL_ID, 1, assured()))
+                .isInstanceOf(ForbiddenException.class);
+        assertThat(v1.getAssuranceStatus()).isNull();
+    }
+
     @Test
     void anotherFirmsOfficerMayNotAssure() {
         asUser(otherFirmOfficer);

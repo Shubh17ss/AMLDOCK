@@ -145,7 +145,7 @@ public class BeneficialOwnerService {
             return true;
         }
         DealStatus dealStatus = deals.findById(doc.getDealId()).map(Deal::getStatus).orElse(null);
-        if (!DealLifecycleService.REVIEWER_EDITABLE_STATUSES.contains(dealStatus)
+        if (!DealLifecycleService.isOpen(dealStatus)
                 || ownership.isVerifiedIndividual(owner.getId())) {
             log.info("Holding back extraction for document {}: deal {} is {} or person {} is verified",
                     doc.getId(), doc.getDealId(), dealStatus, owner.getId());

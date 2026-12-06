@@ -7,6 +7,7 @@ import SchoolIcon from '@mui/icons-material/SchoolOutlined';
 import BusinessIcon from '@mui/icons-material/BusinessOutlined';
 import { tokens, fonts } from '../../theme/theme.js';
 import { safeHttpUrl } from '../../utils/formatters.js';
+import { AmldockTag } from '../../components/AmldockTag.jsx';
 
 const dateFmt = (iso) =>
   iso ? new Date(iso).toLocaleDateString('en-NZ', { day: '2-digit', month: 'short', year: 'numeric' }) : null;
@@ -61,6 +62,7 @@ export function MySessionsTab({ sessions, isLoading, isError }) {
                   <Typography sx={{ fontSize: '1rem', fontWeight: 700, color: tokens.ink }}>
                     {s.name}
                   </Typography>
+                  {s.platform && <AmldockTag />}
                   {overdue && (
                     <Chip size="small" label="Overdue" sx={{
                       color: tokens.rejected, backgroundColor: `color-mix(in srgb, ${tokens.rejected} 8%, transparent)`,

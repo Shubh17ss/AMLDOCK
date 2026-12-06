@@ -30,10 +30,21 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/users")
 public class UserController {
+
+    /**
+     * User management is ROOT's and level 1's: compliance officers, support officers and senior
+     * managers, each within their own reporting entity (UserService holds that line). Mirrored by
+     * USER_MANAGER_ROLES in frontend/src/auth/roles.js.
+     */
+    private static final String USER_MANAGER_ROLES =
+            "hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')";
 
     private final UserService users;
     private final UserProfileService profile;
@@ -54,7 +65,7 @@ public class UserController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER','SALES_MANAGER')")
+    @PreAuthorize(USER_MANAGER_ROLES)
     public List<UserDto> list(@AuthenticationPrincipal UserPrincipal principal,
                               @RequestParam(required = false) Long firmId,
                               @RequestParam(required = false) Long branchId) {
@@ -66,7 +77,7 @@ public class UserController {
      * {@code membershipId} picks the seat when the user holds several in that entity.
      */
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER','SALES_MANAGER')")
+    @PreAuthorize(USER_MANAGER_ROLES)
     public UserDto get(@AuthenticationPrincipal UserPrincipal principal, @PathVariable Long id,
                        @RequestParam(required = false) Long firmId,
                        @RequestParam(required = false) Long membershipId) {
@@ -115,7 +126,7 @@ public class UserController {
 
     /** {@code firmId} picks the entity ROOT edits the user in; see UserService.update. */
     @PatchMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER','SALES_MANAGER')")
+    @PreAuthorize(USER_MANAGER_ROLES)
     public UserDto update(@AuthenticationPrincipal UserPrincipal principal,
                           @PathVariable Long id, @RequestParam(required = false) Long firmId,
                           @RequestParam(required = false) Long membershipId,
@@ -126,6 +137,10 @@ public class UserController {
         UserService.Member existing = users.findVisibleById(principal, id,
                 req.realEstateFirmId() != null ? req.realEstateFirmId() : firmId, membershipId);
         Role before = existing.role();
+        Long branchBefore = existing.branchId();
+        // The seats the account holds here, so a role change that folds some away (going up to
+        // firm level takes every branch seat with it) can say so in the trail.
+        Set<Long> seatsBefore = seatIds(id, existing.firmId());
         boolean wasActive = existing.active();
         String previousEmail = existing.user().getEmail();
         int tokenVersionBefore = existing.user().getTokenVersion();
@@ -140,9 +155,14 @@ public class UserController {
         }
         audit.record(AuditAction.USER_UPDATED, "User", u.getId(),
                 "Updated user " + u.getEmail());
-        if (req.role() != null && req.role() != before) {
+        if (m.role() != before || !Objects.equals(m.branchId(), branchBefore)) {
+            Set<Long> seatsAfter = seatIds(id, m.firmId());
+            long folded = seatsBefore.stream().filter(sid -> !seatsAfter.contains(sid)).count();
             audit.record(AuditAction.ROLE_CHANGED, "User", u.getId(),
-                    "Role changed from " + before + " to " + m.role());
+                    "Role changed from " + seatLabel(before, branchBefore) + " to "
+                            + seatLabel(m.role(), m.branchId())
+                            + (folded == 0 ? "" : "; " + folded + " other seat" + (folded == 1 ? "" : "s")
+                                    + " in this reporting entity removed"));
         }
         if (m.active() != wasActive) {
             String where = m.firmId() == null ? "" : " in reporting entity " + m.firmId();
@@ -161,9 +181,18 @@ public class UserController {
         return UserDto.from(m);
     }
 
-    /** Off-boarding, like suspending: root, compliance officers and senior managers only. */
+    private Set<Long> seatIds(Long userId, Long firmId) {
+        if (firmId == null) return Set.of();
+        return users.seatsIn(userId, firmId).stream().map(FirmMembership::getId).collect(Collectors.toSet());
+    }
+
+    private static String seatLabel(Role role, Long branchId) {
+        return role + (branchId == null ? " (whole reporting entity)" : " (branch " + branchId + ")");
+    }
+
+    /** Off-boarding, like suspending: ROOT and level 1 only. */
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize(USER_MANAGER_ROLES)
     public ResponseEntity<Void> delete(@AuthenticationPrincipal UserPrincipal principal,
                                        @PathVariable Long id,
                                        @RequestParam(required = false) Long firmId,

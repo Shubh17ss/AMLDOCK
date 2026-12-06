@@ -54,7 +54,7 @@ public class TransactionMonitoringService {
     /**
      * A close, with what it closed at.
      *
-     * @param propertySold null for a close forced by override, which records no sale outcome
+     * @param propertySold whether the property sold; null records no sale outcome
      * @param saleTotal    the sale price, or the sum of a development's units; null when not sold
      */
     public void recordClose(Deal deal, Long actorId, String note, Boolean propertySold, BigDecimal saleTotal) {

@@ -5,19 +5,23 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The role hierarchy is a security boundary, so the "who may create whom" matrix is pinned
- * here rather than left to the enum's arithmetic.
+ * The role model is a security boundary, so the "who may create whom" matrix and the four levels
+ * are pinned here rather than left to the enum's logic.
  */
 class RoleTest {
 
+    private static final Role[] LEVEL_1 = {
+            Role.AML_COMPLIANCE_OFFICER, Role.AML_SUPPORT_OFFICER, Role.SENIOR_MANAGER};
+    private static final Role[] EVERYONE_ELSE = {
+            Role.ADMIN, Role.SALES_MANAGER, Role.AGENT, Role.AGENT_PA, Role.AUDIT, Role.FINANCE};
+
     @Test
-    void firmLevelRolesMayAppointTheirPeers() {
-        for (Role actor : new Role[]{Role.AML_COMPLIANCE_OFFICER, Role.SENIOR_MANAGER}) {
-            assertThat(actor.canCreate(Role.AML_COMPLIANCE_OFFICER)).isTrue();
-            assertThat(actor.canCreate(Role.SENIOR_MANAGER)).isTrue();
+    void levelOneMayCreateEveryRoleButRootTheirPeersIncluded() {
+        for (Role actor : LEVEL_1) {
+            assertThat(actor.managesUsers()).as("%s manages users", actor).isTrue();
             assertThat(actor.creatableRoles())
-                    .contains(Role.AML_COMPLIANCE_OFFICER, Role.SENIOR_MANAGER, Role.SALES_MANAGER,
-                            Role.AGENT, Role.AGENT_PA, Role.ADMIN)
+                    .as("%s creates", actor)
+                    .hasSize(Role.values().length - 1)
                     .doesNotContain(Role.ROOT);
         }
     }
@@ -25,44 +29,55 @@ class RoleTest {
     @Test
     void nobodyMayCreateRoot() {
         for (Role actor : Role.values()) {
-            if (actor != Role.ROOT) {
-                assertThat(actor.canCreate(Role.ROOT))
-                        .as("%s must not be able to create ROOT", actor)
-                        .isFalse();
-            }
+            assertThat(actor.canCreate(Role.ROOT))
+                    .as("%s must not be able to create ROOT", actor)
+                    .isFalse();
         }
     }
 
     @Test
     void rootMayCreateEveryoneButRoot() {
-        assertThat(Role.ROOT.canCreate(Role.ROOT)).isFalse();
+        assertThat(Role.ROOT.managesUsers()).isTrue();
         assertThat(Role.ROOT.creatableRoles()).hasSize(Role.values().length - 1);
     }
 
+    /** Levels 2–4 manage nobody: the sales manager lost its branch user page in this redesign. */
     @Test
-    void peerCreationDoesNotLeakBelowFirmLevel() {
-        // The peer exception is firm-level only — branch roles keep the strict rank rule.
-        assertThat(Role.SALES_MANAGER.canCreate(Role.SALES_MANAGER)).isFalse();
-        assertThat(Role.SALES_MANAGER.canCreate(Role.SENIOR_MANAGER)).isFalse();
-        assertThat(Role.SALES_MANAGER.canCreate(Role.AML_COMPLIANCE_OFFICER)).isFalse();
-        assertThat(Role.AGENT.creatableRoles()).isEmpty();
-        assertThat(Role.AGENT_PA.creatableRoles()).isEmpty();
-        assertThat(Role.ADMIN.creatableRoles()).isEmpty();
+    void onlyRootAndLevelOneManageUsers() {
+        for (Role actor : EVERYONE_ELSE) {
+            assertThat(actor.managesUsers()).as("%s manages users", actor).isFalse();
+            assertThat(actor.creatableRoles()).as("%s creates", actor).isEmpty();
+        }
     }
 
     @Test
-    void branchRolesMayNotEscalateToFirmLevel() {
-        for (Role actor : new Role[]{Role.AGENT, Role.AGENT_PA, Role.ADMIN, Role.SALES_MANAGER}) {
-            assertThat(actor.canCreate(Role.SENIOR_MANAGER)).isFalse();
-            assertThat(actor.canCreate(Role.AML_COMPLIANCE_OFFICER)).isFalse();
+    void theFourLevels() {
+        assertThat(Role.ROOT.level()).isZero();
+        for (Role r : LEVEL_1) assertThat(r.level()).as(r.name()).isEqualTo(1);
+        assertThat(Role.ADMIN.level()).isEqualTo(2);
+        assertThat(Role.SALES_MANAGER.level()).isEqualTo(2);
+        assertThat(Role.AGENT.level()).isEqualTo(3);
+        assertThat(Role.AGENT_PA.level()).isEqualTo(3);
+        assertThat(Role.AUDIT.level()).isEqualTo(4);
+        assertThat(Role.FINANCE.level()).isEqualTo(4);
+    }
+
+    /** Level 2 is the branch admin and the sales manager, alike. */
+    @Test
+    void theBranchManagersAreTheBranchAdminAndTheSalesManager() {
+        for (Role r : Role.values()) {
+            assertThat(r.isBranchManager()).as(r.name())
+                    .isEqualTo(r == Role.ADMIN || r == Role.SALES_MANAGER);
         }
+        assertThat(Role.ADMIN.isBranchLevel()).isTrue();
+        assertThat(Role.SALES_MANAGER.isBranchLevel()).isTrue();
     }
 
     /** The support officer is the compliance officer under another name. */
     @Test
     void aSupportOfficerIsAComplianceOfficerInAllButName() {
         Role so = Role.AML_SUPPORT_OFFICER, co = Role.AML_COMPLIANCE_OFFICER;
-        assertThat(so.privilegeRank()).isEqualTo(co.privilegeRank());
+        assertThat(so.level()).isEqualTo(co.level());
         assertThat(so.isFirmLevel()).isTrue();
         assertThat(so.isComplianceOfficer()).isTrue();
         assertThat(so.canDeleteRecords()).isTrue();

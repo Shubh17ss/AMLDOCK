@@ -3,6 +3,10 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { LinearProgress } from '@mui/material';
 import { AppShell } from '../components/AppShell.jsx';
 import { ProtectedRoute } from '../auth/ProtectedRoute.jsx';
+import { PlatformConsoleShell } from '../platform/PlatformConsoleShell.jsx';
+import { PlatformOverviewPage } from '../platform/PlatformOverviewPage.jsx';
+import { PlatformTrainingPage } from '../platform/PlatformTrainingPage.jsx';
+import { PLATFORM_CONSOLE_PATH, PLATFORM_TRAINING_PATH } from '../platform/paths.js';
 import { LandingPage } from '../pages/LandingPage.jsx';
 import { PricingPage } from '../pages/PricingPage.jsx';
 import { ContactPage } from '../pages/ContactPage.jsx';
@@ -14,12 +18,11 @@ import { LoginPage } from '../pages/LoginPage.jsx';
 import { AdminLoginPage } from '../pages/AdminLoginPage.jsx';
 import { ProfilePage } from '../pages/ProfilePage.jsx';
 import { UserGuidePage } from '../pages/UserGuidePage.jsx';
-import { BranchUsersPage } from '../pages/BranchUsersPage.jsx';
 import { FirmAdminDetailPage } from '../pages/admin/FirmAdminDetailPage.jsx';
 import { ReportingEntityPage, ReportingEntityRedirect } from '../pages/ReportingEntityPage.jsx';
 import { QueriesAdminPage } from '../pages/admin/QueriesAdminPage.jsx';
 import {
-  DEAL_AUTHOR_ROLES, DEAL_CREATOR_ROLES, DEAL_REVIEWER_ROLES, SETTINGS_ROLES, SECTION_READ_ROLES,
+  DEAL_CREATOR_ROLES, DEAL_REVIEWER_ROLES, SETTINGS_ROLES, SECTION_READ_ROLES,
   NOTIFICATION_ADMIN_ROLES,
   FINANCE_SECTION_ROLES, AUDIT_LOG_ROLES, ASSURANCE_ROLES,
   TRAINING_ASSIGNABLE_ROLES, ENTITY_ADMIN_ROLES, REPORTING_ENTITY_ROLES, QUERY_ADMIN_ROLES,
@@ -88,6 +91,12 @@ export function AppRoutes() {
       <Route path="/contact" element={<ContactPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/admin-login" element={<AdminLoginPage />} />
+
+      {/* The platform console: ROOT only, outside AppShell so no firm or branch is in scope. */}
+      <Route element={<ProtectedRoute roles={['ROOT']}><PlatformConsoleShell /></ProtectedRoute>}>
+        <Route path={PLATFORM_CONSOLE_PATH} element={<PlatformOverviewPage />} />
+        <Route path={PLATFORM_TRAINING_PATH} element={<PlatformTrainingPage />} />
+      </Route>
 
       <Route element={<ProtectedRoute><AppShell /></ProtectedRoute>}>
         <Route path="/app" element={<HomeRedirect />} />
@@ -250,8 +259,7 @@ export function AppRoutes() {
           );
         })}
 
-        {/* Wider than DEAL_AUTHOR_ROLES: a sales manager or compliance officer may open a deal
-            without thereby becoming its author. See roles.js DEAL_CREATOR_ROLES. */}
+        {/* The agents and every decider. See roles.js DEAL_CREATOR_ROLES. */}
         <Route path="/deals/new" element={
           <ProtectedRoute roles={DEAL_CREATOR_ROLES}>
             <NewDealPage />
@@ -263,34 +271,27 @@ export function AppRoutes() {
         <Route path="/deals/:id" element={<DealReviewScreen />} />
         {/* CDD Versions: the deal's signed-off versions. Same reach as the deal page. */}
         <Route path="/deals/:id/versions" element={<DealVersionsPage />} />
-        {/* Both role groups: a compliance officer may correct a NEW deal on the broker's
-            behalf, so DEAL_AUTHOR_ROLES alone would lock them out at the router. The real
-            authority is NewDealPage's own mayEdit check and, behind it, assertEditable. */}
+        {/* Everyone who may change a deal: its agent and every decider. The real authority is
+            NewDealPage's own mayEdit check and, behind it, assertEditable. */}
         <Route path="/deals/:id/edit" element={
-          <ProtectedRoute roles={[...DEAL_AUTHOR_ROLES, ...DEAL_REVIEWER_ROLES]}>
+          <ProtectedRoute roles={DEAL_CREATOR_ROLES}>
             <NewDealPage />
           </ProtectedRoute>
         } />
 
         <Route path="/firm/deals" element={
-          <ProtectedRoute roles={['SALES_MANAGER', ...DEAL_REVIEWER_ROLES, 'ROOT']}>
+          <ProtectedRoute roles={[...DEAL_REVIEWER_ROLES, 'ROOT']}>
             <FirmDealsPage />
           </ProtectedRoute>
         } />
         <Route path="/firm/deals/:id" element={
-          <ProtectedRoute roles={['SALES_MANAGER', ...DEAL_REVIEWER_ROLES, 'ROOT']}>
+          <ProtectedRoute roles={[...DEAL_REVIEWER_ROLES, 'ROOT']}>
             <DealReviewScreen />
           </ProtectedRoute>
         } />
         <Route path="/firm/deals/:id/versions" element={
-          <ProtectedRoute roles={['SALES_MANAGER', ...DEAL_REVIEWER_ROLES, 'ROOT']}>
+          <ProtectedRoute roles={[...DEAL_REVIEWER_ROLES, 'ROOT']}>
             <DealVersionsPage />
-          </ProtectedRoute>
-        } />
-
-        <Route path="/branch-users" element={
-          <ProtectedRoute roles={['SALES_MANAGER']}>
-            <BranchUsersPage />
           </ProtectedRoute>
         } />
 

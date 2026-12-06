@@ -30,8 +30,8 @@ import static org.mockito.Mockito.when;
 /**
  * The role redesign's user-management rules:
  * <ul>
- *   <li>a senior manager may manage (suspend, remove) compliance and support officers; officers
- *       still may not manage a senior manager or each other, and nobody removes themselves;</li>
+ *   <li>level 1 — compliance officers, support officers and senior managers — are equals: each
+ *       may suspend, edit and remove the others in their firm; nobody removes themselves;</li>
  *   <li>firm-level staff may appoint auditors (no longer ROOT's alone);</li>
  *   <li>an account seated in several branches is acted on one seat at a time.</li>
  * </ul>
@@ -94,7 +94,7 @@ class UserServiceOfficersTest {
         return new UpdateUserRequest(null, null, null, null, null, active);
     }
 
-    /* ---------- senior manager over officers ---------- */
+    /* ---------- level 1 manages level 1 ---------- */
 
     @Test
     void aSeniorManagerMaySuspendAComplianceOfficer() {
@@ -116,12 +116,12 @@ class UserServiceOfficersTest {
     }
 
     @Test
-    void aSeniorManagerStillCannotManageAnotherSeniorManager() {
-        target(52L, Role.SENIOR_MANAGER, null);
+    void aSeniorManagerMayRemoveAnotherSeniorManager() {
+        User other = target(52L, Role.SENIOR_MANAGER, null);
 
-        assertThatThrownBy(() -> service.delete(seniorManager, 52L, null))
-                .isInstanceOf(ForbiddenException.class)
-                .hasMessageContaining("platform administrator");
+        service.delete(seniorManager, 52L, null);
+
+        verify(users).delete(other);
     }
 
     @Test
@@ -133,28 +133,29 @@ class UserServiceOfficersTest {
                 .hasMessageContaining("your own account");
     }
 
+    /** No officer is shielded from the others: the three level-1 roles carry the same rights. */
     @Test
-    void officersCannotManageASeniorManager() {
-        target(52L, Role.SENIOR_MANAGER, null);
+    void officersMayManageASeniorManager() {
+        User manager = target(52L, Role.SENIOR_MANAGER, null);
 
-        for (UserPrincipal officer : new UserPrincipal[]{amlco, amlso}) {
-            assertThatThrownBy(() -> service.delete(officer, 52L, null))
-                    .isInstanceOf(ForbiddenException.class);
-        }
+        service.update(amlco, 52L, null, new UpdateUserRequest("Renamed", null, null, null, null, null));
+        assertThat(manager.getFullName()).isEqualTo("Renamed");
+
+        service.delete(amlso, 52L, null);
+        verify(users).delete(manager);
     }
 
     @Test
-    void officersCannotDeleteEachOther() {
-        target(53L, Role.AML_SUPPORT_OFFICER, null);
+    void officersMayDeleteEachOther() {
+        User officer = target(53L, Role.AML_SUPPORT_OFFICER, null);
 
-        assertThatThrownBy(() -> service.delete(amlco, 53L, null))
-                .isInstanceOf(ForbiddenException.class)
-                .hasMessageContaining("senior manager");
+        service.delete(amlco, 53L, null);
+
+        verify(users).delete(officer);
     }
 
-    /** Status is the one thing firm-level peers may change on each other. */
     @Test
-    void butMaySuspendEachOther() {
+    void andMaySuspendEachOther() {
         User officer = target(54L, Role.AML_COMPLIANCE_OFFICER, null);
 
         service.update(amlso, 54L, null, setActive(false));

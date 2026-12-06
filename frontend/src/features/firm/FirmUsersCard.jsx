@@ -1,22 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Alert, Box, Button, Card, CardContent, Chip, Dialog, DialogActions, DialogContent,
-  DialogTitle, Divider, IconButton, Paper, Stack, Table, TableBody, TableCell,
-  TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
+  Alert, Button, Card, CardContent, Chip, Divider, IconButton, Paper, Stack, Table, TableBody,
+  TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography,
 } from '@mui/material';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
-import { deleteUser, listUsers, updateUser } from '../../api/users.js';
+import { deleteUser, listUsers } from '../../api/users.js';
 import { canManageMember, roleLabel } from '../../auth/roles.js';
 import { CreateUserDialog } from '../../components/CreateUserDialog.jsx';
+import { EditUserDialog } from '../../components/EditUserDialog.jsx';
 import { tokens } from '../../theme/theme.js';
-import { emailFieldProps, isBadEmail } from '../../utils/email.js';
 
 
 /**
- * Users belonging to a single firm, with add / edit (name+email) / delete.
- * Scoped by `firmId`; ROOT may manage any firm, firm-level/sales-manager are pinned server-side.
+ * Users belonging to a single firm, with add / edit (name, email, role, branch) / delete.
+ * Scoped by `firmId`; ROOT may manage any firm, level 1 is pinned to its own server-side.
  */
 export function FirmUsersCard({ firmId, currentUser, title = 'Firm users' }) {
   const qc = useQueryClient();
@@ -26,9 +25,8 @@ export function FirmUsersCard({ firmId, currentUser, title = 'Firm users' }) {
 
   const rows = (usersQ.data ?? []).filter((u) => u.realEstateFirmId === firmId);
 
-  // Mirrors UserService.assertCanManage (see canManageMember): ROOT manages anyone in a firm; a
-  // senior manager may manage compliance and support officers but no other firm-level peer; a
-  // sales manager only the branch staff below them. Nobody manages their own row from here.
+  // Mirrors UserService.assertCanManage (see canManageMember): ROOT manages anyone in a firm, and
+  // level 1 everyone in its own. Nobody manages their own row from here.
   const isProtected = (u) => {
     if (currentUser?.role === 'ROOT') return false;
     if (u.id === currentUser?.userId) return true;
@@ -75,22 +73,19 @@ export function FirmUsersCard({ firmId, currentUser, title = 'Firm users' }) {
                         <Typography variant="caption" sx={{ color: tokens.muted }}>—</Typography>
                       ) : (
                         <>
-                          <Tooltip title="Edit name / email">
+                          <Tooltip title="Edit user, role or branch">
                             <IconButton size="small" onClick={() => setEditTarget(u)}>
                               <EditIcon fontSize="small" />
                             </IconButton>
                           </Tooltip>
-                          {/* Off-boarding is for root, compliance officers and senior managers. */}
-                          {currentUser?.role !== 'SALES_MANAGER' && (
-                            <Tooltip title="Delete user">
-                              <IconButton size="small" color="error"
-                                onClick={() => {
-                                  if (window.confirm(`Delete ${u.email}? This cannot be undone.`)) deleteMut.mutate(u);
-                                }}>
-                                <DeleteOutlineIcon fontSize="small" />
-                              </IconButton>
-                            </Tooltip>
-                          )}
+                          <Tooltip title="Delete user">
+                            <IconButton size="small" color="error"
+                              onClick={() => {
+                                if (window.confirm(`Delete ${u.email}? This cannot be undone.`)) deleteMut.mutate(u);
+                              }}>
+                              <DeleteOutlineIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
                         </>
                       )}
                     </TableCell>
@@ -115,52 +110,8 @@ export function FirmUsersCard({ firmId, currentUser, title = 'Firm users' }) {
         currentUser={currentUser}
         lockedFirmId={firmId}
       />
-      <EditUserDialog target={editTarget} firmId={firmId} onClose={() => setEditTarget(null)} />
+      <EditUserDialog target={editTarget} firmId={firmId} currentUser={currentUser}
+                      onClose={() => setEditTarget(null)} />
     </Card>
-  );
-}
-
-function EditUserDialog({ target, firmId, onClose }) {
-  const qc = useQueryClient();
-  const open = Boolean(target);
-  const [form, setForm] = useState({ fullName: '', email: '' });
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    if (target) setForm({ fullName: target.fullName ?? '', email: target.email ?? '' });
-  }, [target?.id]);
-
-  const mut = useMutation({
-    mutationFn: () => updateUser(target.id, { fullName: form.fullName, email: form.email }, firmId,
-      target.membershipId),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['users'] }); setError(null); onClose(); },
-    onError: (err) => setError(err.response?.data?.message || 'Failed to update user'),
-  });
-
-  const ch = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const submit = (e) => { e.preventDefault(); mut.mutate(); };
-
-  return (
-    <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth>
-      <Box component="form" onSubmit={submit}>
-        <DialogTitle>Edit user</DialogTitle>
-        <DialogContent>
-          <Stack spacing={2} sx={{ mt: 1 }}>
-            <TextField label="Full name" value={form.fullName} onChange={ch('fullName')} required />
-            <TextField label="Email" type="email" value={form.email} onChange={ch('email')} required
-                       {...emailFieldProps(form.email, 'Applied immediately, without a code sent to the new address — '
-                         + 'this is the way to repair a mistyped email, since that person cannot '
-                         + 'receive one. Their current address is notified of the change.')} />
-            {error && <Alert severity="error">{error}</Alert>}
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="contained" disabled={mut.isPending || !form.fullName || !form.email || isBadEmail(form.email)}>
-            {mut.isPending ? 'Saving…' : 'Save'}
-          </Button>
-        </DialogActions>
-      </Box>
-    </Dialog>
   );
 }

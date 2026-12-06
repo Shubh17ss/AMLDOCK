@@ -142,9 +142,11 @@ public class AssuranceService {
                 .orElseThrow(() -> new NotFoundException("Deal " + dealId + " not found"));
         UserPrincipal actor = currentPrincipal();
         lifecycle.assertCanRead(d, actor, firmIdOf(d));
-        // The controller's @PreAuthorize says the same; this one is scoped to the deal's firm.
+        // The controller's @PreAuthorize says the same; this one is scoped to the deal — the read
+        // check above holds level 1 to its firm and level 2 to its branch.
         if (!DealLifecycleService.isDecider(actor.role())) {
-            throw new ForbiddenException("Only compliance may assure a deal");
+            throw new ForbiddenException(
+                    "Only a compliance officer, senior manager, branch admin or sales manager may assure a deal");
         }
         if (!ASSURABLE.contains(d.getStatus())) {
             throw new BadRequestException("Only a verified or closed deal can be assured");

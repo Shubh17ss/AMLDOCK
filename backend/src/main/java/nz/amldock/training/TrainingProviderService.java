@@ -95,7 +95,7 @@ public class TrainingProviderService {
                     "Only ROOT, a senior manager or a compliance officer may delete a provider");
         }
         if (actor.role() != Role.ROOT) {
-            TrainingScope.assertSameFirm(actor, p.getRealEstateFirmId(), "provider");
+            TrainingScope.assertMayChange(actor, p.getRealEstateFirmId(), "provider");
         }
         // The FK is ON DELETE RESTRICT — say why rather than letting a constraint error surface.
         if (sessions.existsByTrainingProviderId(p.getId())) {

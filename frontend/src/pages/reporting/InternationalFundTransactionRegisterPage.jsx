@@ -80,7 +80,13 @@ export function InternationalFundTransactionRegisterPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [toDelete, setToDelete] = useState(null);
 
-  const mayDelete = canDelete(user?.role);
+  // Compliance deletes any entry; finance, keeping this register, deletes its own branch's — not a
+  // firm-wide one (InternationalFundTransactionService.mayDeleteEntry). The column shows for both;
+  // whether a given row offers it is mayDeleteEntry.
+  const isFinance = user?.role === 'FINANCE';
+  const mayDelete = canDelete(user?.role) || isFinance;
+  const mayDeleteEntry = (tx) => canDelete(user?.role)
+    || (isFinance && tx.firmBranchId != null && tx.firmBranchId === user?.firmBranchId);
   // AUDIT reads this register but files nothing into it.
   const mayWrite = canWrite(user?.role);
   // The delete action gets its own column at the far right so it never sits under "File".
@@ -232,11 +238,13 @@ export function InternationalFundTransactionRegisterPage() {
                   </TableCell>
                   {mayDelete && (
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap', width: 56 }}>
-                      <Tooltip title="Delete this entry">
-                        <IconButton size="small" onClick={() => setToDelete(tx)}>
-                          <DeleteOutlineIcon fontSize="small" sx={{ color: tokens.rejected }} />
-                        </IconButton>
-                      </Tooltip>
+                      {mayDeleteEntry(tx) && (
+                        <Tooltip title="Delete this entry">
+                          <IconButton size="small" onClick={() => setToDelete(tx)}>
+                            <DeleteOutlineIcon fontSize="small" sx={{ color: tokens.rejected }} />
+                          </IconButton>
+                        </Tooltip>
+                      )}
                     </TableCell>
                   )}
                 </TableRow>

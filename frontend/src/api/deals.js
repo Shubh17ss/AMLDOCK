@@ -62,7 +62,7 @@ export async function resumeDeal(id, note) {
   return data;
 }
 
-/** REVIEW → ON_HOLD. */
+/** NEW | REVIEW → ON_HOLD. */
 export async function holdDeal(id, note) {
   const { data } = await apiClient.post(`/deals/${id}/hold`, { note });
   return data;
@@ -94,7 +94,7 @@ export async function getVerificationReadiness(id) {
   return data;
 }
 
-/** REVIEW → VERIFIED. */
+/** NEW | REVIEW → VERIFIED. */
 export async function verifyDeal(id, note) {
   const { data } = await apiClient.post(`/deals/${id}/verify`, { note });
   return data;
@@ -127,7 +127,7 @@ export async function closeDeal(id, payload) {
 /**
  * CLOSED → VERIFIED. Takes a closed deal back so its sale detail can be corrected.
  *
- * Not `reopenDeal`, which lands in REVIEW because a reopened sign-off is compliance's to redo.
+ * Not `reopenDeal`, which lands in REVIEW because a reopened sign-off is the deciders' to redo.
  * Nothing here questions the verification, so it writes no version and leaves the original
  * sign-off stamp alone — closing again is how the figures get replaced.
  */
@@ -142,14 +142,9 @@ export async function getDealSale(id) {
   return data;
 }
 
-/** REVIEW | ON_HOLD → NEW, handing edit rights back to the broker. */
+/** REVIEW | ON_HOLD | VERIFIED → NEW. Out of VERIFIED it stamps the signed-off version as reopened. */
 export async function revertDeal(id, note) {
   const { data } = await apiClient.post(`/deals/${id}/revert`, { note });
-  return data;
-}
-
-export async function overrideDeal(id, targetStatus, reason) {
-  const { data } = await apiClient.post(`/deals/${id}/override`, { targetStatus, reason });
   return data;
 }
 

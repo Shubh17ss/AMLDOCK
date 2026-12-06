@@ -14,6 +14,7 @@ import { CoursePlayerDialog } from './CoursePlayerDialog.jsx';
 import { formatBytes } from './CourseContentUploader.jsx';
 import { useToast } from '../../components/ToastProvider.jsx';
 import { tokens, fonts } from '../../theme/theme.js';
+import { AmldockTag } from '../../components/AmldockTag.jsx';
 
 const dateFmt = (iso) =>
   iso ? new Date(iso).toLocaleDateString('en-NZ', { day: '2-digit', month: 'short', year: 'numeric' }) : null;
@@ -97,6 +98,7 @@ export function MyCoursesTab({ courses, isLoading, isError }) {
                   <Typography sx={{ fontSize: '1rem', fontWeight: 700, color: tokens.ink }}>
                     {c.name}
                   </Typography>
+                  {c.platform && <AmldockTag />}
                   <Chip
                     size="small"
                     label={done ? 'Done' : 'Complete assessment'}

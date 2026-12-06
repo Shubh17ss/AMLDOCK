@@ -20,9 +20,11 @@ import java.time.Instant;
 /**
  * The assurance register, and the verdict a reviewer records on a signed-off version.
  *
- * <p>The register is compliance's own workspace, so it is not open to every role that can read a
- * deal: an agent has no use for a list of other people's sign-offs. ROOT and AUDIT read it too,
- * because checking that assurance is being done is part of what they are there for.
+ * <p>The register is the deciders' own workspace — level 1 across the firm, level 2 (branch
+ * admins, sales managers) for their branch, both scoped by DealScope — so it is not open to every
+ * role that can read a deal: an agent has no use for a list of other people's sign-offs. ROOT and
+ * AUDIT read it too, because checking that assurance is being done is part of what they are there
+ * for.
  */
 @RestController
 public class AssuranceController {
@@ -40,7 +42,8 @@ public class AssuranceController {
      * @param assurance filter on the latest version's verdict: AWAITING, ASSURED or ACTION_REQUIRED
      */
     @GetMapping("/api/assurance")
-    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER','ROOT','AUDIT')")
+    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER',"
+            + "'ADMIN','SALES_MANAGER','ROOT','AUDIT')")
     public PageResponse<AssuranceDealDto> list(@RequestParam(required = false) Long firmId,
                                                @RequestParam(required = false) Long branchId,
                                                @RequestParam(required = false) Instant from,
@@ -54,7 +57,7 @@ public class AssuranceController {
     }
 
     @PutMapping("/api/deals/{dealId}/versions/{versionNo}/assurance")
-    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')")
+    @PreAuthorize("hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER','ADMIN','SALES_MANAGER')")
     public AssuranceVersionDto update(@DealRef Long dealId, @PathVariable Integer versionNo,
                                       @Valid @RequestBody UpdateAssuranceRequest req) {
         return assurance.update(dealId, versionNo, req);

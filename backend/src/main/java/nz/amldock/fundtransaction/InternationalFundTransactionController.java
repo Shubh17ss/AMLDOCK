@@ -60,9 +60,10 @@ public class InternationalFundTransactionController {
     }
 
     @DeleteMapping("/{id}")
-    // Mirrors Role.canDeleteRecords(), which the service re-checks. A SpEL annotation cannot call
-    // the enum cleanly, so the outer gate stays a literal list — as DocumentReviewController's does.
-    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER')")
+    // Role.canDeleteRecords() plus FINANCE, which may delete its own branch's entries; the service
+    // re-checks both (InternationalFundTransactionService.mayDeleteEntry). A SpEL annotation cannot
+    // call the enum cleanly, so the outer gate stays a literal list.
+    @PreAuthorize("hasAnyRole('ROOT','SENIOR_MANAGER','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','FINANCE')")
     public ResponseEntity<Void> delete(@PathVariable Long id) {
         transactions.delete(id);
         return ResponseEntity.noContent().build();

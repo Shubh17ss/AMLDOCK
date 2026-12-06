@@ -75,6 +75,11 @@ class FirmOffboardingDbTest {
         for (Long f : firmIds) {
             Map<String, Object> p = Map.of("f", f);
             jdbc.update("DELETE FROM deal WHERE firm_branch_id IN (SELECT id FROM firm_branch WHERE real_estate_firm_id = :f)", p);
+            // Seats activated here enrol their accounts in any AMLDOCK training on the dev data.
+            String people = "SELECT app_user_id FROM firm_membership WHERE real_estate_firm_id = :f"
+                    + " UNION SELECT id FROM app_user WHERE real_estate_firm_id = :f";
+            jdbc.update("DELETE FROM training_course_assignee WHERE user_id IN (" + people + ")", p);
+            jdbc.update("DELETE FROM training_session_attendee WHERE user_id IN (" + people + ")", p);
             jdbc.update("DELETE FROM app_user WHERE id IN (SELECT app_user_id FROM firm_membership WHERE real_estate_firm_id = :f)"
                     + " AND id NOT IN (SELECT app_user_id FROM firm_membership WHERE real_estate_firm_id <> :f)", p);
             jdbc.update("DELETE FROM firm_membership WHERE real_estate_firm_id = :f", p);

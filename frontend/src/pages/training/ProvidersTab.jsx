@@ -8,7 +8,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { listTrainingProviders, deleteTrainingProvider } from '../../api/training.js';
 import { AddProviderDialog } from './AddProviderDialog.jsx';
 import { SearchField, matchesSearch } from '../../components/SearchField.jsx';
-import { useDashboardScope } from '../../dashboard/DashboardScope.jsx';
+import { scopeKey, scopeParams } from './trainingScope.js';
 import { useToast } from '../../components/ToastProvider.jsx';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { canDelete } from '../../auth/roles.js';
@@ -17,12 +17,14 @@ import { tokens } from '../../theme/theme.js';
 const dateFmt = (iso) =>
   iso ? new Date(iso).toLocaleDateString('en-NZ', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 
-/** AML Training › Providers — the organisations that deliver this branch's training. */
-export function ProvidersTab({ addOpen, onCloseAdd }) {
+/**
+ * AML Training › Providers — the organisations that deliver a register's training. `scope` is
+ * the register (see trainingScope.js); AMLDOCK's own providers serve AMLDOCK sessions.
+ */
+export function ProvidersTab({ addOpen, onCloseAdd, scope }) {
   const qc = useQueryClient();
   const { showToast } = useToast();
   const { user } = useAuth();
-  const { firm, branch } = useDashboardScope();
   const [toDelete, setToDelete] = useState(null);
   const [search, setSearch] = useState('');
 
@@ -30,8 +32,8 @@ export function ProvidersTab({ addOpen, onCloseAdd }) {
   const colCount = mayDelete ? 4 : 3;
 
   const providersQ = useQuery({
-    queryKey: ['trainingProviders', firm?.id ?? null, branch?.id ?? null],
-    queryFn: () => listTrainingProviders({ firmId: firm?.id, branchId: branch?.id }),
+    queryKey: ['trainingProviders', ...scopeKey(scope)],
+    queryFn: () => listTrainingProviders(scopeParams(scope)),
   });
   const all = providersQ.data ?? [];
   const rows = useMemo(
@@ -101,7 +103,7 @@ export function ProvidersTab({ addOpen, onCloseAdd }) {
         </Table>
       </TableContainer>
 
-      <AddProviderDialog open={Boolean(addOpen)} onClose={onCloseAdd} />
+      <AddProviderDialog open={Boolean(addOpen)} onClose={onCloseAdd} scope={scope} />
 
       <Dialog open={Boolean(toDelete)} onClose={() => !deleteMut.isPending && setToDelete(null)}
               maxWidth="xs" fullWidth>

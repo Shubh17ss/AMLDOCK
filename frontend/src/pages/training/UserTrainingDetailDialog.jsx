@@ -7,6 +7,7 @@ import RadioButtonUncheckedIcon from '@mui/icons-material/RadioButtonUnchecked';
 import { CompletionProgress } from '../../components/CompletionProgress.jsx';
 import { roleLabel } from '../../auth/roles.js';
 import { tokens, fonts } from '../../theme/theme.js';
+import { AmldockTag } from '../../components/AmldockTag.jsx';
 
 const dateFmt = (iso) =>
   iso ? new Date(iso).toLocaleDateString('en-NZ', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
@@ -27,7 +28,7 @@ function SectionLabel({ children }) {
 }
 
 /** One training item: title, a muted meta line, and a right-aligned status block. */
-function ItemRow({ title, meta, status, overdue }) {
+function ItemRow({ title, meta, status, overdue, platform }) {
   return (
     <Stack direction="row" spacing={1.5} alignItems="flex-start">
       <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -35,6 +36,7 @@ function ItemRow({ title, meta, status, overdue }) {
           <Typography sx={{ fontSize: '0.875rem', fontWeight: 600, color: tokens.ink }}>
             {title}
           </Typography>
+          {platform && <AmldockTag />}
           {overdue && (
             <Chip size="small" label="Overdue" sx={{
               color: tokens.rejected, backgroundColor: `color-mix(in srgb, ${tokens.rejected} 8%, transparent)`,
@@ -117,6 +119,7 @@ export function UserTrainingDetailDialog({ record, branchName, onClose }) {
                     <ItemRow
                       key={session.id}
                       title={session.name}
+                      platform={session.platform}
                       overdue={!done && pastDue(session.sessionDate)}
                       meta={[
                         session.providerName,
@@ -162,6 +165,7 @@ export function UserTrainingDetailDialog({ record, branchName, onClose }) {
                     <ItemRow
                       key={course.id}
                       title={course.name}
+                      platform={course.platform}
                       overdue={!passed && pastDue(course.dueDate)}
                       meta={[
                         course.dueDate ? `Due ${dateFmt(course.dueDate)}` : null,

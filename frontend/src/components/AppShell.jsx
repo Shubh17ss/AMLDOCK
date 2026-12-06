@@ -427,8 +427,8 @@ function roleDisplay(role) {
   switch (role) {
     case 'AGENT':
     case 'AGENT_PA':              return 'Agent workspace';
-    case 'ADMIN':                 return 'Branch admin workspace';
-    case 'SALES_MANAGER':         return 'Branch oversight';
+    case 'ADMIN':
+    case 'SALES_MANAGER':         return 'Branch workspace';
     case 'AML_COMPLIANCE_OFFICER':
     case 'AML_SUPPORT_OFFICER':   return 'Compliance workspace';
     case 'SENIOR_MANAGER':        return 'Senior management';

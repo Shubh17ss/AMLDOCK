@@ -14,6 +14,7 @@ import { ScopeGate } from '../../dashboard/ScopeGate.jsx';
 import { useDashboardScope } from '../../dashboard/DashboardScope.jsx';
 import { useAuth } from '../../auth/AuthContext.jsx';
 import { TRAINING_VIEWER_ROLES, canManageTraining } from '../../auth/roles.js';
+import { branchScope } from './trainingScope.js';
 
 // Tabs as data so role restrictions are a filter rather than a thicket of conditionals.
 // Providers and Users are for the people who run training — and the auditor, who reads them.
@@ -34,6 +35,8 @@ const TABS = [
 export function StaffTrainingPage() {
   const { user } = useAuth();
   const { firm, branch } = useDashboardScope();
+  // The tabs take the register as a prop, so the platform console can show AMLDOCK's own.
+  const scope = branchScope(firm, branch);
   const [tab, setTab] = useState('sessions');
   const [createOpen, setCreateOpen] = useState(false);
   const [courseOpen, setCourseOpen] = useState(false);
@@ -94,15 +97,15 @@ export function StaffTrainingPage() {
           </Box>
 
           {tab === 'sessions' && (
-            <SessionsTab createOpen={createOpen} onCloseCreate={() => setCreateOpen(false)} />
+            <SessionsTab scope={scope} createOpen={createOpen} onCloseCreate={() => setCreateOpen(false)} />
           )}
           {tab === 'courses' && (
-            <CoursesTab createOpen={courseOpen} onCloseCreate={() => setCourseOpen(false)} />
+            <CoursesTab scope={scope} createOpen={courseOpen} onCloseCreate={() => setCourseOpen(false)} />
           )}
           {tab === 'providers' && (
-            <ProvidersTab addOpen={providerOpen} onCloseAdd={() => setProviderOpen(false)} />
+            <ProvidersTab scope={scope} addOpen={providerOpen} onCloseAdd={() => setProviderOpen(false)} />
           )}
-          {tab === 'users' && <UsersTab />}
+          {tab === 'users' && <UsersTab scope={scope} />}
         </Stack>
       </ScopeGate>
     </Stack>

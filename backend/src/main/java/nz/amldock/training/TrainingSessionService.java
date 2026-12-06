@@ -41,6 +41,12 @@ import java.util.stream.Collectors;
  * {@link nz.amldock.user.UserService#findVisible}: training managers (ROOT, compliance officer,
  * senior manager) see every session in the selected scope, while branch staff see only the
  * sessions they have been assigned to — and only their own attendee row within them.
+ *
+ * <p>A session with no reporting entity is AMLDOCK training, set by the platform administrator
+ * in the platform console: everyone who takes training is enrolled automatically
+ * ({@link PlatformTrainingEnrolment}), every entity's register lists it with the roster narrowed
+ * to that entity's people, and only the platform administrator may change it. An entity's
+ * training managers record attendance on it for their own people.
  */
 @Service
 public class TrainingSessionService {
@@ -56,6 +62,7 @@ public class TrainingSessionService {
     private final ScopeStatusGuard scope;
     private final AuditService audit;
     private final TrainingNotifier notifier;
+    private final PlatformTrainingEnrolment enrolment;
 
     public TrainingSessionService(TrainingSessionRepository sessions,
                                   TrainingSessionAttendeeRepository attendees,
@@ -65,7 +72,8 @@ public class TrainingSessionService {
                                   FirmBranchRepository branches,
                                   ScopeStatusGuard scope,
                                   AuditService audit,
-                                  TrainingNotifier notifier) {
+                                  TrainingNotifier notifier,
+                                  PlatformTrainingEnrolment enrolment) {
         this.sessions = sessions;
         this.attendees = attendees;
         this.providers = providers;
@@ -75,6 +83,7 @@ public class TrainingSessionService {
         this.scope = scope;
         this.audit = audit;
         this.notifier = notifier;
+        this.enrolment = enrolment;
     }
 
     /**
@@ -90,10 +99,20 @@ public class TrainingSessionService {
         boolean privileged = canViewWholeRegister(actor.role()) && !mine;
 
         List<TrainingSession> rows;
+        Set<Long> platformRoster = null;
         if (privileged) {
             Long firmId = TrainingScope.resolveTargetFirm(actor, requestedFirmId);
             Long resolvedBranch = resolveBranch(branchId, firmId);
             rows = sessions.findAllScoped(firmId, resolvedBranch);
+            if (firmId != null) {
+                // An entity's register also lists AMLDOCK sessions, showing only its own people's
+                // rows. With no firm (the platform console) they are the whole list.
+                List<TrainingSession> all = new ArrayList<>(rows);
+                all.addAll(sessions.findAllScoped(null, null));
+                all.sort(REGISTER_ORDER);
+                rows = all;
+                platformRoster = TrainingScope.membersInScope(memberships, firmId, resolvedBranch);
+            }
         } else {
             // Keyed on the caller's own id, so this can only ever return sessions they are on.
             Set<Long> assigned = attendees.findAllByUserId(actor.id()).stream()
@@ -101,8 +120,13 @@ public class TrainingSessionService {
                     .collect(Collectors.toSet());
             rows = assigned.isEmpty() ? List.of() : sessions.findAllByIdInOrdered(assigned);
         }
-        return toDtos(rows, actor, privileged);
+        return toDtos(rows, actor, privileged, platformRoster);
     }
+
+    /** Earliest first, newest first among equals — the repository's own order. */
+    private static final Comparator<TrainingSession> REGISTER_ORDER = Comparator
+            .comparing(TrainingSession::getSessionDate, Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(TrainingSession::getId, Comparator.reverseOrder());
 
     @Transactional
     public TrainingSessionDto create(CreateTrainingSessionRequest req) {
@@ -124,13 +148,21 @@ public class TrainingSessionService {
         s.setCreatedByUserId(actor.id());
         TrainingSession saved = sessions.save(s);
 
-        // A brand-new session has no existing roster, so everyone added is newly assigned.
-        List<Long> newlyAssigned = replaceRoster(saved, req.assigneeUserIds());
-        notifyNewlyAssigned(saved, newlyAssigned);
+        List<Long> newlyAssigned;
+        if (TrainingScope.isPlatform(firmId)) {
+            // AMLDOCK training has no roster to pick: it is everyone's, in every entity, and
+            // stays so as people join. Nobody is emailed — it appears in My Training.
+            newlyAssigned = enrolment.enrolEveryoneInSession(saved.getId());
+        } else {
+            // A brand-new session has no existing roster, so everyone added is newly assigned.
+            newlyAssigned = replaceRoster(saved, req.assigneeUserIds());
+            notifyNewlyAssigned(saved, newlyAssigned);
+        }
 
         audit.record(AuditAction.TRAINING_SESSION_CREATED, ENTITY_TYPE, saved.getId(),
-                "Created training session " + saved.getName() + " for " + newlyAssigned.size() + " staff");
-        return toDtos(List.of(saved), actor, true).get(0);
+                "Created " + (TrainingScope.isPlatform(firmId) ? "AMLDOCK training session " : "training session ")
+                        + saved.getName() + " for " + newlyAssigned.size() + " staff");
+        return toDtos(List.of(saved), actor, true, null).get(0);
     }
 
     @Transactional
@@ -138,7 +170,7 @@ public class TrainingSessionService {
         TrainingSession s = sessions.findById(id)
                 .orElseThrow(() -> new NotFoundException("Session " + id + " not found"));
         UserPrincipal actor = TrainingScope.currentPrincipal();
-        TrainingScope.assertSameFirm(actor, s.getRealEstateFirmId(), "session");
+        TrainingScope.assertMayChange(actor, s.getRealEstateFirmId(), "session");
         scope.assertWritable(s.getRealEstateFirmId(), s.getFirmBranchId());
 
         if (req.name() != null && !req.name().isBlank()) s.setName(req.name().trim());
@@ -157,13 +189,14 @@ public class TrainingSessionService {
 
         // A supplied roster replaces the old one; omitting it leaves assignments untouched.
         // Only the people this adds get an email — anyone already on the session is left alone.
-        if (req.assigneeUserIds() != null) {
+        // AMLDOCK training has no roster to edit: it is everyone's.
+        if (req.assigneeUserIds() != null && !TrainingScope.isPlatform(s.getRealEstateFirmId())) {
             notifyNewlyAssigned(s, replaceRoster(s, req.assigneeUserIds()));
         }
 
         audit.record(AuditAction.TRAINING_SESSION_UPDATED, ENTITY_TYPE, s.getId(),
                 "Updated training session " + s.getName());
-        return toDtos(List.of(s), actor, true).get(0);
+        return toDtos(List.of(s), actor, true, null).get(0);
     }
 
     /** Deletes are gated by Role.canDeleteRecords() — and by @PreAuthorize on the controller. */
@@ -178,7 +211,7 @@ public class TrainingSessionService {
                     "Only ROOT, a senior manager or a compliance officer may delete a session");
         }
         if (actor.role() != Role.ROOT) {
-            TrainingScope.assertSameFirm(actor, s.getRealEstateFirmId(), "session");
+            TrainingScope.assertMayChange(actor, s.getRealEstateFirmId(), "session");
         }
         // Attendee rows cascade in the DB; clear them here so the JPA context agrees.
         attendees.deleteAllByTrainingSessionId(s.getId());
@@ -196,6 +229,10 @@ public class TrainingSessionService {
      *
      * Also gated by {@code @PreAuthorize} on the controller; the firm check here is what stops a
      * manager reaching into another firm's session.
+     *
+     * <p>On an AMLDOCK session — everyone's, in every entity — an entity's training managers record
+     * attendance for their own people only; the platform administrator for anyone. Recording who
+     * attended is not changing the session, which stays the platform's.
      */
     @Transactional
     public TrainingSessionDto setAttendeeCompletion(Long id, Long userId, boolean completed) {
@@ -205,7 +242,16 @@ public class TrainingSessionService {
         if (!isTrainingManager(actor.role())) {
             throw new ForbiddenException("Only training managers may record attendance");
         }
-        TrainingScope.assertSameFirm(actor, s.getRealEstateFirmId(), "session");
+        boolean platform = TrainingScope.isPlatform(s.getRealEstateFirmId());
+        if (platform) {
+            if (!actor.role().seesAllFirms()
+                    && !TrainingScope.holdsActiveSeat(memberships, userId, actor.realEstateFirmId())) {
+                throw new ForbiddenException(
+                        "You can record attendance on AMLDOCK training only for people in your own reporting entity");
+            }
+        } else {
+            TrainingScope.assertSameFirm(actor, s.getRealEstateFirmId(), "session");
+        }
         scope.assertWritable(s.getRealEstateFirmId(), s.getFirmBranchId());
 
         TrainingSessionAttendee row = attendees
@@ -222,7 +268,12 @@ public class TrainingSessionService {
             audit.record(AuditAction.TRAINING_SESSION_COMPLETION_CLEARED, ENTITY_TYPE, s.getId(),
                     "Cleared attendance for user " + userId + " on " + s.getName());
         }
-        return toDtos(List.of(s), actor, true).get(0);
+        // An entity's manager gets back their own people's rows of an AMLDOCK session, as in their
+        // register; never the rest of the platform's.
+        Set<Long> visible = platform && !actor.role().seesAllFirms()
+                ? TrainingScope.membersInScope(memberships, actor.realEstateFirmId(), null)
+                : null;
+        return toDtos(List.of(s), actor, true, visible).get(0);
     }
 
     /* ---------- helpers ---------- */
@@ -345,15 +396,31 @@ public class TrainingSessionService {
     /**
      * Assemble DTOs for a page of sessions with a fixed number of queries — one for every
      * roster, one for the users in them, one for the providers, one for the branches.
+     *
+     * @param platformRoster on an AMLDOCK session, whose roster is everyone on the platform, the
+     *                       people this view may see — an entity's register passes its own people.
+     *                       Null shows the whole roster, which only the platform administrator's
+     *                       views do.
      */
     private List<TrainingSessionDto> toDtos(List<TrainingSession> rows, UserPrincipal actor,
-                                            boolean privileged) {
+                                            boolean privileged, Set<Long> platformRoster) {
         if (rows.isEmpty()) return List.of();
 
         List<Long> sessionIds = rows.stream().map(TrainingSession::getId).toList();
-        Map<Long, List<TrainingSessionAttendee>> rosters = attendees
+        Map<Long, List<TrainingSessionAttendee>> rosters = new java.util.HashMap<>(attendees
                 .findAllByTrainingSessionIdIn(sessionIds).stream()
-                .collect(Collectors.groupingBy(TrainingSessionAttendee::getTrainingSessionId));
+                .collect(Collectors.groupingBy(TrainingSessionAttendee::getTrainingSessionId)));
+        // An AMLDOCK session's roster is everyone on the platform. An entity's view keeps only its
+        // own people, counts included; the personal view keeps only the caller's own row.
+        for (TrainingSession s : rows) {
+            if (!TrainingScope.isPlatform(s.getRealEstateFirmId())) continue;
+            List<TrainingSessionAttendee> all = rosters.getOrDefault(s.getId(), List.of());
+            List<TrainingSessionAttendee> kept = !privileged
+                    ? all.stream().filter(a -> a.getUserId().equals(actor.id())).toList()
+                    : platformRoster == null ? all
+                    : all.stream().filter(a -> platformRoster.contains(a.getUserId())).toList();
+            rosters.put(s.getId(), kept);
+        }
 
         Set<Long> userIds = new HashSet<>();
         rosters.values().forEach((list) -> list.forEach((a) -> userIds.add(a.getUserId())));

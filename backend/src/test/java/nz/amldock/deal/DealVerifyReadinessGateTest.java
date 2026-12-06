@@ -37,9 +37,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * Every way into VERIFIED goes through the readiness check: the verify transition and a senior
- * manager's override alike. The checks themselves are covered in VerificationReadinessServiceTest;
- * this is about where they are enforced.
+ * Every way into VERIFIED goes through the readiness check: verifying from review and verifying a
+ * NEW deal directly alike. The checks themselves are covered in VerificationReadinessServiceTest;
+ * this is about where they are enforced — and about what leaving VERIFIED records on the version.
  */
 @ExtendWith(MockitoExtension.class)
 class DealVerifyReadinessGateTest {
@@ -65,6 +65,8 @@ class DealVerifyReadinessGateTest {
             6L, "sm@firm.com", null, Role.SENIOR_MANAGER, FIRM_ID, BRANCH_ID, true);
     final UserPrincipal agent = new UserPrincipal(
             7L, "agent@firm.com", null, Role.AGENT, FIRM_ID, BRANCH_ID, true);
+    final UserPrincipal salesManager = new UserPrincipal(
+            8L, "sales@firm.com", null, Role.SALES_MANAGER, FIRM_ID, BRANCH_ID, true);
 
     @BeforeEach
     void setUp() {
@@ -141,16 +143,52 @@ class DealVerifyReadinessGateTest {
         verify(readiness, never()).assertReady(any());
     }
 
+    /** Verifying a NEW deal skips submitting, not the readiness check. */
     @Test
-    void anOverrideIntoVerifiedIsCheckedToo() {
+    void verifyingANewDealDirectlyIsCheckedToo() {
         asUser(seniorManager);
         deal.setStatus(DealStatus.NEW);
         doThrow(new BadRequestException("Please provide all the mandatory information: Ownership structure"))
                 .when(readiness).assertReady(deal);
 
-        assertThatThrownBy(() -> service.override(DEAL_ID, DealStatus.VERIFIED, "Forcing it"))
+        assertThatThrownBy(() -> service.act(DEAL_ID, DealAction.VERIFY, null))
                 .isInstanceOf(BadRequestException.class);
         verify(versions, never()).snapshotIfVerified(any(), any(), any(), any());
+    }
+
+    @Test
+    void aBranchManagerVerifiesANewDealOfTheirBranch() {
+        asUser(salesManager);
+        deal.setStatus(DealStatus.NEW);
+
+        service.act(DEAL_ID, DealAction.VERIFY, null);
+
+        verify(readiness).assertReady(deal);
+        assertThat(deal.getStatus()).isEqualTo(DealStatus.VERIFIED);
+        verify(versions).snapshotIfVerified(deal, salesManager, null, DealStatus.NEW);
+    }
+
+    /** Both ways back out of VERIFIED stamp the version they leave, so its record says who and why. */
+    @Test
+    void revertingOrReopeningAVerifiedDealStampsTheVersion() {
+        asUser(complianceOfficer);
+        deal.setStatus(DealStatus.VERIFIED);
+        service.act(DEAL_ID, DealAction.REVERT, "Wrong client on the file");
+        assertThat(deal.getStatus()).isEqualTo(DealStatus.NEW);
+        verify(versions).recordReopen(deal, complianceOfficer, "Wrong client on the file");
+
+        deal.setStatus(DealStatus.VERIFIED);
+        service.act(DEAL_ID, DealAction.REOPEN, "New ID supplied");
+        assertThat(deal.getStatus()).isEqualTo(DealStatus.REVIEW);
+        verify(versions).recordReopen(deal, complianceOfficer, "New ID supplied");
+    }
+
+    /** Only leaving VERIFIED takes a sign-off back; reverting a deal still in review stamps nothing. */
+    @Test
+    void revertingFromReviewStampsNothing() {
+        asUser(complianceOfficer);
+        service.act(DEAL_ID, DealAction.REVERT, "Please attach the deed");
+        verify(versions, never()).recordReopen(any(), any(), any());
     }
 
     @Test

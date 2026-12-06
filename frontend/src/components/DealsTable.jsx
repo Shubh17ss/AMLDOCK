@@ -12,7 +12,7 @@ import { DealStatusChip } from './DealStatusChip.jsx';
 import { ClientTypeChip } from './ClientTypeChip.jsx';
 import { opensDealForm, transitionsFrom } from '../data/dealStatus.js';
 import { useAuth } from '../auth/AuthContext.jsx';
-import { canDeleteDeal, canOverride, canWrite, isDealReviewer } from '../auth/roles.js';
+import { canDeleteDeal, canWrite, isDealReviewer } from '../auth/roles.js';
 import { DealStatusDialog } from '../features/deal/DealStatusDialog.jsx';
 import { CloseDealDialog } from '../features/deal/CloseDealDialog.jsx';
 import { DeleteDealDialog } from '../features/deal/DeleteDealDialog.jsx';
@@ -61,7 +61,7 @@ function DealRowMenu({ deal, openPath, user }) {
   });
 
   const mayUpdateStatus = isDealReviewer(user?.role) && canWrite(user?.role)
-    && (transitionsFrom(deal.status).length > 0 || canOverride(user?.role));
+    && transitionsFrom(deal.status).length > 0;
   const mayDelete = canDeleteDeal(user, deal);
 
   const close = () => setAnchor(null);
@@ -104,7 +104,6 @@ function DealRowMenu({ deal, openPath, user }) {
       <DealStatusDialog
         open={statusOpen}
         deal={deal}
-        canOverride={canOverride(user?.role)}
         onClose={() => setStatusOpen(false)}
         submitting={statusMut.isPending}
         onSubmit={(transition, reason) => {
@@ -115,7 +114,7 @@ function DealRowMenu({ deal, openPath, user }) {
             setCloseOpen(true);
             return Promise.resolve();
           }
-          return statusMut.mutateAsync({ transition, reason });
+          return statusMut.mutateAsync({ transition, reason, from: deal.status });
         }}
       />
 
