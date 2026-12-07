@@ -6,7 +6,11 @@ import { ProtectedRoute } from '../auth/ProtectedRoute.jsx';
 import { PlatformConsoleShell } from '../platform/PlatformConsoleShell.jsx';
 import { PlatformOverviewPage } from '../platform/PlatformOverviewPage.jsx';
 import { PlatformTrainingPage } from '../platform/PlatformTrainingPage.jsx';
-import { PLATFORM_CONSOLE_PATH, PLATFORM_TRAINING_PATH } from '../platform/paths.js';
+import { PlatformIssuesPage } from '../platform/PlatformIssuesPage.jsx';
+import { PlatformNotifyPage } from '../platform/PlatformNotifyPage.jsx';
+import {
+  PLATFORM_CONSOLE_PATH, PLATFORM_ISSUES_PATH, PLATFORM_NOTIFY_PATH, PLATFORM_TRAINING_PATH,
+} from '../platform/paths.js';
 import { LandingPage } from '../pages/LandingPage.jsx';
 import { PricingPage } from '../pages/PricingPage.jsx';
 import { ContactPage } from '../pages/ContactPage.jsx';
@@ -98,6 +102,8 @@ export function AppRoutes() {
       <Route element={<ProtectedRoute roles={['ROOT']}><PlatformConsoleShell /></ProtectedRoute>}>
         <Route path={PLATFORM_CONSOLE_PATH} element={<PlatformOverviewPage />} />
         <Route path={PLATFORM_TRAINING_PATH} element={<PlatformTrainingPage />} />
+        <Route path={PLATFORM_ISSUES_PATH} element={<PlatformIssuesPage />} />
+        <Route path={PLATFORM_NOTIFY_PATH} element={<PlatformNotifyPage />} />
       </Route>
 
       <Route element={<ProtectedRoute><AppShell /></ProtectedRoute>}>

@@ -4,6 +4,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -26,6 +27,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>A fixed one-minute window per {@code getRemoteAddr()}, which {@code TrustedProxyConfig} has
  * already resolved to the real client behind a trusted proxy. In memory and per instance: a
  * throttle, not an exact quota. Paths are the decoded servlet path, matched exactly.
+ *
+ * <p>The public contact form ({@link #CONTACT_PATH}) is throttled here too, in a bucket of its own
+ * with a lower limit, so neither eats into the other's budget.
  */
 @Component
 public class LoginRateLimitFilter extends OncePerRequestFilter {
@@ -34,44 +38,70 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
             "/api/auth/otp/request", "/api/auth/otp/verify",
             "/api/auth/admin/login", "/api/auth/admin/verify",
             "/api/auth/mobile/otp/verify");
+    static final String CONTACT_PATH = "/api/contact";
 
     private static final long WINDOW_MILLIS = 60_000;
 
     private final int limitPerMinute;
+    private final int contactLimitPerMinute;
     private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
 
     private record Window(long startedAt, AtomicInteger count) {}
 
-    public LoginRateLimitFilter(@Value("${LOGIN_RATE_LIMIT_PER_MINUTE:20}") int limitPerMinute) {
+    @Autowired
+    public LoginRateLimitFilter(@Value("${LOGIN_RATE_LIMIT_PER_MINUTE:20}") int limitPerMinute,
+                                @Value("${CONTACT_RATE_LIMIT_PER_MINUTE:5}") int contactLimitPerMinute) {
         this.limitPerMinute = limitPerMinute;
+        this.contactLimitPerMinute = contactLimitPerMinute;
+    }
+
+    LoginRateLimitFilter(int limitPerMinute) {
+        this(limitPerMinute, 5);
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
-        if ("POST".equals(request.getMethod())
-                && LIMITED_PATHS.contains(request.getServletPath())
-                && !tryAcquire(request.getRemoteAddr(), System.currentTimeMillis())) {
-            response.setStatus(429);
-            response.setHeader("Retry-After", "60");
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-            response.setCharacterEncoding("UTF-8");
-            // Fixed text only, so nothing here needs escaping. Same shape as ApiError.
-            response.getWriter().write("{\"timestamp\":\"" + Instant.now()
-                    + "\",\"status\":429,\"error\":\"Too Many Requests\","
-                    + "\"message\":\"Too many sign-in attempts — wait a minute and try again\","
-                    + "\"fieldErrors\":[]}");
-            return;
+        if ("POST".equals(request.getMethod())) {
+            String path = request.getServletPath();
+            String refusal = null;
+            if (LIMITED_PATHS.contains(path)
+                    && !tryAcquire(request.getRemoteAddr(), System.currentTimeMillis())) {
+                refusal = "Too many sign-in attempts — wait a minute and try again";
+            } else if (CONTACT_PATH.equals(path)
+                    && !tryAcquireContact(request.getRemoteAddr(), System.currentTimeMillis())) {
+                refusal = "Too many messages — wait a minute and try again";
+            }
+            if (refusal != null) {
+                response.setStatus(429);
+                response.setHeader("Retry-After", "60");
+                response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                response.setCharacterEncoding("UTF-8");
+                // Fixed text only, so nothing here needs escaping. Same shape as ApiError.
+                response.getWriter().write("{\"timestamp\":\"" + Instant.now()
+                        + "\",\"status\":429,\"error\":\"Too Many Requests\","
+                        + "\"message\":\"" + refusal + "\","
+                        + "\"fieldErrors\":[]}");
+                return;
+            }
         }
         chain.doFilter(request, response);
     }
 
     boolean tryAcquire(String ip, long now) {
-        Window w = windows.compute(ip == null ? "unknown" : ip, (k, cur) ->
+        return acquire(ip == null ? "unknown" : ip, now, limitPerMinute);
+    }
+
+    boolean tryAcquireContact(String ip, long now) {
+        return acquire("contact:" + (ip == null ? "unknown" : ip), now, contactLimitPerMinute);
+    }
+
+    private boolean acquire(String key, long now, int limit) {
+        Window w = windows.compute(key, (k, cur) ->
                 cur == null || now - cur.startedAt() >= WINDOW_MILLIS
                         ? new Window(now, new AtomicInteger())
                         : cur);
-        return w.count().incrementAndGet() <= limitPerMinute;
+        return w.count().incrementAndGet() <= limit;
     }
 
     /** Drops finished windows so the map holds only clients seen in the last minute. */

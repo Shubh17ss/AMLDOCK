@@ -54,7 +54,18 @@ public class AuditReadOnlyFilter extends OncePerRequestFilter {
     private static final Set<String> EXEMPT_SELF_SERVICE = Set.of(
             "PATCH /api/users/me",
             "POST /api/users/me/email-change", "POST /api/users/me/email-change/verify",
-            "PUT /api/notification-preferences/me");
+            "PUT /api/notification-preferences/me",
+            // "Report issue !": an auditor may tell the platform team something is wrong.
+            "POST /api/platform-issues");
+
+    /** Closing a notice banner: it changes only what the caller sees. Digits only, so exact. */
+    private static final java.util.regex.Pattern BANNER_DISMISSAL =
+            java.util.regex.Pattern.compile("/api/announcements/\\d+/dismiss");
+
+    static boolean isBannerDismissal(HttpServletRequest request) {
+        return "POST".equals(request.getMethod())
+                && BANNER_DISMISSAL.matcher(request.getServletPath()).matches();
+    }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
@@ -78,6 +89,7 @@ public class AuditReadOnlyFilter extends OncePerRequestFilter {
 
         String path = request.getServletPath();
         return !EXEMPT_PATHS.contains(path)
-                && !EXEMPT_SELF_SERVICE.contains(request.getMethod() + " " + path);
+                && !EXEMPT_SELF_SERVICE.contains(request.getMethod() + " " + path)
+                && !isBannerDismissal(request);
     }
 }

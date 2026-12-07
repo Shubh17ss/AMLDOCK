@@ -1,0 +1,12 @@
+Hi {{recipientName_plain}},
+
+{{title_plain}}
+
+{{message_plain}}
+
+Open AMLDOCK: {{appUrl}}
+
+You are receiving this because you have an AMLDOCK account. Notices like this one are sent by
+the AMLDOCK team to every user, for things such as planned maintenance or a known issue.
+
+-- AMLDOCK

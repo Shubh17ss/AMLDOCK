@@ -57,7 +57,9 @@ public class SecurityConfig {
                                 // Native mobile app. Logout is open so a token whose access JWT
                                 // has expired can still be revoked; holding it is the proof.
                                 "/api/auth/mobile/otp/verify", "/api/auth/mobile/refresh",
-                                "/api/auth/mobile/logout").permitAll()
+                                "/api/auth/mobile/logout",
+                                // The public website's contact form; throttled per IP.
+                                "/api/contact").permitAll()
                         // Load-balancer probes, plus the Prometheus scrape. Prometheus is exposed only
                         // by profiles that also move actuator to a separate management port, which
                         // is reachable inside the VPC/compose network only, never via the ALB.

@@ -127,4 +127,12 @@ class AuditReadOnlyFilterTest {
         assertThat(passes("PATCH", "/api/users/9", "/api/users/9")).isFalse();
         assertThat(passes("POST", "/api/users/me", "/api/users/me")).isFalse();
     }
+
+    @Test
+    void auditMayReportAnIssueButNothingElseUnderIt() throws Exception {
+        signInAs(Role.AUDIT);
+        assertThat(passes("POST", "/api/platform-issues", "/api/platform-issues")).isTrue();
+        assertThat(passes("POST", "/api/platform-issues/1/resolve", "/api/platform-issues/1/resolve")).isFalse();
+        assertThat(passes("DELETE", "/api/platform-issues", "/api/platform-issues")).isFalse();
+    }
 }

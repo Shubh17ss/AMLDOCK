@@ -4,23 +4,39 @@ import { SiteLayout, PageHead } from '../site/SiteLayout.jsx';
 import { Button } from '../site/ui/Button.jsx';
 import { Check } from '../site/ui/icons.jsx';
 import { CONTACT_EMAIL, LOCATION } from '../site/content/company.js';
+import { sendContactMessage } from '../api/contact.js';
 
-const EMPTY = { name: '', email: '', agency: '', message: '' };
+// `website` is a honeypot: hidden from people, so only a bot fills it in.
+const EMPTY = { name: '', email: '', agency: '', message: '', website: '' };
 
 export function ContactPage() {
   const [form, setForm] = useState(EMPTY);
   const [sent, setSent] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState(null);
 
   const handleChange = (e) => setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
 
-  // NOTE: nothing is sent. There is no contact endpoint yet, so submitting only shows the
-  // confirmation. Wire this to the backend before relying on the form for enquiries.
-  const handleSubmit = (e) => {
+  // Emails the enquiry to the AMLDOCK team. On failure the form keeps what was typed.
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    setSent(true);
+    if (sending || incomplete) return;
+    setSending(true);
+    setError(null);
+    try {
+      await sendContactMessage(form);
+      setSent(true);
+    } catch (err) {
+      const data = err?.response?.data;
+      const field = data?.fieldErrors?.[0]?.message;
+      setError(field || (err?.response?.status === 400 ? null : data?.message)
+        || `We couldn't send your message. Please email ${CONTACT_EMAIL} instead.`);
+    } finally {
+      setSending(false);
+    }
   };
 
-  const incomplete = !form.name || !form.email || !form.message;
+  const incomplete = !form.name.trim() || !form.email.trim() || !form.agency.trim() || !form.message.trim();
 
   return (
     <SiteLayout>
@@ -67,7 +83,7 @@ export function ContactPage() {
               </div>
               <div className="site-field">
                 <label htmlFor="c-agency">Agency</label>
-                <input id="c-agency" name="agency" type="text" autoComplete="organization" value={form.agency} onChange={handleChange} />
+                <input id="c-agency" name="agency" type="text" autoComplete="organization" required value={form.agency} onChange={handleChange} />
               </div>
               <div className="site-field">
                 <label htmlFor="c-message">How can we help?</label>
@@ -77,8 +93,14 @@ export function ContactPage() {
                   value={form.message} onChange={handleChange}
                 />
               </div>
+              {/* Honeypot: off-screen and out of the tab order, so people never fill it. */}
+              <div className="site-hp" aria-hidden="true">
+                <label htmlFor="c-website">Website</label>
+                <input id="c-website" name="website" type="text" tabIndex={-1} autoComplete="off" value={form.website} onChange={handleChange} />
+              </div>
+              {error && <p className="site-form__error" role="alert">{error}</p>}
               <div>
-                <Button type="submit" disabled={incomplete}>Send message</Button>
+                <Button type="submit" disabled={incomplete || sending}>{sending ? 'Sending…' : 'Send message'}</Button>
               </div>
             </form>
           )}

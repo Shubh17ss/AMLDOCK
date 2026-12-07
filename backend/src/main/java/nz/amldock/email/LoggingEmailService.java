@@ -39,6 +39,8 @@ public class LoggingEmailService implements EmailService {
         log.info("""
                 [EMAIL DISABLED — logging only]
                   To:      {}
+                  From:    {}
+                  ReplyTo: {}
                   Subject: {}
                   --- text ---
                 {}
@@ -46,6 +48,8 @@ public class LoggingEmailService implements EmailService {
                 {}
                 """,
                 message.to(),
+                message.fromAddress() == null ? "(default)" : message.fromAddress(),
+                message.replyTo() == null ? "(default)" : message.replyTo(),
                 message.subject(),
                 message.textBody() == null ? "(none)" : message.textBody(),
                 message.htmlBody() == null ? "(none)" : message.htmlBody());

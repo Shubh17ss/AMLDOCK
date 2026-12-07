@@ -61,4 +61,23 @@ class LoginRateLimitFilterTest {
         assertThat(filter.tryAcquire("10.0.0.6", t0 + 59_999)).isFalse();
         assertThat(filter.tryAcquire("10.0.0.6", t0 + 60_000)).isTrue();
     }
+
+    @Test
+    void theSixthContactMessageFromOneIpInAMinuteIs429() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            assertThat(send("POST", "/api/contact", "10.0.1.1").getStatus()).isEqualTo(200);
+        }
+        var res = send("POST", "/api/contact", "10.0.1.1");
+        assertThat(res.getStatus()).isEqualTo(429);
+        assertThat(res.getContentAsString()).contains("Too many messages");
+    }
+
+    @Test
+    void contactAndSignInBudgetsAreSeparate() throws Exception {
+        for (int i = 0; i < 6; i++) send("POST", "/api/contact", "10.0.1.2");
+        assertThat(send("POST", "/api/auth/otp/request", "10.0.1.2").getStatus()).isEqualTo(200);
+
+        for (int i = 0; i < 21; i++) send("POST", "/api/auth/otp/request", "10.0.1.3");
+        assertThat(send("POST", "/api/contact", "10.0.1.3").getStatus()).isEqualTo(200);
+    }
 }

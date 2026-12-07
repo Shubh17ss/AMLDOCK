@@ -92,7 +92,7 @@ public class WelcomeEmail {
         return EmailMessage.of(recipientEmail, subject, html, text);
     }
 
-    private static String prettyRole(Role role) {
+    static String prettyRole(Role role) {
         return switch (role) {
             case ROOT -> "Platform Administrator";
             case AML_COMPLIANCE_OFFICER -> "AML Compliance Officer";
