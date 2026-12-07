@@ -1,5 +1,6 @@
 package nz.amldock.email.ses;
 
+import nz.amldock.announcement.AnnouncementDispatchService;
 import nz.amldock.email.EmailTemplateStore;
 import nz.amldock.notification.DealNotificationEvent;
 import org.slf4j.Logger;
@@ -11,6 +12,9 @@ import software.amazon.awssdk.services.sesv2.model.AlreadyExistsException;
 import software.amazon.awssdk.services.sesv2.model.CreateEmailTemplateRequest;
 import software.amazon.awssdk.services.sesv2.model.EmailTemplateContent;
 import software.amazon.awssdk.services.sesv2.model.UpdateEmailTemplateRequest;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Pushes the repo's email templates into SES on startup.
@@ -42,12 +46,15 @@ public class SesTemplateProvisioner implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        for (DealNotificationEvent event : DealNotificationEvent.values()) {
+        List<String> names = new ArrayList<>();
+        for (DealNotificationEvent event : DealNotificationEvent.values()) names.add(event.templateName());
+        // Platform Console > Notify: the notice to every user.
+        names.add(AnnouncementDispatchService.TEMPLATE);
+        for (String name : names) {
             try {
-                upsert(templates.get(event.templateName()));
+                upsert(templates.get(name));
             } catch (Exception e) {
-                log.error("Could not provision SES template {}: {}",
-                        event.templateName(), e.toString());
+                log.error("Could not provision SES template {}: {}", name, e.toString());
             }
         }
     }

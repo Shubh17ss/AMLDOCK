@@ -39,9 +39,10 @@ public class SmtpEmailService implements EmailService {
             MimeMessageHelper helper = new MimeMessageHelper(mime, true, StandardCharsets.UTF_8.name());
             helper.setTo(message.to());
             helper.setSubject(message.subject());
-            helper.setFrom(new InternetAddress(fromAddress, fromName, StandardCharsets.UTF_8.name()));
-            if (replyTo != null && !replyTo.isBlank()) {
-                helper.setReplyTo(replyTo);
+            helper.setFrom(new InternetAddress(message.fromOr(fromAddress), fromName, StandardCharsets.UTF_8.name()));
+            String reply = message.replyToOr(replyTo);
+            if (reply != null && !reply.isBlank()) {
+                helper.setReplyTo(reply);
             }
             // Plain text + HTML multipart alternative
             helper.setText(

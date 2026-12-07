@@ -64,7 +64,7 @@ public class SesEmailService implements EmailService {
             }
 
             SendEmailRequest.Builder request = SendEmailRequest.builder()
-                    .fromEmailAddress(from())
+                    .fromEmailAddress(from(message.fromOr(fromAddress)))
                     .destination(Destination.builder().toAddresses(message.to()).build())
                     .content(EmailContent.builder()
                             .simple(Message.builder()
@@ -72,8 +72,9 @@ public class SesEmailService implements EmailService {
                                     .body(body.build())
                                     .build())
                             .build());
-            if (replyTo != null && !replyTo.isBlank()) {
-                request.replyToAddresses(replyTo);
+            String reply = message.replyToOr(replyTo);
+            if (reply != null && !reply.isBlank()) {
+                request.replyToAddresses(reply);
             }
             if (configurationSet != null && !configurationSet.isBlank()) {
                 request.configurationSetName(configurationSet);
@@ -98,8 +99,8 @@ public class SesEmailService implements EmailService {
     }
 
     /** Same shape as {@link SesBulkEmailSender}: a bare address unless a display name is set. */
-    private String from() {
-        if (fromName == null || fromName.isBlank()) return fromAddress;
-        return fromName + " <" + fromAddress + ">";
+    private String from(String address) {
+        if (fromName == null || fromName.isBlank()) return address;
+        return fromName + " <" + address + ">";
     }
 }

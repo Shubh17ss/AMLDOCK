@@ -14,11 +14,13 @@ export const AUDIT_ACTIONS = [
   'FIRM_CREATED', 'FIRM_UPDATED', 'FIRM_DEACTIVATED', 'FIRM_ACTIVATED', 'FIRM_DELETED',
   'BRANCH_CREATED', 'BRANCH_UPDATED', 'BRANCH_DELETED', 'BRANCH_DEACTIVATED', 'BRANCH_ACTIVATED',
   'ENTITY_QUERY_RAISED', 'ENTITY_QUERY_RESOLVED', 'ENTITY_QUERY_DELETED',
+  'PLATFORM_ISSUE_RAISED', 'PLATFORM_ISSUE_RESOLVED',
+  'ANNOUNCEMENT_SENT', 'ANNOUNCEMENT_BANNER_ENDED',
 ];
 
 export const AUDIT_ENTITY_TYPES = [
   'User', 'Deal', 'Document', 'ComplianceDocument', 'DocumentReview',
-  'OwnershipNode', 'OwnershipEdge', 'RealEstateFirm', 'FirmBranch', 'EntityQuery',
+  'OwnershipNode', 'OwnershipEdge', 'RealEstateFirm', 'FirmBranch', 'EntityQuery', 'PlatformIssue', 'Announcement',
 ];
 
 export async function searchAudit(params = {}) {

@@ -38,7 +38,9 @@ public class InactiveScopeReadOnlyFilter extends OncePerRequestFilter {
             "/api/auth/admin/login", "/api/auth/admin/verify",
             "/api/auth/refresh", "/api/auth/logout", "/api/auth/switch-entity",
             "/api/auth/mobile/otp/verify", "/api/auth/mobile/refresh",
-            "/api/auth/mobile/logout", "/api/auth/mobile/switch-entity");
+            "/api/auth/mobile/logout", "/api/auth/mobile/switch-entity",
+            // "Report issue !": a deactivated entity's users can still tell the platform team.
+            "/api/platform-issues");
 
     private final RealEstateFirmRepository firms;
 
@@ -62,6 +64,7 @@ public class InactiveScopeReadOnlyFilter extends OncePerRequestFilter {
     private String closedEntity(HttpServletRequest request) {
         if (SAFE_METHODS.contains(request.getMethod())) return null;
         if (EXEMPT_PATHS.contains(request.getServletPath())) return null;
+        if (AuditReadOnlyFilter.isBannerDismissal(request)) return null;
 
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !(auth.getPrincipal() instanceof UserPrincipal principal)) return null;

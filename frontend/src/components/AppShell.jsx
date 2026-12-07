@@ -9,6 +9,8 @@ import { useAuth } from '../auth/AuthContext.jsx';
 import { isBroker, isDealAuthor } from '../auth/roles.js';
 import { SidebarNav } from './SidebarNav.jsx';
 import { UserMenu } from './UserMenu.jsx';
+import { ReportIssueLink } from '../features/issues/ReportIssueLink.jsx';
+import { AnnouncementBanner } from '../features/announcements/AnnouncementBanner.jsx';
 import { ClientTypeChip } from './ClientTypeChip.jsx';
 import { ScopeSelector } from './dashboard/ScopeSelector.jsx';
 import { BottomNav, BOTTOM_NAV_CLEARANCE, BROKER_NAV_CLEARANCE } from './BottomNav.jsx';
@@ -292,6 +294,7 @@ export function AppShell() {
             '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
           }} />
           <Box sx={{ position: 'relative', zIndex: 1 }}>
+            <AnnouncementBanner />
             <ScopedOutlet />
           </Box>
         </Box>
@@ -299,6 +302,9 @@ export function AppShell() {
 
       {/* Bottom nav — mobile only */}
       <BottomNav />
+
+      {/* "Report issue", pinned bottom-right on every page — above the phone's bottom nav. */}
+      <ReportIssueLink bottomOffset={broker ? BROKER_NAV_CLEARANCE : BOTTOM_NAV_CLEARANCE} />
 
       {/* Blocks everything until a single entity and branch are chosen. */}
       <ScopeRequiredDialog />

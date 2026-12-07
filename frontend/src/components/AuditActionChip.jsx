@@ -48,6 +48,10 @@ const COLOR = {
   ENTITY_QUERY_RAISED: 'info',
   ENTITY_QUERY_RESOLVED: 'success',
   ENTITY_QUERY_DELETED: 'error',
+  PLATFORM_ISSUE_RAISED: 'info',
+  PLATFORM_ISSUE_RESOLVED: 'success',
+  ANNOUNCEMENT_SENT: 'info',
+  ANNOUNCEMENT_BANNER_ENDED: 'default',
 };
 
 /** `DEAL_SUBMITTED_FOR_REVIEW` → "Deal submitted for review". The stored value is unchanged. */

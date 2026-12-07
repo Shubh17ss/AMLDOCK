@@ -2,11 +2,15 @@ import { NavLink, Outlet, Link as RouterLink } from 'react-router-dom';
 import { Box, Button, Stack, Typography } from '@mui/material';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { tokens, fonts } from '../theme/theme.js';
-import { PLATFORM_CONSOLE_PATH, PLATFORM_TRAINING_PATH } from './paths.js';
+import {
+  PLATFORM_CONSOLE_PATH, PLATFORM_ISSUES_PATH, PLATFORM_NOTIFY_PATH, PLATFORM_TRAINING_PATH,
+} from './paths.js';
 
 const NAV = [
   { to: PLATFORM_CONSOLE_PATH, label: 'Overview', end: true },
   { to: PLATFORM_TRAINING_PATH, label: 'Training' },
+  { to: PLATFORM_ISSUES_PATH, label: 'Issues' },
+  { to: PLATFORM_NOTIFY_PATH, label: 'Notify' },
 ];
 
 /**
