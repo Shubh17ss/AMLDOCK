@@ -10,7 +10,7 @@ import { listDocumentReviews, reviewStatusOf } from '../api/documentReviews.js';
 import { isReviewableModule, visibleGroupsFor } from '../navigation/moduleRegistry.jsx';
 import { useDashboardScope } from '../dashboard/DashboardScope.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
-import { canManageReview } from '../auth/roles.js';
+import { canAccessAllModules, canManageReview } from '../auth/roles.js';
 import { tokens, fonts } from '../theme/theme.js';
 
 const dateFmt = (iso) =>
@@ -42,7 +42,9 @@ export function SectionLandingPage({ group }) {
   const reviewsQ = useQuery({
     queryKey: ['documentReviews', firm?.id ?? null, branch?.id ?? null],
     queryFn: () => listDocumentReviews({ firmId: firm?.id, branchId: branch?.id }),
-    enabled: sectionHasReviews,
+    // Only the full-workspace roles may read review schedules; FINANCE and the Sales Manager
+    // reach this landing for their Reporting modules but would be refused.
+    enabled: sectionHasReviews && canAccessAllModules(user?.role),
   });
   const reviewByModule = Object.fromEntries((reviewsQ.data ?? []).map((r) => [r.moduleKey, r]));
 

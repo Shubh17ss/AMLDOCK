@@ -41,7 +41,7 @@ const PDF_MIME = 'application/pdf';
 export const DOCUMENT_MODULES = [
   { id: 'risk-assessment',      category: 'RISK_ASSESSMENT',      title: 'Risk Assessment',      path: '/documents/risk-assessment' },
   { id: 'compliance-programme', category: 'COMPLIANCE_PROGRAMME', title: 'Compliance Programme', path: '/documents/compliance-programme' },
-  { id: 'annual-report',        category: 'ANNUAL_REPORT',        title: 'Annual Report',        path: '/reporting/annual-report' },
+  { id: 'annual-report',        category: 'ANNUAL_REPORT',        title: 'Regulatory - Annual Report', path: '/reporting/annual-report' },
 ];
 
 const dateFmt = (iso) =>

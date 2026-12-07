@@ -9,6 +9,7 @@
 //      does, for their own branch, plus their own training. No user management.
 //   3  AGENT, AGENT_PA — create deals and work their own until verified.
 //   4  AUDIT (reads everything, writes nothing), FINANCE (fund register + management report).
+//   SALES_MANAGER (level 2) also reads the management report for its own branch.
 
 export const ROLES = [
   'ROOT',
@@ -144,6 +145,12 @@ export const seesAllFirms = (role) => role === 'ROOT';
  */
 export const FINANCE_MODULE_IDS = ['management-reports', 'intl-fund-transfers'];
 
+/**
+ * The one Reporting module a Sales Manager sees beside its CDD section: the management report for
+ * its own branch. Branch Admin, the other level-2 role, does not get it.
+ */
+export const SALES_MANAGER_MODULE_IDS = ['management-reports'];
+
 // Privilege groups used by route guards / page checks.
 // Level 3: the agents. Authorship carries rights over their own deal (and one they were added to)
 // that the rest of the branch's deals do not give them. Mirrors DealLifecycleService.isDealAuthor.
@@ -232,6 +239,8 @@ export const SECTION_READ_ROLES = [...FULL_WORKSPACE_ROLES, 'AUDIT'];
 export const canAccessAllModules = (role) => SECTION_READ_ROLES.includes(role);
 /** Route guard for FINANCE_MODULE_IDS and the Reporting landing they sit under. */
 export const FINANCE_SECTION_ROLES = [...SECTION_READ_ROLES, 'FINANCE'];
+/** Route guard for Reporting › Management Reports: FINANCE's roles plus the Sales Manager. */
+export const MANAGEMENT_REPORT_ROLES = [...FINANCE_SECTION_ROLES, 'SALES_MANAGER'];
 
 // Branch-level staff, as a route-guard list.
 export const BRANCH_LEVEL_ROLES = ['SALES_MANAGER', 'AGENT', 'AGENT_PA', 'ADMIN'];

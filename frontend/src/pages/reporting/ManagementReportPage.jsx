@@ -72,14 +72,21 @@ export function ManagementReportPage() {
   // seats, not the entity's every branch — and "all" means all of theirs. The server holds the same
   // line (ManagementReportService), refusing any other branch.
   const specialist = isBranchSpecialist(user?.role);
+  // A Sales Manager reports on its own branch only, and the server pins it there whatever is asked.
+  const salesManager = user?.role === 'SALES_MANAGER';
   const reportBranches = useMemo(() => {
+    if (salesManager) {
+      const own = user?.firmBranchId;
+      if (own == null) return [];
+      return [branchOptions.find((b) => b.id === own) ?? { id: own, name: user?.firmBranchName ?? 'My branch' }];
+    }
     if (!specialist) return branchOptions;
     const mine = (user?.memberships ?? [])
       .filter((m) => m.realEstateFirmId === firm?.id && m.role === user.role && m.firmBranchId != null);
     return mine.map((m) => branchOptions.find((b) => b.id === m.firmBranchId)
       ?? { id: m.firmBranchId, name: m.firmBranchName });
-  }, [specialist, user, firm?.id, branchOptions]);
-  const allLabel = specialist ? 'All my branches' : 'All branches';
+  }, [salesManager, specialist, user, firm?.id, branchOptions]);
+  const allLabel = salesManager ? 'My branch' : specialist ? 'All my branches' : 'All branches';
 
   // Another entity has other branches: start again from the whole firm.
   useEffect(() => { setBranchId(ALL_BRANCHES); }, [firm?.id]);

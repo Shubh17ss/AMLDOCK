@@ -24,7 +24,7 @@ import NotificationsActiveRoundedIcon from '@mui/icons-material/NotificationsAct
 import QuestionAnswerRoundedIcon from '@mui/icons-material/QuestionAnswerRounded';
 import ForumRoundedIcon from '@mui/icons-material/ForumRounded';
 import {
-  canAccessAllModules, FINANCE_MODULE_IDS, AUDIT_LOG_ROLES, NOTIFICATION_ADMIN_ROLES, ASSURANCE_ROLES,
+  canAccessAllModules, FINANCE_MODULE_IDS, SALES_MANAGER_MODULE_IDS, AUDIT_LOG_ROLES, NOTIFICATION_ADMIN_ROLES, ASSURANCE_ROLES,
   ENTITY_ADMIN_ROLES, REPORTING_ENTITY_ROLES, QUERY_ADMIN_ROLES,
 } from '../auth/roles.js';
 
@@ -106,7 +106,7 @@ export const MODULE_GROUPS = [
       // The annual report is a periodic filing rather than a living policy document, so it sits
       // here with the other things you file — not beside the risk assessment and the compliance
       // programme, which are documents you keep current.
-      { id: 'annual-report',         label: 'Annual Report',                         to: '/reporting/annual-report',                       icon: <SummarizeIcon />,
+      { id: 'annual-report',         label: 'Regulatory - Annual Report',            to: '/reporting/annual-report',                       icon: <SummarizeIcon />,
         blurb: 'File each year’s annual report and track prior submissions.' },
       { id: 'suspicious-activities', label: 'Suspicious Activities',                to: SUSPICIOUS_ACTIVITIES_PATH,                       icon: <FlagIcon />,
         blurb: 'Record suspicious activity reports and their submission to the FIU.' },
@@ -178,6 +178,7 @@ export const CDD_GROUP = MODULE_GROUPS.find((g) => g.slug === 'cdd');
  *   AUDIT                                   → the whole workspace but Settings, read-only — its
  *                                             own settings are on the Profile page
  *   FINANCE                                 → Reporting, narrowed to its modules
+ *   SALES_MANAGER                           → CDD, plus Reporting narrowed to Management Reports
  *   everyone else                           → the CDD section
  */
 export function visibleGroupsFor(role) {
@@ -196,6 +197,13 @@ export function visibleGroupsFor(role) {
       .filter((g) => g.slug === 'reporting')
       .map((g) => ({ ...g, items: g.items.filter((i) => FINANCE_MODULE_IDS.includes(i.id)) }));
   }
+  if (role === 'SALES_MANAGER') {
+    return MODULE_GROUPS
+      .filter((g) => g.slug === 'cdd' || g.slug === 'reporting')
+      .map((g) => (g.slug === 'reporting'
+        ? { ...g, items: g.items.filter((i) => SALES_MANAGER_MODULE_IDS.includes(i.id)) }
+        : allowed(g)));
+  }
   return MODULE_GROUPS.filter((g) => g.slug === 'cdd').map(allowed);
 }
 
@@ -204,6 +212,14 @@ export const FINANCE_PATHS = [
   MODULE_GROUPS.find((g) => g.slug === 'reporting').to,
   ...MODULE_GROUPS.find((g) => g.slug === 'reporting').items
     .filter((i) => FINANCE_MODULE_IDS.includes(i.id))
+    .map((i) => i.to),
+];
+
+/** The routes a Sales Manager may open outside CDD: the Reporting landing plus Management Reports. */
+export const SALES_MANAGER_PATHS = [
+  MODULE_GROUPS.find((g) => g.slug === 'reporting').to,
+  ...MODULE_GROUPS.find((g) => g.slug === 'reporting').items
+    .filter((i) => SALES_MANAGER_MODULE_IDS.includes(i.id))
     .map((i) => i.to),
 ];
 

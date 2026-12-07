@@ -16,6 +16,7 @@ import java.util.stream.Collectors;
  *        Identical rights: everything in the CDD section a compliance officer can do, for their
  *        own branch — create, edit, verify, hold, revert and delete deals, build the ownership
  *        structure, rate the risk, mark assurance. Plus their own training. No user management.
+ *        One difference: SALES_MANAGER also reads Reporting › Management Reports for its branch.
  *   3  AGENT, AGENT_PA                                                branch level
  *        Create deals, and work their own (and any they are added to) until verified.
  *   4  AUDIT, FINANCE                                                 branch specialists

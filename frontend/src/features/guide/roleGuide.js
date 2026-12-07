@@ -8,8 +8,9 @@
  * disagrees with the app is worse than none.
  *
  * <p>Four levels: level 1 (Senior Manager, AML Compliance Officer, AML Support Officer) and level 2
- * (Branch Admin, Sales Manager) are identical within the level, as are the two level-3 roles
- * (Agent, Agent PA); level 4 is the Auditor and Finance, each its own.
+ * (Branch Admin, Sales Manager) are identical within the level — except that the Sales Manager also
+ * reads its branch's Management Report — as are the two level-3 roles (Agent, Agent PA); level 4 is
+ * the Auditor and Finance, each its own.
  *
  * <p>Every firm user sees every role, so a manager can see what their staff can and can't do, and
  * an agent can see who to ask for what. ROOT is deliberately absent: the platform administrator is
@@ -128,9 +129,13 @@ export const ROLE_GUIDES = [
     label: 'Sales Manager',
     level: 'Level 2 · Branch',
     accent: '#0E8A7B',
-    summary: 'Runs CDD for their branch, with the same powers compliance has in the CDD section.',
-    can: LEVEL_2_CAN,
-    cannot: LEVEL_2_CANNOT,
+    summary: 'Runs CDD for their branch, with the same powers compliance has in the CDD section, and reads the branch’s Management Report.',
+    can: [...LEVEL_2_CAN, 'Read the Management Report for your branch, and export it as a PDF'],
+    cannot: [
+      ...LEVEL_2_CANNOT.filter((line) => !line.startsWith('Open Documents')),
+      'See another branch in the Management Report',
+      'Open Documents, AML Training or Settings, or any Reporting module but the Management Report',
+    ],
   },
   {
     role: 'ADMIN',
@@ -138,7 +143,6 @@ export const ROLE_GUIDES = [
     level: 'Level 2 · Branch',
     accent: '#3E8E41',
     summary: 'Runs CDD for their branch, with the same powers compliance has in the CDD section.',
-    sameAs: 'SALES_MANAGER',
     can: LEVEL_2_CAN,
     cannot: LEVEL_2_CANNOT,
   },
@@ -196,7 +200,7 @@ export const ROLE_GUIDES = [
     cannot: [
       'Delete a firm-wide entry, or another branch’s — ask a compliance officer',
       'Open deals or any CDD register',
-      'Open Documents, AML Training, Suspicious Activities, Annual Report or Settings',
+      'Open Documents, AML Training, Suspicious Activities, Regulatory - Annual Report or Settings',
       'Delay CDD on a deal',
       'Create or manage users',
       'Be assigned training — there is no My Training for this role',

@@ -19,11 +19,11 @@ function amlYearStart(today) {
 
 export const WINDOW_PRESETS = [
   {
-    id: 'aml-year', label: 'This AML year',
+    id: 'aml-year', label: 'Current reporting period',
     range: (t) => { const s = amlYearStart(t); return [s, s.add(1, 'year').subtract(1, 'day')]; },
   },
   {
-    id: 'last-aml-year', label: 'Last AML year',
+    id: 'last-aml-year', label: 'Last reporting period',
     range: (t) => { const s = amlYearStart(t).subtract(1, 'year'); return [s, s.add(1, 'year').subtract(1, 'day')]; },
   },
   { id: 'this-month', label: 'This month', range: (t) => [t.startOf('month'), t.endOf('month')] },

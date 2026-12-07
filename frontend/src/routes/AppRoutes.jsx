@@ -24,7 +24,7 @@ import { QueriesAdminPage } from '../pages/admin/QueriesAdminPage.jsx';
 import {
   DEAL_CREATOR_ROLES, DEAL_REVIEWER_ROLES, SETTINGS_ROLES, SECTION_READ_ROLES,
   NOTIFICATION_ADMIN_ROLES,
-  FINANCE_SECTION_ROLES, AUDIT_LOG_ROLES, ASSURANCE_ROLES,
+  FINANCE_SECTION_ROLES, MANAGEMENT_REPORT_ROLES, AUDIT_LOG_ROLES, ASSURANCE_ROLES,
   TRAINING_ASSIGNABLE_ROLES, ENTITY_ADMIN_ROLES, REPORTING_ENTITY_ROLES, QUERY_ADMIN_ROLES,
 } from '../auth/roles.js';
 import { HomeRedirect } from '../pages/HomeRedirect.jsx';
@@ -35,7 +35,7 @@ import {
   MANAGEMENT_REPORTS_PATH,
   BENEFICIAL_OWNERS_PATH, OVERSEAS_RESIDENTS_PATH, CDD_EXCEPTIONS_PATH, CDD_ASSURANCE_PATH,
   SUSPICIOUS_ACTIVITIES_PATH, STAFF_TRAINING_PATH, MY_TRAINING_PATH, SECTION_LANDING_GROUPS,
-  FINANCE_PATHS, AUDIT_LOG_PATH, WORKSPACE_PATH, QUERIES_PATH,
+  FINANCE_PATHS, SALES_MANAGER_PATHS, AUDIT_LOG_PATH, WORKSPACE_PATH, QUERIES_PATH,
 } from '../navigation/moduleRegistry.jsx';
 import { DocumentModulePage, DOCUMENT_MODULES } from '../pages/documents/DocumentModulePage.jsx';
 import { SectionLandingPage } from '../pages/SectionLandingPage.jsx';
@@ -75,6 +75,8 @@ const flat = (page) => <FlatSurface>{page}</FlatSurface>;
 
 const rolesFor = (path) => {
   if (path === WORKSPACE_PATH || path.startsWith(`${WORKSPACE_PATH}/`)) return QUERY_ADMIN_ROLES;
+  // The Sales Manager's paths (the Reporting landing, Management Reports) are a subset of FINANCE's.
+  if (SALES_MANAGER_PATHS.includes(path)) return MANAGEMENT_REPORT_ROLES;
   return FINANCE_PATHS.includes(path) ? FINANCE_SECTION_ROLES : SECTION_READ_ROLES;
 };
 
@@ -157,9 +159,10 @@ export function AppRoutes() {
 
         {/* Reporting › Management Reports — the firm's deals, owners and training over a window.
             Firm-level staff over their firm; AUDIT and FINANCE over the branches they hold seats
-            in; no branch line staff — as on the server. */}
+            in; the Sales Manager over its own branch; no other branch line staff — as on the
+            server. */}
         <Route path={MANAGEMENT_REPORTS_PATH} element={
-          <ProtectedRoute roles={FINANCE_SECTION_ROLES}>
+          <ProtectedRoute roles={MANAGEMENT_REPORT_ROLES}>
             {flat(
               <Suspense fallback={<LinearProgress sx={{ maxWidth: 240, height: 3, borderRadius: 2 }} />}>
                 <ManagementReportPage />

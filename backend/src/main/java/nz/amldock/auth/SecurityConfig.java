@@ -77,10 +77,11 @@ public class SecurityConfig {
                                 "/api/international-fund-transactions/**")
                         .hasAnyRole("ROOT", "AML_COMPLIANCE_OFFICER", "AML_SUPPORT_OFFICER", "SENIOR_MANAGER", "AUDIT", "FINANCE")
                         // Reporting > Management Reports — firm-level staff over their firm; AUDIT and
-                        // FINANCE over the branches they hold seats in (ManagementReportService).
-                        // No branch line staff.
+                        // FINANCE over the branches they hold seats in; SALES_MANAGER over its own
+                        // branch (ManagementReportService). No other branch line staff.
                         .requestMatchers("/api/reports", "/api/reports/**")
-                        .hasAnyRole("ROOT", "AML_COMPLIANCE_OFFICER", "AML_SUPPORT_OFFICER", "SENIOR_MANAGER", "AUDIT", "FINANCE")
+                        .hasAnyRole("ROOT", "AML_COMPLIANCE_OFFICER", "AML_SUPPORT_OFFICER", "SENIOR_MANAGER", "AUDIT", "FINANCE",
+                                "SALES_MANAGER")
                         // Reporting > Suspicious Activity Register — deliberately no FINANCE.
                         .requestMatchers("/api/suspicious-activities",
                                 "/api/suspicious-activities/**")
