@@ -12,6 +12,7 @@ import nz.amldock.report.dto.PropertyTypeReportDto;
 import nz.amldock.report.dto.ReportOverviewDto;
 import nz.amldock.report.dto.TrainingReportDto;
 import nz.amldock.user.MembershipService;
+import nz.amldock.user.Role;
 import nz.amldock.user.UserPrincipal;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -34,8 +35,9 @@ import java.util.Set;
  *   <li>compliance and support officers, senior managers: their own firm, or one branch of it;</li>
  *   <li>AUDIT and FINANCE: their session's firm, over every branch they hold that role in there,
  *       or one of those branches.</li>
+ *   <li>SALES_MANAGER: its own branch of its own firm, whatever the request names.</li>
  * </ul>
- * Branch line staff do not get it.
+ * Other branch line staff (Branch Admin, agents) do not get it.
  */
 @Service
 public class ManagementReportService {
@@ -81,9 +83,11 @@ public class ManagementReportService {
         UserPrincipal actor = currentPrincipal();
         // The controller already admits only these roles. Stated again here because DealScope
         // narrows the others in ways that do not suit a firm report (an agent to their own deals,
-        // a sales manager to their branch), and a widened controller list should fail closed.
+        // a sales manager to their branch, but not its firm), and a widened controller list should
+        // fail closed.
         switch (actor.role()) {
-            case ROOT, AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER, SENIOR_MANAGER, AUDIT, FINANCE -> { }
+            case ROOT, AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER, SENIOR_MANAGER, AUDIT, FINANCE,
+                 SALES_MANAGER -> { }
             default -> throw new ForbiddenException("The management report is not available to your role");
         }
 
@@ -103,6 +107,15 @@ public class ManagementReportService {
                 throw new ForbiddenException("That branch is not one of yours");
             }
             branchIds = params.branchId() != null ? Set.of(params.branchId()) : mine;
+        } else if (actor.role() == Role.SALES_MANAGER) {
+            // Its own branch of its own firm, whatever the request names. DealScope pins the
+            // branch but not the firm, and a sales manager with no branch must not fall through
+            // to the whole firm.
+            firmId = actor.realEstateFirmId();
+            if (actor.firmBranchId() == null) {
+                throw new ForbiddenException("You have no branch to report on");
+            }
+            branchIds = Set.of(actor.firmBranchId());
         } else {
             // Pins the firm for officers and managers; ROOT keeps the firm it asked for.
             DealScope asked = DealScope.forActor(actor, params.firmId(), params.branchId());

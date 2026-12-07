@@ -412,10 +412,17 @@ class ManagementReportDbTest {
     }
 
     @Test
+    void aSalesManagerSeesItsOwnBranchWhateverItAsksFor() {
+        signIn(agent, "agent@test.invalid", Role.SALES_MANAGER, firm, branchB);
+        assertThat(reports.overview(window(null, null)).created()).isEqualTo(2);          // d3, d4
+        assertThat(reports.overview(new ReportParams(otherFirm, branchA, FROM, TO, TZ)).created()).isEqualTo(2);
+    }
+
+    @Test
     void financeWithoutASeatAndBranchStaffAreTurnedAway() {
         signIn(officer, officerEmail, Role.FINANCE, firm);
         assertThatThrownBy(() -> reports.overview(window(null, null))).isInstanceOf(ForbiddenException.class);
-        signIn(agent, "agent@test.invalid", Role.SALES_MANAGER, firm, branchA);
+        signIn(agent, "agent@test.invalid", Role.ADMIN, firm, branchA);
         assertThatThrownBy(() -> reports.training(window(null, null))).isInstanceOf(ForbiddenException.class);
         signIn(agent, "agent@test.invalid", Role.AGENT, firm, branchA);
         assertThatThrownBy(() -> reports.owners(window(null, null))).isInstanceOf(ForbiddenException.class);

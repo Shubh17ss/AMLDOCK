@@ -130,8 +130,32 @@ class ManagementReportScopeTest {
     }
 
     @Test
-    void branchLineStaffAreTurnedAway() {
-        for (Role role : new Role[]{Role.SALES_MANAGER, Role.ADMIN, Role.AGENT, Role.AGENT_PA}) {
+    void aSalesManagerReportsOnItsOwnBranchOnly() {
+        signIn(Role.SALES_MANAGER, FIRM, BRANCH_A);
+
+        ReportScope unnamed = scopeOf(params(OTHER_FIRM, null));
+        assertThat(unnamed.firmId()).as("the asked-for firm is ignored").isEqualTo(FIRM);
+        assertThat(unnamed.branchIds()).containsExactly(BRANCH_A);
+    }
+
+    @Test
+    void aSalesManagerCannotWidenToAnotherBranch() {
+        signIn(Role.SALES_MANAGER, FIRM, BRANCH_A);
+
+        assertThat(scopeOf(params(null, BRANCH_B)).branchIds()).containsExactly(BRANCH_A);
+    }
+
+    @Test
+    void aSalesManagerWithNoBranchIsTurnedAway() {
+        signIn(Role.SALES_MANAGER, FIRM, null);
+
+        assertThatThrownBy(() -> service.overview(params(null, null)))
+                .isInstanceOf(ForbiddenException.class);
+    }
+
+    @Test
+    void otherBranchLineStaffAreTurnedAway() {
+        for (Role role : new Role[]{Role.ADMIN, Role.AGENT, Role.AGENT_PA}) {
             signIn(role, FIRM, BRANCH_A);
             assertThatThrownBy(() -> service.overview(params(null, null)))
                     .as(role.name()).isInstanceOf(ForbiddenException.class);

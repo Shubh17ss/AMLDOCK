@@ -127,7 +127,14 @@ class ManagementReportWebTest {
 
     @Test
     @WithMockUser(roles = "SALES_MANAGER")
-    void aSalesManagerIsTurnedAway() throws Exception {
+    void aSalesManagerIsAdmitted() throws Exception {
+        when(reports.overview(any())).thenReturn(null);
+        mvc.perform(get(BASE + "/overview")).andExpect(status().isOk());
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void aBranchAdminIsTurnedAway() throws Exception {
         mvc.perform(get(BASE + "/property-types")).andExpect(status().isForbidden());
     }
 
