@@ -31,7 +31,7 @@ const LEVEL_1_CAN = [
   'Upload compliance documents, and set and complete their review dates',
   'Record suspicious activity reports and international fund transactions',
   'Add, edit, suspend and remove any user in your reporting entity — Senior Managers, compliance and support officers included',
-  'Change anyone’s role or branch: moving someone to a firm-wide role covers every branch, moving them to a branch role asks which branch',
+  'Change anyone’s role or branch: moving someone to an Entity Access role covers every branch, moving them to a branch role asks which branch',
   'Run staff training, and complete your own in My Training',
   'See AMLDOCK training in Staff Training, tagged AMLDOCK, and record your own people’s attendance on AMLDOCK sessions',
   'Add branches, up to the number declared for your reporting entity, and edit their details and the entity’s liaison and compliance contacts',
@@ -98,9 +98,9 @@ export const ROLE_GUIDES = [
   {
     role: 'SENIOR_MANAGER',
     label: 'Senior Manager',
-    level: 'Level 1 · Firm-wide',
+    level: 'Level 1 · Entity Access',
     accent: '#6D3FD1',
-    summary: 'One of the reporting entity’s three firm-wide roles, which carry the same rights.',
+    summary: 'One of the reporting entity’s three Entity Access roles, which carry the same rights.',
     sameAs: 'AML_COMPLIANCE_OFFICER',
     can: LEVEL_1_CAN,
     cannot: LEVEL_1_CANNOT,
@@ -108,7 +108,7 @@ export const ROLE_GUIDES = [
   {
     role: 'AML_COMPLIANCE_OFFICER',
     label: 'AML Compliance Officer',
-    level: 'Level 1 · Firm-wide',
+    level: 'Level 1 · Entity Access',
     accent: 'var(--cl-blue)',
     summary: 'Runs the compliance programme and decides deals across every branch of the reporting entity.',
     can: LEVEL_1_CAN,
@@ -117,7 +117,7 @@ export const ROLE_GUIDES = [
   {
     role: 'AML_SUPPORT_OFFICER',
     label: 'AML Support Officer',
-    level: 'Level 1 · Firm-wide',
+    level: 'Level 1 · Entity Access',
     accent: '#2F6FB5',
     summary: 'Supports the compliance programme across the reporting entity.',
     sameAs: 'AML_COMPLIANCE_OFFICER',

@@ -23,7 +23,6 @@
 // rewriting it. See DealVersion on the backend.
 
 import { tokens } from '../theme/theme.js';
-import { isDealAuthor } from '../auth/roles.js';
 
 export const DEAL_STATUSES = ['NEW', 'REVIEW', 'ON_HOLD', 'VERIFIED', 'CLOSED'];
 
@@ -63,7 +62,7 @@ export const dealStatusDot = (s) => (s === 'ALL' ? tokens.muted : DEAL_STATUS_ME
 export const OPEN_STATUSES = ['NEW', 'REVIEW', 'ON_HOLD'];
 export const isOpen = (s) => OPEN_STATUSES.includes(s);
 
-/** The agent's unfinished draft — the one status whose author is sent to the form to finish it. */
+/** The agent's unfinished draft: not yet marked ready for review. */
 export const isDraft = (s) => s === 'NEW';
 
 // The roles that change deals at all: the agents and the deciders. Mirrors
@@ -123,9 +122,8 @@ export const isCounterpartyOpen = (status, propertySold) =>
  * compliance officer gets no Update status button at all.
  *
  * <p>The table says where a deal may go, not who may take it there. DealReviewScreen gates the
- * whole dialog on `isDealReviewer`, and the broker's own Submit is section 5 of their form. Drop
- * that role gate on the grounds that "the table already knows" and a broker gets a second submit
- * path beside the wizard's — one that skips the section validation the wizard runs first.
+ * whole dialog on `isDealReviewer`; the broker gets a single Submit for review button of their own
+ * in the deal page's header, and none of the deciders' moves.
  */
 export const STATUS_TRANSITIONS = [
   { to: 'REVIEW', from: ['NEW'], action: 'submit', noteRequired: false },
@@ -168,19 +166,3 @@ export const isReviewable = (s) => Boolean(s) && s !== 'NEW';
 
 /** Deals still needing compliance attention — what a reviewer's queue tiles count. */
 export const isOpenForReview = (s) => s === 'REVIEW' || s === 'ON_HOLD';
-
-/**
- * Whether *this* viewer opens *this* deal in the form rather than on the read-only deal page.
- *
- * Finishing their own half-written deal is the one thing a broker wants with it, and the form opens
- * at the first unanswered section. Everyone else — reviewers included — wants the deal page, where
- * the ownership structure is. The author test carries the owner check the page guards already make:
- * without it, opening a colleague's NEW deal links to a form that bounces you straight back.
- *
- * Lives here because both remaining deal lists ask it — DealsTable (Firm deals) and DealsPage (the
- * register) — and each used to hold its own copy. A third list had none, which is how a broker
- * tapping their own NEW deal on a phone reached the read-only page while the desktop table beside
- * it opened the form. One predicate, so they cannot drift again.
- */
-export const opensDealForm = (deal, user) =>
-  isDraft(deal.status) && isDealAuthor(user?.role) && user?.userId === deal.createdByUserId;

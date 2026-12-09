@@ -10,7 +10,7 @@ import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { DealStatusChip } from './DealStatusChip.jsx';
 import { ClientTypeChip } from './ClientTypeChip.jsx';
-import { opensDealForm, transitionsFrom } from '../data/dealStatus.js';
+import { transitionsFrom } from '../data/dealStatus.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { canDeleteDeal, canWrite, isDealReviewer } from '../auth/roles.js';
 import { DealStatusDialog } from '../features/deal/DealStatusDialog.jsx';
@@ -147,12 +147,10 @@ export function DealsTable({ deals = [], emptyMessage = 'No deals yet.', emptySt
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  // Only the broker who owns an unfinished deal wants the form: finishing it is the one thing to
-  // do with their own half-written deal, and it opens at the first unanswered section. Everyone
-  // else — reviewers included — wants the deal page, where the ownership structure is.
-  //
-  // One predicate, read by both the property link and the View button, so the two cannot drift.
-  const openPathFor = (d) => (opensDealForm(d, user) ? `/deals/${d.id}/edit` : `/deals/${d.id}`);
+  // A deal has one address for everyone, its author included and whatever its status — what the
+  // viewer may do there is decided on the page. One function, read by both the property link and
+  // the View button, so the two cannot drift.
+  const openPathFor = (d) => `/deals/${d.id}`;
 
   // An address is null when every part of it is blank, and a row whose only label is an em dash
   // would be a dead end now that the reference column is gone.

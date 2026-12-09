@@ -15,19 +15,14 @@ const NEU_ACCENT = tokens.blue;
 const EXT_SM     = shadows.sm;
 
 /**
- * `canEdit` says whether this viewer opens *this* deal in the form — that is, whether they are the
- * broker who owns it and it is still unfinished. The list computes it, because the answer needs
- * both the status and who created the deal, and the list already holds the viewer. A card given no
- * `canEdit` links to the deal page, which is the right default for every other reader.
- *
- * There is one destination now — a deal has a single address, and what the viewer may do once
- * they are there is decided on the page by role and status, not by which link they took.
+ * One deal on the mobile register. Every card opens the deal page — a deal has a single address,
+ * and what the viewer may do once they are there is decided on the page by role and status.
  */
-export function DealCard({ deal, canEdit }) {
+export function DealCard({ deal }) {
   const navigate = useNavigate();
   const money = useCurrency();
 
-  const openPath = canEdit ? `/deals/${deal.id}/edit` : `/deals/${deal.id}`;
+  const openPath = `/deals/${deal.id}`;
 
   const handleCardClick = () => navigate(openPath);
 

@@ -28,7 +28,13 @@ import { dealName } from '../utils/dealName.js';
 import { formatPropertyAddressShort } from '../data/addressFinderMeta.js';
 import { useDealScopeGuard } from '../dashboard/useDealScopeGuard.jsx';
 
+// The full capture flow, all five sections. The web form shows only the first two — the deal is
+// created at the address and finished from its own page (DealReviewScreen) — but sections 3–5 and
+// everything behind them stay here, unreachable on the web, for the iOS app's capture flow.
 const SECTIONS = ['Your client', 'The property', 'Property details', 'Client identity', 'Risk & valuation'];
+
+/** The sections the web form walks through: the client and the address, then Create. */
+const WEB_SECTIONS = SECTIONS.slice(0, 2);
 
 /** The form's column width on a desktop. Phones and tablets are narrower than this anyway. */
 const FORM_MAX_WIDTH = 880;
@@ -183,8 +189,9 @@ export function NewDealPage() {
       const id = await draft.ensureDraft();
       if (!id) return;
       queryClient.invalidateQueries({ queryKey: ['deals'] });
-      showToast({ severity: 'success', message: 'Deal created — open it to carry on' });
-      navigate(DEALS_PATH);
+      showToast({ severity: 'success', message: 'Deal created' });
+      // Straight onto the deal page, where the rest of it is filled in and submitted.
+      navigate(`/deals/${id}`);
     } catch (e) {
       const msg = e.response?.data?.message || 'Could not create the deal';
       setError(msg);
@@ -290,6 +297,12 @@ export function NewDealPage() {
     navigate(DEALS_PATH);
   };
 
+  // On the web an existing deal is finished from its own page, not here: resuming would open at
+  // section 3, which the web form no longer shows. (/deals/:id/edit already redirects in the
+  // router; this catches the ?dealId= form of the same link.)
+  if (resumeDealId) {
+    return <Navigate to={`/deals/${resumeDealId}`} replace />;
+  }
   if (draft.loadingResume) {
     return <LoadingOverlay open title="Opening your draft…" />;
   }
@@ -329,14 +342,14 @@ export function NewDealPage() {
       {scopeGuard.element}
 
       <PageHeader
-        eyebrow={`section ${section + 1} of ${SECTIONS.length}`}
+        eyebrow={`section ${section + 1} of ${WEB_SECTIONS.length}`}
         title={isEditMode ? `Editing ${dealLabel}` : 'New deal'}
         actions={<SaveStateChip state={saveState} hasDraft={Boolean(dealId)} />}
       />
 
       <Box sx={{ display: { xs: 'none', sm: 'block' } }}>
         <Stepper activeStep={section} alternativeLabel>
-          {SECTIONS.map((label) => (
+          {WEB_SECTIONS.map((label) => (
             <Step key={label}>
               <StepLabel sx={{ '& .MuiStepLabel-label': { fontSize: '0.72rem', fontWeight: 600, mt: 0.5 } }}>
                 {label}
@@ -346,7 +359,7 @@ export function NewDealPage() {
         </Stepper>
       </Box>
       <Box sx={{ display: { xs: 'block', sm: 'none' } }}>
-        <SectionProgress index={section} total={SECTIONS.length} label={SECTIONS[section]} />
+        <SectionProgress index={section} total={WEB_SECTIONS.length} label={WEB_SECTIONS[section]} />
       </Box>
 
       {section === 0 && (
@@ -359,6 +372,8 @@ export function NewDealPage() {
       {section === 1 && (
         <Section2Address form={form} setGroup={setGroup} />
       )}
+      {/* Sections 3–5: not reached on the web (WEB_SECTIONS ends at the address and Create leaves
+          the form). Kept for the iOS capture flow. */}
       {section === 2 && (
         <Section3Details
           form={form}

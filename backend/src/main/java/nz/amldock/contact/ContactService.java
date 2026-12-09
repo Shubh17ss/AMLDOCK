@@ -29,13 +29,14 @@ public class ContactService {
     }
 
     public void send(ContactRequest req) {
-        // Name and agency go into the subject header: no line breaks there.
+        // Name and entity name go into the subject header: no line breaks there.
         String name = oneLine(req.name());
         String agency = oneLine(req.agency());
+        String tradingName = oneLine(req.tradingName());
         boolean sent;
         try {
             sent = Boolean.TRUE.equals(email.send(enquiry.render(name, req.email().trim(), agency,
-                    req.message().trim())).get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                    tradingName, req.message().trim())).get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             sent = false;
@@ -48,7 +49,9 @@ public class ContactService {
         }
     }
 
+    /** Null-safe: the optional fields come through as "" when left out. */
     static String oneLine(String s) {
+        if (s == null) return "";
         return s.replaceAll("[\\r\\n]+", " ").trim();
     }
 }

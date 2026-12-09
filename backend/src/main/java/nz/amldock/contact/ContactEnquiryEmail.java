@@ -26,30 +26,42 @@ public class ContactEnquiryEmail {
                 : appBaseUrl;
     }
 
-    /** Inputs are already trimmed, and name and agency carry no line breaks. */
-    public EmailMessage render(String name, String email, String agency, String message) {
-        String subject = "Website enquiry from " + name + ", " + agency;
+    /**
+     * Inputs are already trimmed, and name and the entity names carry no line breaks. The entity
+     * names are optional and arrive as "" when left out.
+     */
+    public EmailMessage render(String name, String email, String agency, String tradingName,
+                               String message) {
+        String subject = "Website enquiry from " + name + (agency.isEmpty() ? "" : ", " + agency);
+        String legal = orDash(agency);
+        String trading = orDash(tradingName);
 
         String text = """
                 A new enquiry has come in through the contact form.
 
-                Name:   %s
-                Email:  %s
-                Agency: %s
+                Name:              %s
+                Email:             %s
+                Entity legal name: %s
+                Trading name:      %s
 
                 %s
 
                 Reply to this email to answer %s directly.
-                """.formatted(name, email, agency, message, name);
+                """.formatted(name, email, legal, trading, message, name);
 
         String body = EmailLayout.paragraph("A new enquiry has come in through the contact form.")
                 + EmailLayout.paragraph("<strong>Name:</strong> " + EmailLayout.escape(name)
                         + "<br><strong>Email:</strong> " + EmailLayout.escape(email)
-                        + "<br><strong>Agency:</strong> " + EmailLayout.escape(agency))
+                        + "<br><strong>Entity legal name:</strong> " + EmailLayout.escape(legal)
+                        + "<br><strong>Trading name:</strong> " + EmailLayout.escape(trading))
                 + EmailLayout.paragraph(EmailLayout.escape(message).replace("\n", "<br>"))
                 + EmailLayout.finePrint("Reply to this email to answer " + EmailLayout.escape(name) + " directly.");
         String html = EmailLayout.page(EmailLayout.logoUrl(appBaseUrl), "New website enquiry", body);
 
         return EmailMessage.of(to, subject, html, text).withSender(from, email);
+    }
+
+    private static String orDash(String s) {
+        return s.isEmpty() ? "—" : s;
     }
 }
