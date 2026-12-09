@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Alert, Box, Button, Chip, CircularProgress, Stack, Tab, Tabs,
@@ -41,7 +41,7 @@ import { useCurrency } from '../dashboard/useCurrency.js';
 import { useDashboardScope } from '../dashboard/DashboardScope.jsx';
 import { dealsListHref } from './DealsPage.jsx';
 import {
-  canEditContent, canUploadDocuments, dealStatusLabel, isDraft, isOpen, isCounterpartyOpen, clientSideOf, counterpartySideOf, transitionsFrom,
+  canEditContent, canSubmit, canUploadDocuments, dealStatusLabel, isOpen, isCounterpartyOpen, clientSideOf, counterpartySideOf, transitionsFrom,
 } from '../data/dealStatus.js';
 
 /**
@@ -278,21 +278,15 @@ export function DealReviewScreen() {
   if (scopeGuard.blocked) return scopeGuard.element;
 
   const liveDeal    = dealQ.data;
-  const isOwnerAgent = isDealAuthor(user?.role) && user?.userId === liveDeal.createdByUserId;
   // An agent can open a deal only if they created it or were added to it (assertCanRead), and the
   // server lets them work either kind (assertEditable). So any agent looking at this deal works it —
   // the author and an added colleague alike. Only the author may delete it or share it on.
   const isWorkingAgent = isDealAuthor(user?.role);
 
-  // A NEW deal in the agent's hands is unfinished, and finishing it is what the form is for — so
-  // its author still gets the form rather than this screen. Once it is marked ready (REVIEW) they
-  // land here, where its status and notes are, and can still change it: the drawer, the uploads,
-  // and an "Edit deal form" link back to the form. A decider never gets redirected: the work they
-  // do is the ownership structure, which exists only here. NewDealPage's guard is wider than this
-  // one, so anyone who may edit and asks for the form by name gets it, and the routes cannot bounce.
-  if (isDraft(liveDeal.status) && isOwnerAgent) {
-    return <Navigate to={`/deals/${liveDeal.id}/edit`} replace />;
-  }
+  // A NEW deal opens here for its author too, exactly as it does once it is in review. The web
+  // create form ends at the address; everything after that is filled in from this screen — the
+  // property card's drawer for the deal record and its documents — and the agent submits from the
+  // header below.
 
   /*
    * The whole screen, from one source or the other.
@@ -366,9 +360,11 @@ export function DealReviewScreen() {
   const mayEditStructure = mayEdit && isDealReviewer(user?.role);
   const mayEditCounterpartyStructure = mayEditCounterparty && isDealReviewer(user?.role);
 
-  // The agent's way into the form from here: once the deal has left NEW, or on a colleague's deal
-  // they were added to. (The author of a NEW deal never sees this screen — the redirect above.)
-  const mayOpenForm = isWorkingAgent && mayEdit;
+  // The agent's "this is ready": NEW → REVIEW. Their only submit path, now that the web form ends at
+  // the address. A decider moves the deal through Update Transaction instead, which offers the same
+  // step alongside the others.
+  const maySubmit = isWorkingAgent && mayEdit && canSubmit(liveDeal.status);
+  const submitTransition = transitionsFrom(liveDeal.status).find((t) => t.action === 'submit');
 
   // What the Structure tab and its owner drawer may do, for whichever side is on screen. The deal
   // drawer keeps the client's rules: the deal's own record is not the other party's to change.
@@ -449,7 +445,7 @@ export function DealReviewScreen() {
         {/* History on the left — where the deal has been (transaction monitoring) and what was
             signed off (CDD versions). Absent until the deal has been verified once. Actions on the
             right: compliance's assurance verdict, then the deal's next move. */}
-        {(canUpdateStatus || canUpdateAssurance || showVersionLinks || canToggleDelay || mayOpenForm) && (
+        {(canUpdateStatus || canUpdateAssurance || showVersionLinks || canToggleDelay || maySubmit) && (
           <Stack direction="row" justifyContent="space-between" alignItems="center"
             spacing={1} flexWrap="wrap" useFlexGap sx={{ py: 1.5 }}>
             <Stack direction="row" spacing={1}>
@@ -466,11 +462,6 @@ export function DealReviewScreen() {
               )}
             </Stack>
             <Stack direction="row" spacing={1}>
-              {mayOpenForm && (
-                <Button variant="outlined" size="small" onClick={() => navigate(`/deals/${liveDeal.id}/edit`)}>
-                  Edit deal form
-                </Button>
-              )}
               {canToggleDelay && !liveDeal.cddDelayed && (
                 <Button variant="outlined" size="small" onClick={() => setDelayOpen(true)}>
                   Delay CDD
@@ -489,6 +480,18 @@ export function DealReviewScreen() {
               {canUpdateStatus && (
                 <Button variant="contained" size="small" onClick={() => setStatusOpen(true)}>
                   Update Transaction
+                </Button>
+              )}
+              {maySubmit && submitTransition && (
+                <Button
+                  variant="contained"
+                  size="small"
+                  disabled={statusMut.isPending}
+                  onClick={() => statusMut.mutateAsync({
+                    transition: submitTransition, reason: null, from: liveDeal.status,
+                  }).catch(() => {})}
+                >
+                  Submit for review
                 </Button>
               )}
             </Stack>
@@ -558,6 +561,13 @@ export function DealReviewScreen() {
           {mayEditCounterpartyStructure && (counterpartySide === 'PURCHASER'
             ? ' The purchaser can still be recorded on the Purchaser side of the structure.'
             : ' The vendor can still be recorded on the Vendor side of the structure.')}
+        </Alert>
+      )}
+
+      {maySubmit && !snapshot && (
+        <Alert severity="info" sx={{ py: 0.5 }}>
+          Open the property card to fill in the deal details and add documents, then
+          {' '}<strong>Submit for review</strong>.
         </Alert>
       )}
 

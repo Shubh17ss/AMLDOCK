@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { LinearProgress } from '@mui/material';
 import { AppShell } from '../components/AppShell.jsx';
 import { ProtectedRoute } from '../auth/ProtectedRoute.jsx';
@@ -83,6 +83,12 @@ const rolesFor = (path) => {
   if (SALES_MANAGER_PATHS.includes(path)) return MANAGEMENT_REPORT_ROLES;
   return FINANCE_PATHS.includes(path) ? FINANCE_SECTION_ROLES : SECTION_READ_ROLES;
 };
+
+/** /deals/:id/edit → /deals/:id. See the route below. */
+function EditDealRedirect() {
+  const { id } = useParams();
+  return <Navigate to={`/deals/${id}`} replace />;
+}
 
 export function AppRoutes() {
   return (
@@ -280,13 +286,9 @@ export function AppRoutes() {
         <Route path="/deals/:id" element={<DealReviewScreen />} />
         {/* CDD Versions: the deal's signed-off versions. Same reach as the deal page. */}
         <Route path="/deals/:id/versions" element={<DealVersionsPage />} />
-        {/* Everyone who may change a deal: its agent and every decider. The real authority is
-            NewDealPage's own mayEdit check and, behind it, assertEditable. */}
-        <Route path="/deals/:id/edit" element={
-          <ProtectedRoute roles={DEAL_CREATOR_ROLES}>
-            <NewDealPage />
-          </ProtectedRoute>
-        } />
+        {/* The old address of the deal form. The web form now ends at the address and every deal is
+            finished from its own page, so this only keeps old links and bookmarks working. */}
+        <Route path="/deals/:id/edit" element={<EditDealRedirect />} />
 
         <Route path="/firm/deals" element={
           <ProtectedRoute roles={[...DEAL_REVIEWER_ROLES, 'ROOT']}>

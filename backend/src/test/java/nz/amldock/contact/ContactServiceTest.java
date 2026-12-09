@@ -23,7 +23,7 @@ class ContactServiceTest {
             new ContactEnquiryEmail("enquiry@amldock.com", "contact@amldock.com", "https://app.test/"));
 
     private static ContactRequest request(String name, String agency, String message) {
-        return new ContactRequest(name, " jo@agency.co.nz ", agency, message, null);
+        return new ContactRequest(name, " jo@agency.co.nz ", agency, "Harbour Homes", message, null);
     }
 
     private EmailMessage sent() {
@@ -43,7 +43,7 @@ class ContactServiceTest {
         assertThat(m.fromAddress()).isEqualTo("enquiry@amldock.com");
         assertThat(m.replyTo()).isEqualTo("jo@agency.co.nz");
         assertThat(m.subject()).isEqualTo("Website enquiry from Jo Bloggs, Harbour Realty");
-        assertThat(m.textBody()).contains("Jo Bloggs", "jo@agency.co.nz", "Harbour Realty",
+        assertThat(m.textBody()).contains("Jo Bloggs", "jo@agency.co.nz", "Harbour Realty", "Harbour Homes",
                 "Two branches.\nPaper files today.");
         assertThat(m.htmlBody()).contains("Two branches.<br>Paper files today.");
     }
@@ -82,5 +82,16 @@ class ContactServiceTest {
 
         assertThatThrownBy(() -> service.send(request("Jo", "Harbour Realty", "Hi")))
                 .isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void theEntityNamesAreOptional() {
+        when(email.send(any())).thenReturn(CompletableFuture.completedFuture(true));
+
+        service.send(new ContactRequest("Jo", "jo@agency.co.nz", null, null, "Hi", null));
+
+        EmailMessage m = sent();
+        assertThat(m.subject()).isEqualTo("Website enquiry from Jo");
+        assertThat(m.textBody()).contains("Entity legal name: —", "Trading name:      —");
     }
 }

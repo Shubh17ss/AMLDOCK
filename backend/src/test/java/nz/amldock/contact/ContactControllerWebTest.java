@@ -45,11 +45,10 @@ class ContactControllerWebTest {
     }
 
     @Test
-    void everyFieldIsRequired() throws Exception {
+    void nameEmailAndMessageAreRequired() throws Exception {
         String[][] bad = {
                 {"", "jo@agency.co.nz", "Harbour Realty", "Hello", "name"},
                 {"Jo", " ", "Harbour Realty", "Hello", "email"},
-                {"Jo", "jo@agency.co.nz", null, "Hello", "agency"},
                 {"Jo", "jo@agency.co.nz", "Harbour Realty", "", "message"},
                 {"Jo", "not-an-email", "Harbour Realty", "Hello", "email"},
         };
@@ -68,5 +67,13 @@ class ContactControllerWebTest {
                         .content(body("Jo", "jo@agency.co.nz", "Harbour Realty", "Hello", "http://spam")))
                 .andExpect(status().isNoContent());
         verify(contact, never()).send(any());
+    }
+
+    @Test
+    void theEntityNamesMayBeLeftOut() throws Exception {
+        mvc.perform(post("/api/contact").contentType(MediaType.APPLICATION_JSON)
+                        .content(body("Jo", "jo@agency.co.nz", null, "Hello", null)))
+                .andExpect(status().isNoContent());
+        verify(contact).send(any());
     }
 }

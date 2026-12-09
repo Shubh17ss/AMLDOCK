@@ -13,7 +13,7 @@ import { DealCard } from '../components/DealCard.jsx';
 import { SearchField } from '../components/SearchField.jsx';
 import { ListPagination, countText } from '../components/ListPagination.jsx';
 import { usePagedList } from '../hooks/usePagedList.js';
-import { DEAL_STATUS_FILTERS as STATUSES, dealStatusLabel, opensDealForm } from '../data/dealStatus.js';
+import { DEAL_STATUS_FILTERS as STATUSES, dealStatusLabel } from '../data/dealStatus.js';
 import { PageHeader } from '../components/PageHeader.jsx';
 import { tokens } from '../theme/theme.js';
 import { DEALS_PATH } from '../navigation/moduleRegistry.jsx';
@@ -102,15 +102,6 @@ export function DealsPage() {
   const filtered = status !== 'ALL' || transactionType !== '' || query.trim() !== '';
   const isEmpty = !dealsQ.isLoading && total === 0 && !filtered;
   const mayCreate = canCreateDeal(user?.role);
-
-  /**
-   * Whether this deal opens as the capture form rather than as the deal page — only the broker
-   * who owns it while it is still unfinished, because the thing to do with your own half-written
-   * deal is finish it.
-   *
-   * The table works this out for itself; this copy is for the mobile cards below.
-   */
-  const opensForm = (d) => opensDealForm(d, user);
 
   return (
     <Stack spacing={2.5}>
@@ -242,7 +233,7 @@ export function DealsPage() {
           </Box>
         )}
         {deals.map((d) => (
-          <DealCard key={d.id} deal={d} canEdit={opensForm(d)} />
+          <DealCard key={d.id} deal={d} />
         ))}
         <ListPagination data={dealsQ.data} paged={paged} rowsPerPageOptions={[25, 50]} />
       </Box>

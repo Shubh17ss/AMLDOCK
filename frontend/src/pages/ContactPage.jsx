@@ -7,7 +7,13 @@ import { CONTACT_EMAIL, LOCATION } from '../site/content/company.js';
 import { sendContactMessage } from '../api/contact.js';
 
 // `website` is a honeypot: hidden from people, so only a bot fills it in.
-const EMPTY = { name: '', email: '', agency: '', message: '', website: '' };
+// `agency` carries the entity's legal name — the API's field name for it.
+const EMPTY = { name: '', email: '', agency: '', tradingName: '', message: '', website: '' };
+
+/** The required-field marker. Hidden from screen readers: the inputs already say `required`. */
+function Req() {
+  return <span aria-hidden="true" style={{ color: '#c62828' }}>*</span>;
+}
 
 export function ContactPage() {
   const [form, setForm] = useState(EMPTY);
@@ -36,7 +42,8 @@ export function ContactPage() {
     }
   };
 
-  const incomplete = !form.name.trim() || !form.email.trim() || !form.agency.trim() || !form.message.trim();
+  // Name, work email and message are required; the entity names are optional.
+  const incomplete = !form.name.trim() || !form.email.trim() || !form.message.trim();
 
   return (
     <SiteLayout>
@@ -73,20 +80,24 @@ export function ContactPage() {
             <form className="site-form" onSubmit={handleSubmit}>
               <div className="site-form__two">
                 <div className="site-field">
-                  <label htmlFor="c-name">Your name</label>
+                  <label htmlFor="c-name">Your name <Req /></label>
                   <input id="c-name" name="name" type="text" autoComplete="name" required value={form.name} onChange={handleChange} />
                 </div>
                 <div className="site-field">
-                  <label htmlFor="c-email">Work email</label>
+                  <label htmlFor="c-email">Work email <Req /></label>
                   <input id="c-email" name="email" type="email" autoComplete="email" required value={form.email} onChange={handleChange} />
                 </div>
               </div>
               <div className="site-field">
-                <label htmlFor="c-agency">Agency</label>
-                <input id="c-agency" name="agency" type="text" autoComplete="organization" required value={form.agency} onChange={handleChange} />
+                <label htmlFor="c-agency">Entity Legal Name</label>
+                <input id="c-agency" name="agency" type="text" autoComplete="organization" value={form.agency} onChange={handleChange} />
               </div>
               <div className="site-field">
-                <label htmlFor="c-message">How can we help?</label>
+                <label htmlFor="c-trading">Trading Name</label>
+                <input id="c-trading" name="tradingName" type="text" value={form.tradingName} onChange={handleChange} />
+              </div>
+              <div className="site-field">
+                <label htmlFor="c-message">How can we help? <Req /></label>
                 <textarea
                   id="c-message" name="message" rows={6} required
                   placeholder="For example: how many branches you have and how you keep due diligence files today."
