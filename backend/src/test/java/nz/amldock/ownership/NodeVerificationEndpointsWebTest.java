@@ -24,6 +24,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -156,6 +157,23 @@ class NodeVerificationEndpointsWebTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"outcome\":\"VERIFIED\"}"))
                 .andExpect(status().isForbidden());
+    }
+
+    /**
+     * The other half of the line above: an agent builds the structure on their own open deal
+     * (OwnershipService holds them to it through assertEditable), they just do not verify it.
+     */
+    @Test
+    @WithMockUser(roles = "AGENT")
+    void anAgentMayStillEditAnOwner() throws Exception {
+        when(ownership.updateNode(eq(1L), eq(42L), any()))
+                .thenReturn(verified(NodeVerificationStatus.VERIFIED, null));
+
+        mvc.perform(patch("/api/deals/abcdefghjkmn/ownership/nodes/42")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\":\"Jo Bloggs\"}"))
+                .andExpect(status().isOk());
     }
 
     @Test
