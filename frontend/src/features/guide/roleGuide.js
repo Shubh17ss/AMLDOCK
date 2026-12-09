@@ -73,10 +73,11 @@ const LEVEL_2_CANNOT = [
 ];
 
 const AGENT_CAN = [
-  'Create a deal: record the property, the client, and the answers on the deal form',
+  'Create a deal: choose the client and record the property address, then fill in the rest on the deal page',
   'Upload ID documents, or capture them with your phone camera',
   'Change your deal — or one you were given access to — and add documents, until it is verified (New, In review or On hold)',
-  'Submit your deal for review when it is ready',
+  'Build the ownership structure on your deal — add the people and entities behind the client — until it is verified',
+  'Submit your deal for review from the deal page when it is ready',
   'Delete a deal you created while it is New or In review',
   'Give other agents in your branch access to deals you created',
   'Delay CDD on a deal when the rules allow it, until it is verified',
@@ -88,7 +89,7 @@ const AGENT_CANNOT = [
   'See another agent’s deals unless they give you access',
   'Change a deal once it is verified — a branch admin, sales manager or compliance officer can reopen it',
   'Delete a deal that is on hold, verified or closed, or one somebody else created',
-  'Build or change the ownership structure — your branch admin, sales manager or compliance sets it up',
+  'Verify the owners in the ownership structure — a branch admin, sales manager or compliance officer checks them',
   'Verify a deal, put it on hold or set its risk rating',
   'Create or manage users',
   'Open Documents, AML Training, Reporting or Settings',

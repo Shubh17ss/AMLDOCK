@@ -35,7 +35,8 @@ const TABS = [
  * nothing — each tab saves its own work with its own button.
  */
 export function NodeDrawer({ open, node, tree, useTree, dealId, onClose, onRequestDelete,
-                            readOnly = false, canUpload, version = null, onCounterparty = false }) {
+                            readOnly = false, canVerify: mayVerify = true, canUpload, version = null,
+                            onCounterparty = false }) {
   const [tab, setTab] = useState('details');
   const { showToast } = useToast();
   const navigate = useNavigate();
@@ -227,7 +228,8 @@ export function NodeDrawer({ open, node, tree, useTree, dealId, onClose, onReque
             node={node}
             value={verification}
             onChange={setVerification}
-            readOnly={readOnly}
+            // Agents build the structure but do not verify the people in it.
+            readOnly={readOnly || !mayVerify}
             // Not on a version: a snapshot shows the owner as signed off, not where else they went.
             dealId={version ? null : dealId}
             onOpenDeal={version ? null : openDeal}
@@ -268,7 +270,7 @@ export function NodeDrawer({ open, node, tree, useTree, dealId, onClose, onReque
             has nothing to save and keeps the single way out. */}
         {detailsActionsInFooter ? (
           <Box ref={setActionsEl} />
-        ) : tab === 'verification' && !readOnly ? (
+        ) : tab === 'verification' && !readOnly && mayVerify ? (
           <Stack direction="row" spacing={1.5}>
             <Button fullWidth variant="outlined" onClick={onClose}>Close</Button>
             <Button

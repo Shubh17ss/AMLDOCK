@@ -34,16 +34,26 @@ import java.util.List;
 public class OwnershipController {
 
     /**
-     * Who builds a deal's ownership structure: the deciders — level 1 across the firm, level 2
-     * (branch admins, sales managers) within their branch. Agents fill in the deal form; the
-     * structure behind the client is the deciders' work. OwnershipService holds each to its scope.
+     * Who builds a deal's ownership structure: the deal's agents (AGENT, AGENT_PA) and the deciders —
+     * level 1 across the firm, level 2 (branch admins, sales managers) within their branch.
+     * OwnershipService holds each to their reach through DealLifecycleService.assertEditable: an
+     * agent only on a deal they created or were added to, and everyone only while it is open (new,
+     * in review or on hold).
+     */
+    private static final String BUILDER_ROLES =
+            "hasAnyRole('AGENT','AGENT_PA','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER',"
+                    + "'ADMIN','SALES_MANAGER')";
+
+    /**
+     * Who may say an owner has been checked: the deciders only. Building the structure is shared
+     * with the agents; signing off the people in it is compliance's call.
      */
     private static final String DECIDER_ROLES =
             "hasAnyRole('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER','ADMIN','SALES_MANAGER')";
 
-    /** The deciders plus ROOT, which may remove what it reads but authors nothing. */
+    /** The builders plus ROOT, which may remove what it reads but authors nothing. */
     private static final String DELETE_ROLES =
-            "hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER',"
+            "hasAnyRole('ROOT','AGENT','AGENT_PA','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER',"
                     + "'ADMIN','SALES_MANAGER')";
 
     private final OwnershipService ownership;
@@ -71,7 +81,7 @@ public class OwnershipController {
     /* ---------- nodes ---------- */
 
     @PostMapping("/nodes")
-    @PreAuthorize(DECIDER_ROLES)
+    @PreAuthorize(BUILDER_ROLES)
     public NodeDto createNode(@DealRef Long dealId,
                               @RequestParam(required = false) StructureSide side,
                               @Valid @RequestBody CreateNodeRequest req) {
@@ -87,7 +97,7 @@ public class OwnershipController {
      * Same roles as adding an owner by hand: it is one, many times over.
      */
     @PostMapping("/nodes/copy")
-    @PreAuthorize(DECIDER_ROLES)
+    @PreAuthorize(BUILDER_ROLES)
     public NodeDto copyOwner(@DealRef Long dealId,
                              @RequestParam(required = false) StructureSide side,
                              @Valid @RequestBody CopyOwnerRequest req) {
@@ -101,7 +111,7 @@ public class OwnershipController {
     }
 
     @PatchMapping("/nodes/{nodeId}")
-    @PreAuthorize(DECIDER_ROLES)
+    @PreAuthorize(BUILDER_ROLES)
     public NodeDto updateNode(@DealRef Long dealId, @PathVariable Long nodeId,
                               @RequestBody UpdateNodeRequest req) {
         NodeDto node = ownership.updateNode(dealId, nodeId, req);
@@ -113,8 +123,8 @@ public class OwnershipController {
     /**
      * Grants a verification on one owner.
      *
-     * <p>Same gate as the patch above: whoever may build the structure may say an owner in it has
-     * been checked. The byline is stamped by the service from the security context, so nothing in
+     * <p>Narrower than the patch above: agents build the structure, but only the deciders may say
+     * an owner in it has been checked. The byline is stamped by the service from the security context, so nothing in
      * the body can decide who gets the credit.
      */
     @PostMapping("/nodes/{nodeId}/verification")
@@ -152,7 +162,7 @@ public class OwnershipController {
     /* ---------- edges ---------- */
 
     @PostMapping("/edges")
-    @PreAuthorize(DECIDER_ROLES)
+    @PreAuthorize(BUILDER_ROLES)
     public EdgeDto createEdge(@DealRef Long dealId, @Valid @RequestBody CreateEdgeRequest req) {
         EdgeDto edge = ownership.createEdge(dealId, req);
         audit.record(AuditAction.EDGE_CREATED, "OwnershipEdge", edge.id(),
@@ -163,7 +173,7 @@ public class OwnershipController {
     }
 
     @PatchMapping("/edges/{edgeId}")
-    @PreAuthorize(DECIDER_ROLES)
+    @PreAuthorize(BUILDER_ROLES)
     public EdgeDto updateEdge(@DealRef Long dealId, @PathVariable Long edgeId,
                               @Valid @RequestBody UpdateEdgeRequest req) {
         EdgeDto edge = ownership.updateEdge(dealId, edgeId, req);
@@ -191,7 +201,7 @@ public class OwnershipController {
      * for the same reason — the caller’s copy of the order is stale the moment it drags.
      */
     @PostMapping("/order")
-    @PreAuthorize(DECIDER_ROLES)
+    @PreAuthorize(BUILDER_ROLES)
     public TreeDto reorder(@DealRef Long dealId,
                            @RequestParam(required = false) StructureSide side,
                            @Valid @RequestBody ReorderRequest req) {
@@ -208,7 +218,7 @@ public class OwnershipController {
     /* ---------- root ---------- */
 
     @PostMapping("/root")
-    @PreAuthorize(DECIDER_ROLES)
+    @PreAuthorize(BUILDER_ROLES)
     public TreeDto setRoot(@DealRef Long dealId,
                            @RequestParam(required = false) StructureSide side,
                            @RequestBody SetRootRequest req) {

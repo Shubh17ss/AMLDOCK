@@ -354,11 +354,15 @@ export function DealReviewScreen() {
     && !snapshot
     && !branchClosed;
 
-  // The ownership structure is the deciders' work (OwnershipController admits only them): an agent
-  // who may edit the deal's own record may not build or change the people behind it. On the other
-  // party's side the same holds; what the agent keeps there is adding evidence.
-  const mayEditStructure = mayEdit && isDealReviewer(user?.role);
+  // The client's ownership structure is built by whoever may edit the deal: its agents as well as
+  // the deciders, while it is open (OwnershipController's BUILDER_ROLES, held to the deal by
+  // assertEditable). The other party's side, recorded after closing, stays the deciders' work;
+  // what the agent keeps there is adding evidence.
+  const mayEditStructure = mayEdit;
   const mayEditCounterpartyStructure = mayEditCounterparty && isDealReviewer(user?.role);
+  // Saying an owner has been checked is compliance's call alone (the verification endpoint admits
+  // only the deciders), so an agent who builds the structure does not get the Verify action.
+  const mayVerifyOwners = isDealReviewer(user?.role);
 
   // The agent's "this is ready": NEW → REVIEW. Their only submit path, now that the web form ends at
   // the address. A decider moves the deal through Update Transaction instead, which offers the same
@@ -564,13 +568,6 @@ export function DealReviewScreen() {
         </Alert>
       )}
 
-      {maySubmit && !snapshot && (
-        <Alert severity="info" sx={{ py: 0.5 }}>
-          Open the property card to fill in the deal details and add documents, then
-          {' '}<strong>Submit for review</strong>.
-        </Alert>
-      )}
-
       {/* ── Tabs ────────────────────────────────────────────────────────── */}
       <Tabs
         value={tab}
@@ -716,6 +713,7 @@ export function DealReviewScreen() {
         onClose={() => setSelectedNodeId(null)}
         onRequestDelete={structureMayEdit ? setDeleteNodeId : undefined}
         readOnly={!structureMayEdit}
+        canVerify={mayVerifyOwners}
         canUpload={structureMayUpload}
         version={documentScope}
         onCounterparty={onCounterparty}
