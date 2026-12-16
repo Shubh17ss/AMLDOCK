@@ -91,6 +91,28 @@ class AnnouncementDispatchServiceTest {
         assertThat(outcomes).hasSize(120).allMatch(AnnouncementDispatchService.SendOutcome::sent);
     }
 
+    /** SES says how many recipients one call may carry at this instance's sending rate. */
+    @Test
+    void sendsInChunksTheSenderSizesToTheSendingRate() {
+        List<AnnouncementDispatchService.Sendable> batch = IntStream.range(0, 30)
+                .mapToObj(i -> new AnnouncementDispatchService.Sendable((long) i, 1L, i + "@x.nz", Map.of()))
+                .toList();
+        when(sender.maxRecipientsPerCall()).thenReturn(11);
+        when(sender.sendBulk(eq(AnnouncementDispatchService.TEMPLATE), anyList())).thenAnswer(inv -> {
+            List<?> r = inv.getArgument(1);
+            List<BulkSendOutcome> out = new ArrayList<>();
+            r.forEach(x -> out.add(BulkSendOutcome.ok("m")));
+            return out;
+        });
+
+        dispatch.send(batch);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<BulkEmailSender.BulkRecipient>> calls = ArgumentCaptor.forClass(List.class);
+        verify(sender, times(3)).sendBulk(eq(AnnouncementDispatchService.TEMPLATE), calls.capture());
+        assertThat(calls.getAllValues()).extracting(List::size).containsExactly(11, 11, 8);
+    }
+
     @Test
     void aWholeCallFailureIsRetryableForEveryRow() {
         when(sender.sendBulk(eq(AnnouncementDispatchService.TEMPLATE), anyList()))

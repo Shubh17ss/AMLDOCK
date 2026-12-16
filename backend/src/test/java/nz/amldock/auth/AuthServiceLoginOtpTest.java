@@ -61,13 +61,13 @@ class AuthServiceLoginOtpTest {
         u.setEmail("someone@firm.nz");
         u.setRole(role);
         u.setActive(active);
-        when(users.findByEmailIgnoreCase("someone@firm.nz")).thenReturn(Optional.of(u));
+        when(users.findActiveByEmail("someone@firm.nz")).thenReturn(Optional.of(u));
         return u;
     }
 
     @Test
     void unknownEmailSucceedsQuietly() {
-        when(users.findByEmailIgnoreCase("nobody@firm.nz")).thenReturn(Optional.empty());
+        when(users.findActiveByEmail("nobody@firm.nz")).thenReturn(Optional.empty());
 
         assertThatCode(() -> service.requestLoginOtp("nobody@firm.nz")).doesNotThrowAnyException();
         verifyNoInteractions(otp, audit);

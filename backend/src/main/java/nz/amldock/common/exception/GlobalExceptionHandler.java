@@ -27,6 +27,12 @@ public class GlobalExceptionHandler {
                 .body(ApiError.of(ex.getStatus().value(), ex.getStatus().getReasonPhrase(), ex.getMessage()));
     }
 
+    @ExceptionHandler(InactiveAccountExistsException.class)
+    public ResponseEntity<ApiError> handleInactiveAccount(InactiveAccountExistsException ex) {
+        return ResponseEntity.status(ex.getStatus())
+                .body(ApiError.of(ex.getStatus().value(), InactiveAccountExistsException.CODE, ex.getMessage()));
+    }
+
     @ExceptionHandler(BulkValidationException.class)
     public ResponseEntity<ApiError> handleBulk(BulkValidationException ex) {
         return ResponseEntity.badRequest()

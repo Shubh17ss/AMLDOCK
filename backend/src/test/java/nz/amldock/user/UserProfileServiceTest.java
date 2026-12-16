@@ -88,7 +88,7 @@ class UserProfileServiceTest {
 
     @Test
     void anAddressAlreadyInUseIsRefusedBeforeAnyCodeIsSent() {
-        when(users.existsByEmailIgnoreCaseAndIdNot("taken@firm.nz", USER_ID)).thenReturn(true);
+        when(users.existsActiveByEmailAndIdNot("taken@firm.nz", USER_ID)).thenReturn(true);
 
         assertThatThrownBy(() -> service.requestEmailChange(USER_ID, "taken@firm.nz"))
                 .isInstanceOf(BadRequestException.class)
@@ -141,7 +141,7 @@ class UserProfileServiceTest {
     @Test
     void anAddressClaimedDuringTheWindowIsRefusedAtVerify() {
         when(otp.verify(me, "123456", OtpPurpose.EMAIL_CHANGE)).thenReturn(codeFor("contested@firm.nz"));
-        when(users.existsByEmailIgnoreCaseAndIdNot("contested@firm.nz", USER_ID)).thenReturn(true);
+        when(users.existsActiveByEmailAndIdNot("contested@firm.nz", USER_ID)).thenReturn(true);
 
         assertThatThrownBy(() -> service.verifyEmailChange(USER_ID, "123456"))
                 .isInstanceOf(BadRequestException.class)

@@ -54,6 +54,7 @@ export function FirmUsersCard({ firmId, currentUser, title = 'Firm users' }) {
           <Table size="small">
             <TableHead>
               <TableRow>
+                <TableCell>User ID</TableCell>
                 <TableCell>Name</TableCell>
                 <TableCell>Email</TableCell>
                 <TableCell>Role</TableCell>
@@ -65,6 +66,7 @@ export function FirmUsersCard({ firmId, currentUser, title = 'Firm users' }) {
                 const protectedRow = isProtected(u);
                 return (
                   <TableRow key={u.membershipId ?? `user-${u.id}`}>
+                    <TableCell sx={{ fontVariantNumeric: 'tabular-nums' }}>{u.publicId}</TableCell>
                     <TableCell>{u.fullName}</TableCell>
                     <TableCell>{u.email}</TableCell>
                     <TableCell><Chip size="small" label={roleLabel(u.role)} /></TableCell>
@@ -81,7 +83,7 @@ export function FirmUsersCard({ firmId, currentUser, title = 'Firm users' }) {
                           <Tooltip title="Delete user">
                             <IconButton size="small" color="error"
                               onClick={() => {
-                                if (window.confirm(`Delete ${u.email}? This cannot be undone.`)) deleteMut.mutate(u);
+                                if (window.confirm(`Delete ${u.email} (User ID ${u.publicId})? This cannot be undone.`)) deleteMut.mutate(u);
                               }}>
                               <DeleteOutlineIcon fontSize="small" />
                             </IconButton>
@@ -94,7 +96,7 @@ export function FirmUsersCard({ firmId, currentUser, title = 'Firm users' }) {
               })}
               {rows.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={4} align="center" sx={{ py: 3, color: tokens.muted }}>
+                  <TableCell colSpan={5} align="center" sx={{ py: 3, color: tokens.muted }}>
                     No users yet.
                   </TableCell>
                 </TableRow>

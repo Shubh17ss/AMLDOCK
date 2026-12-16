@@ -153,9 +153,11 @@ public class FirmService {
         // create an AML_COMPLIANCE_OFFICER and validates firm linkage — that role wants a firm and
         // no branch, which is exactly what's passed. Name falls back to the email.
         String fullName = (name == null || name.isBlank()) ? email : name;
+        // asNewUser: a brand-new entity has nobody to bring back, so an address only switched-off
+        // accounts hold gets a new account rather than a question nobody is here to answer.
         CreateUserRequest coReq = new CreateUserRequest(
-                email, fullName, Role.AML_COMPLIANCE_OFFICER, firmId, null);
-        // An address that already serves another entity as a compliance officer or senior manager
+                email, fullName, Role.AML_COMPLIANCE_OFFICER, firmId, null, null, true);
+        // An address that an active compliance officer or senior manager of another entity holds
         // is added to this one rather than refused; see UserService.create.
         UserService.Created created = userService.create(currentPrincipal(), coReq);
         if (created.existingAccount()) {

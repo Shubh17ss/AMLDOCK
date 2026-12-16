@@ -33,21 +33,21 @@ class DataSeederTest {
 
     @Test
     void noPasswordSeedsNothing() {
-        when(users.existsByEmailIgnoreCase("root@firm.nz")).thenReturn(false);
+        when(users.existsActiveByEmail("root@firm.nz")).thenReturn(false);
         new DataSeeder(users, encoder, "root@firm.nz", "", "Root").run();
         verify(users, never()).save(any());
     }
 
     @Test
     void theRetiredDefaultPasswordIsRefused() {
-        when(users.existsByEmailIgnoreCase("root@firm.nz")).thenReturn(false);
+        when(users.existsActiveByEmail("root@firm.nz")).thenReturn(false);
         new DataSeeder(users, encoder, "root@firm.nz", DataSeeder.RETIRED_DEFAULT_PASSWORD, "Root").run();
         verify(users, never()).save(any());
     }
 
     @Test
     void chosenCredentialsSeedARoot() {
-        when(users.existsByEmailIgnoreCase("root@firm.nz")).thenReturn(false);
+        when(users.existsActiveByEmail("root@firm.nz")).thenReturn(false);
         new DataSeeder(users, encoder, "Root@Firm.nz", "A-strong-one-2026", "Root").run();
 
         ArgumentCaptor<User> saved = ArgumentCaptor.forClass(User.class);
@@ -59,7 +59,7 @@ class DataSeederTest {
 
     @Test
     void anExistingRootIsLeftAlone() {
-        when(users.existsByEmailIgnoreCase("root@firm.nz")).thenReturn(true);
+        when(users.existsActiveByEmail("root@firm.nz")).thenReturn(true);
         new DataSeeder(users, encoder, "root@firm.nz", "", "Root").run();
         verify(users, never()).save(any());
     }

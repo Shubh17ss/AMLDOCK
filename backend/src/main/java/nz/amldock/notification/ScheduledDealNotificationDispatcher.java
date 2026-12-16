@@ -39,15 +39,16 @@ public class ScheduledDealNotificationDispatcher {
 
     /**
      * @param maxBatchesPerTick how many batches one tick may send back to back while the outbox
-     *                          keeps returning full batches. Keep {@code maxBatchesPerTick x
-     *                          batchSize / poll interval} under the SES account's sending rate;
-     *                          if it is exceeded anyway, SES answers ACCOUNT_THROTTLED, which is
-     *                          retryable and goes into the normal backoff.
+     *                          keeps returning full batches. Each SES call waits on the instance's
+     *                          sending rate (SesSendRateLimiter), so this no longer sets the send
+     *                          rate; it bounds how long one tick holds a scheduler thread. If SES
+     *                          throttles anyway, ACCOUNT_THROTTLED is retryable and goes into the
+     *                          normal backoff.
      */
     public ScheduledDealNotificationDispatcher(
             DealNotificationDispatchService dispatch,
             @Value("${amldock.notifications.batch-size:50}") int batchSize,
-            @Value("${amldock.notifications.max-batches-per-tick:10}") int maxBatchesPerTick) {
+            @Value("${amldock.notifications.max-batches-per-tick:5}") int maxBatchesPerTick) {
         this.dispatch = dispatch;
         this.batchSize = batchSize;
         this.maxBatchesPerTick = Math.max(1, maxBatchesPerTick);

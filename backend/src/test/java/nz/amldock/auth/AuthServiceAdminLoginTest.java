@@ -103,7 +103,7 @@ class AuthServiceAdminLoginTest {
         agent.setActive(true);
         when(authManager.authenticate(any())).thenReturn(
                 new UsernamePasswordAuthenticationToken("agent@firm.nz", null, List.of()));
-        when(users.findByEmailIgnoreCase("agent@firm.nz")).thenReturn(Optional.of(agent));
+        when(users.findActiveByEmail("agent@firm.nz")).thenReturn(Optional.of(agent));
 
         assertThatThrownBy(() -> service.adminLogin("agent@firm.nz", "right"))
                 .isInstanceOf(ApiException.class)

@@ -151,7 +151,7 @@ class UserServiceBulkTest {
         taken.setRealEstateFirmId(2L);
         taken.setFirmBranchId(20L);
         taken.setActive(true);
-        when(users.findByEmailIgnoreCase("taken@firm.com")).thenReturn(Optional.of(taken));
+        when(users.findActiveByEmail("taken@firm.com")).thenReturn(Optional.of(taken));
         memberships.addHome(taken);
 
         var req = new BulkCreateUsersRequest(1L, 10L, List.of(

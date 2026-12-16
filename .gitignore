@@ -24,6 +24,9 @@ backend/src/main/resources/application.yml
 backend/.mvn/wrapper/maven-wrapper.jar
 *.class
 hs_err_pid*
+backend/src/main/resources/db/SCHEMA.md
+backend/src/main/resources/db/SCHEMA-PRESENTATION.html
+
 
 # Spring
 backend/logs/

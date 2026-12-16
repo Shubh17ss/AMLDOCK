@@ -2,6 +2,7 @@ package nz.amldock.common.config;
 
 import nz.amldock.user.Role;
 import nz.amldock.user.User;
+import nz.amldock.user.UserPublicIds;
 import nz.amldock.user.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,7 +51,7 @@ public class DataSeeder implements CommandLineRunner {
             log.warn("No ROOT seeded: SEED_ADMIN_EMAIL is not set");
             return;
         }
-        if (users.existsByEmailIgnoreCase(adminEmail)) {
+        if (users.existsActiveByEmail(adminEmail)) {
             return;
         }
         if (adminPassword == null || adminPassword.isBlank() || RETIRED_DEFAULT_PASSWORD.equals(adminPassword)) {
@@ -59,11 +60,19 @@ public class DataSeeder implements CommandLineRunner {
         }
         User admin = new User();
         admin.setEmail(adminEmail.toLowerCase());
+        admin.setPublicId(newPublicId());
         admin.setFullName(adminName);
         admin.setPasswordHash(encoder.encode(adminPassword));
         admin.setRole(Role.ROOT);
         admin.setActive(true);
         users.save(admin);
         log.info("Seeded initial ROOT user: {}", adminEmail);
+    }
+
+    /** A User ID no account has yet; see UserPublicIds. */
+    private String newPublicId() {
+        String id = UserPublicIds.newId();
+        while (users.existsByPublicId(id)) id = UserPublicIds.newId();
+        return id;
     }
 }

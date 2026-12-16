@@ -107,7 +107,7 @@ public class AuthService {
      * fail at commit. Issue and audit each commit on their own, as in {@link #verifyLoginOtp}.
      */
     public void requestLoginOtp(String email) {
-        User u = users.findByEmailIgnoreCase(email).orElse(null);
+        User u = users.findActiveByEmail(email).orElse(null);
         if (u == null || u.getRole() == Role.ROOT || !u.isActive()) {
             log.info("Login OTP requested for an ineligible address; nothing sent");
             return;
@@ -177,7 +177,10 @@ public class AuthService {
         try {
             Authentication auth = authManager.authenticate(
                     new UsernamePasswordAuthenticationToken(email, rawPassword));
-            u = users.findByEmailIgnoreCase(auth.getName())
+            // By id, not address: the address may sit on several accounts (V78); the one that
+            // authenticated is the principal UserDetailsServiceImpl handed back.
+            u = (auth.getPrincipal() instanceof UserPrincipal p
+                    ? users.findById(p.id()) : users.findActiveByEmail(auth.getName()))
                     .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "Invalid credentials"));
         } catch (BadCredentialsException ex) {
             // recordFailure, not record: this method is @Transactional and is about to throw, so a
@@ -210,7 +213,7 @@ public class AuthService {
      * {@code @Transactional}, for the same reason as {@link #verifyLoginOtp}.
      */
     public AuthResponse adminVerify(String email, String code, HttpServletResponse response) {
-        User u = users.findByEmailIgnoreCase(email)
+        User u = users.findActiveByEmail(email)
                 .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "Invalid or expired code"));
         if (u.getRole() != Role.ROOT || !u.isActive()) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Invalid or expired code");
@@ -229,7 +232,7 @@ public class AuthService {
     }
 
     private User activeNonRoot(String email) {
-        User u = users.findByEmailIgnoreCase(email)
+        User u = users.findActiveByEmail(email)
                 .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "Invalid or expired code"));
         if (u.getRole() == Role.ROOT || !u.isActive()) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Invalid or expired code");
@@ -505,7 +508,7 @@ public class AuthService {
                 : firmById.containsKey(firmId) ? firmById.get(firmId).getPublicId()
                 : firms.findById(firmId).map(RealEstateFirm::getPublicId).orElse(null);
         return new AuthResponse(u.getId(), u.getEmail(), u.getFullName(), role,
-                firmId, firmPublicId, branchId, m == null ? null : m.getId(), summaries);
+                firmId, firmPublicId, branchId, m == null ? null : m.getId(), summaries, u.getPublicId());
     }
 
     /** An unauthenticated caller chooses this value; an email address is at most 254 characters. */

@@ -20,5 +20,7 @@ public record AuthResponse(
         String realEstateFirmPublicId,
         Long firmBranchId,
         Long activeMembershipId,
-        List<MembershipSummary> memberships
+        List<MembershipSummary> memberships,
+        /** The account's 6-digit User ID (V78): what tells it apart from others on the same address. */
+        String userPublicId
 ) {}

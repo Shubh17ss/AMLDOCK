@@ -27,7 +27,7 @@ public class ScheduledAnnouncementDispatcher {
     public ScheduledAnnouncementDispatcher(
             AnnouncementDispatchService dispatch,
             @Value("${amldock.notifications.batch-size:50}") int batchSize,
-            @Value("${amldock.notifications.max-batches-per-tick:10}") int maxBatchesPerTick) {
+            @Value("${amldock.notifications.max-batches-per-tick:5}") int maxBatchesPerTick) {
         this.dispatch = dispatch;
         this.batchSize = batchSize;
         this.maxBatchesPerTick = Math.max(1, maxBatchesPerTick);

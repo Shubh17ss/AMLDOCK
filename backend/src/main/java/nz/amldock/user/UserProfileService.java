@@ -116,7 +116,7 @@ public class UserProfileService {
     /* ---------- helpers ---------- */
 
     private void assertAvailable(String email, Long selfId) {
-        if (users.existsByEmailIgnoreCaseAndIdNot(email, selfId)) {
+        if (users.existsActiveByEmailAndIdNot(email, selfId)) {
             throw new BadRequestException("That email address is already in use");
         }
     }

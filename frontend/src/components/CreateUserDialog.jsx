@@ -5,7 +5,8 @@ import {
   FormControl, InputLabel, Link, MenuItem, Paper, Select, Stack, Tab, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, Tabs, TextField, Typography,
 } from '@mui/material';
-import { bulkCreateUsers, createUser } from '../api/users.js';
+import { bulkCreateUsers, createUser, findEmailMatches } from '../api/users.js';
+import { formatDate } from '../utils/formatters.js';
 import { listBranches, listFirms } from '../api/firms.js';
 import { useFirmRef } from '../hooks/useFirmRef.js';
 import { emailFieldProps, isBadEmail, isValidEmail } from '../utils/email.js';
@@ -74,9 +75,14 @@ function ManualUserForm({ open, onClose, currentUser, lockedFirmId, lockedFirm, 
   });
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState(null);
+  // Switched-off accounts already on this address (a leaver whose mailbox went to their
+  // replacement, or the same person coming back). Non-null puts the form into the "who is this?"
+  // step: reactivate one of them, or onboard someone new under their own User ID.
+  const [matches, setMatches] = useState(null);
+  const [checking, setChecking] = useState(false);
 
   useEffect(() => {
-    if (open) { setForm(emptyForm()); setError(null); }
+    if (open) { setForm(emptyForm()); setError(null); setMatches(null); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -107,39 +113,86 @@ function ManualUserForm({ open, onClose, currentUser, lockedFirmId, lockedFirm, 
     return form.firmBranchId ? Number(form.firmBranchId) : null;
   };
 
+  // `choice`: {} on a first attempt, { reactivateUserId } or { asNewUser: true } once the creator
+  // has said who an address that only switched-off accounts hold belongs to.
   const mut = useMutation({
-    mutationFn: () => createUser({
+    mutationFn: (choice = {}) => createUser({
       email: form.email,
       fullName: form.fullName,
       role: form.role,
       realEstateFirmId: needsFirm && firmId ? Number(firmId) : null,
       firmBranchId: resolvedBranchId(),
+      ...choice,
     }),
-    onSuccess: (created) => {
+    onSuccess: (created, choice) => {
       qc.invalidateQueries({ queryKey: ['users'] });
-      // The address already had an account (a compliance officer or senior manager elsewhere, or
-      // someone switched off where they were), so it joined this entity instead — say so, since
+      // The address already had an account (an active compliance officer or senior manager
+      // elsewhere, or a leaver brought back), so that account joined this entity — say so, since
       // the name on it is theirs and may not be the one just typed.
       if (created?.existingAccount) {
         showToast({
           severity: 'success',
-          message: `${created.email} already had an AMLDOCK account — added to this reporting entity`,
+          message: choice?.reactivateUserId
+            ? `Reactivated ${created.fullName} (User ID ${created.publicId})`
+            : `${created.email} already had an AMLDOCK account (User ID ${created.publicId}) — added to this reporting entity`,
         });
+      } else if (created?.publicId) {
+        showToast({ severity: 'success', message: `Created ${created.email} — User ID ${created.publicId}` });
       }
       setForm(emptyForm());
       setError(null);
+      setMatches(null);
       onClose();
     },
-    onError: (err) => setError(err.response?.data?.message || 'Failed to create user'),
+    onError: async (err) => {
+      // The server's own backstop: someone it can see had this address, and no choice was made
+      // (the address was used between our check and the create). Ask now.
+      if (err.response?.status === 409 && err.response?.data?.error === 'INACTIVE_ACCOUNT_EXISTS') {
+        try {
+          const found = await findEmailMatches(form.email, needsFirm && firmId ? Number(firmId) : null);
+          if (found.length > 0) { setError(null); setMatches(found); return; }
+        } catch { /* fall through to the server's message */ }
+      }
+      setError(err.response?.data?.message || 'Failed to create user');
+    },
   });
 
-  const submit = (e) => { e.preventDefault(); mut.mutate(); };
+  const submit = async (e) => {
+    e.preventDefault();
+    setError(null);
+    if (!needsFirm || !firmId) { mut.mutate({}); return; }
+    setChecking(true);
+    try {
+      const found = await findEmailMatches(form.email, Number(firmId));
+      if (found.length > 0) { setMatches(found); return; }
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not check the email address');
+      return;
+    } finally {
+      setChecking(false);
+    }
+    mut.mutate({});
+  };
   const ch = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
   const submittable =
     form.email && !isBadEmail(form.email) && form.fullName && form.role &&
     (!needsFirm || firmId) &&
     (!needsBranch || branchPinned || form.firmBranchId);
+
+  if (matches) {
+    return (
+      <InactiveMatchesStep
+        email={form.email}
+        matches={matches}
+        error={error}
+        pending={mut.isPending}
+        onReactivate={(id) => mut.mutate({ reactivateUserId: id })}
+        onNew={() => mut.mutate({ asNewUser: true })}
+        onBack={() => { setMatches(null); setError(null); }}
+      />
+    );
+  }
 
   return (
     <Box component="form" onSubmit={submit}>
@@ -210,11 +263,64 @@ function ManualUserForm({ open, onClose, currentUser, lockedFirmId, lockedFirm, 
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
-        <Button type="submit" variant="contained" disabled={mut.isPending || !submittable}>
-          {mut.isPending ? 'Creating…' : 'Create'}
+        <Button type="submit" variant="contained" disabled={mut.isPending || checking || !submittable}>
+          {mut.isPending || checking ? 'Creating…' : 'Create'}
         </Button>
       </DialogActions>
     </Box>
+  );
+}
+
+/**
+ * The address being added belongs only to switched-off accounts. One email can sit on several
+ * accounts as long as only one is active, so this is either one of those people coming back
+ * (reactivate them, keeping their User ID and history) or someone new who was given the address —
+ * typically a replacement inheriting a leaver's company mailbox — who gets an account of their own.
+ */
+function InactiveMatchesStep({ email, matches, error, pending, onReactivate, onNew, onBack }) {
+  const many = matches.length > 1;
+  return (
+    <>
+      <DialogContent>
+        <Stack spacing={2} sx={{ mt: 1 }}>
+          <Alert severity="info">
+            <strong>{email}</strong> was used before by {many ? 'these inactive users' : 'an inactive user'}.
+            Is this the same person coming back, or someone new who has been given this address?
+          </Alert>
+          {matches.map((m) => (
+            <Paper key={m.id} variant="outlined" sx={{ p: 2 }}>
+              <Stack direction="row" spacing={2} alignItems="center" justifyContent="space-between">
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography variant="subtitle2">{m.fullName}</Typography>
+                  <Typography variant="caption" sx={{ color: tokens.muted, display: 'block' }}>
+                    User ID {m.publicId}
+                    {m.lastRole ? ` · ${roleLabel(m.lastRole)}` : ''}
+                    {m.lastBranchName ? ` · ${m.lastBranchName}` : ''}
+                    {m.deactivatedAt ? ` · inactive since ${formatDate(m.deactivatedAt)}` : ''}
+                  </Typography>
+                </Box>
+                <Button variant="outlined" size="small" disabled={pending} onClick={() => onReactivate(m.id)}
+                        sx={{ flexShrink: 0 }}>
+                  Reactivate
+                </Button>
+              </Stack>
+            </Paper>
+          ))}
+          <Typography variant="caption" sx={{ color: tokens.muted }}>
+            A new user gets their own User ID. {many ? 'The users above stay' : 'The user above stays'} inactive
+            with {many ? 'their' : 'its'} history intact, and can&apos;t be reactivated while the new user is active
+            on this address.
+          </Typography>
+          {error && <Alert severity="error">{error}</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onBack} disabled={pending}>Back</Button>
+        <Button variant="contained" onClick={onNew} disabled={pending}>
+          {pending ? 'Creating…' : 'Onboard as new user'}
+        </Button>
+      </DialogActions>
+    </>
   );
 }
 

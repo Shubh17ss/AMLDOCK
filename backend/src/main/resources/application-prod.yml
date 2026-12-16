@@ -20,6 +20,12 @@ spring:
       hibernate:
         jdbc.time_zone: UTC
         format_sql: false
+  task:
+    scheduling:
+      pool:
+        # Several pollers share the scheduler; the email dispatchers wait on the SES sending rate
+        # within a tick, so one must not hold the only thread while the others are due.
+        size: ${SCHEDULER_POOL_SIZE:4}
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -91,6 +97,10 @@ amldock:
     retain-days: 90
     provision-templates: true
     configuration-set: ${SES_CONFIGURATION_SET:}
+    # Each batch is paced by the SES sending rate, so this bounds how long a tick holds a thread.
+    max-batches-per-tick: ${NOTIFICATIONS_MAX_BATCHES_PER_TICK:5}
+  # amldock.ses.* (the SES sending rate and this instance's share) comes from
+  # ses-sending.properties; set SES_ACCOUNT_MAX_SEND_RATE / SES_INSTANCE_COUNT in SSM to change it.
   # Blank on purpose: StorageConfig then uses the default chain, i.e. the EC2 instance role.
   aws:
     access-key-id: ""
