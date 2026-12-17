@@ -8,7 +8,11 @@ import nz.amldock.deal.TransactionType;
 import nz.amldock.deal.dto.CreateDealRequest;
 import nz.amldock.document.storage.FileStorageService;
 import nz.amldock.email.EmailService;
+import nz.amldock.common.web.PageRequests;
 import nz.amldock.firm.FirmPublicIds;
+import nz.amldock.individual.IndividualQuery;
+import nz.amldock.individual.IndividualRowDto;
+import nz.amldock.individual.IndividualService;
 import nz.amldock.ownership.NodeType;
 import nz.amldock.ownership.OwnershipService;
 import nz.amldock.ownership.dto.CreateNodeRequest;
@@ -128,6 +132,7 @@ class PepCheckDbTest {
     @Autowired PepCheckDispatcher dispatcher;
     @Autowired PepSettings settings;
     @Autowired NamedParameterJdbcTemplate jdbc;
+    @Autowired IndividualService individuals;
     @MockBean FileStorageService storage;
     @MockBean EmailService email;
 
@@ -260,6 +265,103 @@ class PepCheckDbTest {
         assertThat(view.missingFields()).containsExactly("countryOfResidence");
     }
 
+    /* ---------- the PEPs register ---------- */
+
+    @Test
+    void thePepRegisterListsOwnersWhoseLatestAnswerFailedOverriddenOrNot() {
+        Long deal = newDeal();
+        Long failed = unscreened(deal, "Failed " + suffix);
+        Long overridden = unscreened(deal, "Overridden " + suffix);
+        Long clearedLater = unscreened(deal, "Cleared later " + suffix);
+        Long recheckInFlight = unscreened(deal, "Rechecking " + suffix);
+        Long passed = unscreened(deal, "Passed " + suffix);
+        unscreened(deal, "Never screened " + suffix);
+
+        run(failed, "FAILED");
+        Long overriddenRun = run(overridden, "OVERRIDDEN");
+        run(clearedLater, "FAILED");
+        run(clearedLater, "PASSED");
+        run(recheckInFlight, "FAILED");
+        run(recheckInFlight, "ERROR");
+        run(recheckInFlight, "PENDING");
+        run(passed, "PASSED");
+
+        // Another branch of the same firm: in the firm's register, not in this branch's.
+        Long elsewhere = unscreened(newDeal(newBranch(firm, "Remuera")), "Elsewhere " + suffix);
+        run(elsewhere, "FAILED");
+
+        Long branch = branchOf(deal);
+        List<IndividualRowDto> rows = individuals.list(
+                new IndividualQuery.Filter(firm, branch, false, null, null, null, null, true),
+                PageRequests.of(0, 100)).items();
+
+        assertThat(rows).extracting(IndividualRowDto::nodeId)
+                .containsExactlyInAnyOrder(failed, overridden, recheckInFlight);
+        IndividualRowDto o = rowFor(rows, overridden);
+        assertThat(o.pep().checkId()).isEqualTo(overriddenRun);
+        assertThat(o.pep().status()).isEqualTo(PepCheckStatus.OVERRIDDEN);
+        assertThat(o.pep().overrideBy()).isEqualTo("Pep test");
+        assertThat(o.pep().overrideNote()).isEqualTo("Different person");
+        // The run that answered, not the error or the queued re-check after it.
+        assertThat(rowFor(rows, recheckInFlight).pep().status()).isEqualTo(PepCheckStatus.FAILED);
+
+        List<IndividualRowDto> firmWide = individuals.list(
+                new IndividualQuery.Filter(firm, null, false, null, null, null, null, true),
+                PageRequests.of(0, 100)).items();
+        assertThat(firmWide).extracting(IndividualRowDto::nodeId)
+                .containsExactlyInAnyOrder(failed, overridden, recheckInFlight, elsewhere);
+
+        // The other registers are unchanged and carry no PEP result.
+        assertThat(individuals.list(new IndividualQuery.Filter(firm, branch, false, null, null, null),
+                PageRequests.of(0, 100)).items())
+                .hasSize(6)
+                .allSatisfy(x -> assertThat(x.pep()).isNull());
+    }
+
+    private static IndividualRowDto rowFor(List<IndividualRowDto> rows, Long nodeId) {
+        return rows.stream().filter(r -> r.nodeId().equals(nodeId)).findFirst().orElseThrow();
+    }
+
+    /** An individual with no country, so saving it queues no screen; the test writes the runs. */
+    private Long unscreened(Long deal, String name) {
+        return ownership.createNode(deal, null, node(NodeType.INDIVIDUAL, name,
+                Map.of("dateOfBirth", "1970-01-01"))).id();
+    }
+
+    /** One run in the given state, newer than any before it on the owner. */
+    private Long run(Long nodeId, String status) {
+        boolean override = "OVERRIDDEN".equals(status);
+        boolean pending = "PENDING".equals(status);
+        Map<String, Object> p = new HashMap<>();
+        p.put("n", nodeId);
+        p.put("s", status);
+        p.put("matches", "FAILED".equals(status) || override ? 1 : 0);
+        p.put("o", override ? currentUserId() : null);
+        p.put("note", override ? "Different person" : null);
+        p.put("pending", pending);
+        return jdbc.queryForObject("""
+                INSERT INTO pep_check (deal_id, ownership_node_id, query_name, query_dob, query_country, status,
+                                       trigger_type, created_at, completed_at, next_attempt_at, match_count,
+                                       override_by_user_id, override_note, override_at)
+                SELECT s.deal_id, n.id, n.display_name, DATE '1970-01-01', 'NZ', :s, 'AUTO', now(),
+                       CASE WHEN :pending THEN NULL ELSE now() END,
+                       CASE WHEN :pending THEN now() END,
+                       :matches, CAST(:o AS BIGINT), CAST(:note AS TEXT),
+                       CASE WHEN CAST(:o AS BIGINT) IS NULL THEN NULL ELSE now() END
+                  FROM ownership_node n JOIN ownership_structure s ON s.id = n.ownership_structure_id
+                 WHERE n.id = :n
+                RETURNING id
+                """, p, Long.class);
+    }
+
+    private static Long currentUserId() {
+        return ((UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal()).id();
+    }
+
+    private Long branchOf(Long deal) {
+        return jdbc.queryForObject("SELECT firm_branch_id FROM deal WHERE id = :d", Map.of("d", deal), Long.class);
+    }
+
     /* ---------- fixtures ---------- */
 
     private NodeDto individual(Long deal, String name, String dob, String country) {
@@ -287,8 +389,13 @@ class PepCheckDbTest {
     }
 
     private void newBranch(Long firmId) {
-        jdbc.update("INSERT INTO firm_branch (real_estate_firm_id, name, public_id) VALUES (:f, 'Ponsonby', :p)",
-                Map.of("f", firmId, "p", FirmPublicIds.newId()));
+        newBranch(firmId, "Ponsonby");
+    }
+
+    private Long newBranch(Long firmId, String name) {
+        return jdbc.queryForObject("INSERT INTO firm_branch (real_estate_firm_id, name, public_id)"
+                + " VALUES (:f, :n, :p) RETURNING id",
+                Map.of("f", firmId, "n", name, "p", FirmPublicIds.newId()), Long.class);
     }
 
     private void signInOfficer(Long firmId) {
@@ -305,8 +412,12 @@ class PepCheckDbTest {
 
     /** A deal moved into review so its structure can be written. */
     private Long newDeal() {
-        Long branchId = jdbc.queryForObject("SELECT id FROM firm_branch WHERE real_estate_firm_id = :f LIMIT 1",
-                Map.of("f", firm), Long.class);
+        return newDeal(jdbc.queryForObject(
+                "SELECT id FROM firm_branch WHERE real_estate_firm_id = :f ORDER BY id LIMIT 1",
+                Map.of("f", firm), Long.class));
+    }
+
+    private Long newDeal(Long branchId) {
         Long id = deals.create(new CreateDealRequest(
                 branchId, TransactionType.SALE, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null,

@@ -18,6 +18,8 @@ final class IndividualCsv {
     // No deal reference column: deals are named by their property address, which is already here.
     static final String REGISTER_HEADERS = "Name,Type,Date of birth,Country of residence / incorporation,Property,Party";
     static final String EXCEPTION_HEADERS = "Name,Type,Verified,Property,Party";
+    static final String PEP_HEADERS =
+            "Name,Date of birth,Country of residence,PEP result,Matches,Screened,Override note,Overridden by,Property,Party";
 
     private IndividualCsv() {}
 
@@ -32,6 +34,30 @@ final class IndividualCsv {
         return line(r.displayName(), typeLabel(r.nodeType()),
                 r.verifiedAt() == null ? "" : r.verifiedAt().toString(),
                 r.propertyAddress(), sideLabel(r.side()));
+    }
+
+    static String pepRow(IndividualRowDto r) {
+        IndividualRowDto.PepSummary p = r.pep();
+        return line(r.displayName(),
+                r.dateOfBirth() == null ? "" : r.dateOfBirth().toString(),
+                countryName(r.countryOfResidence()),
+                p == null ? "" : pepResult(p.status()),
+                p == null || p.matchCount() == null ? "" : p.matchCount().toString(),
+                p == null || p.completedAt() == null ? "" : p.completedAt().toString(),
+                p == null ? "" : p.overrideNote(),
+                p == null ? "" : p.overrideBy(),
+                r.propertyAddress(), sideLabel(r.side()));
+    }
+
+    /** Same words as the PEP tab (frontend/src/features/ownership/pepDisplay.js). */
+    static String pepResult(nz.amldock.pep.PepCheckStatus status) {
+        if (status == null) return "";
+        return switch (status) {
+            case FAILED -> "Failed";
+            case OVERRIDDEN -> "Passed (manual override)";
+            case PASSED -> "Passed";
+            default -> status.name();
+        };
     }
 
     /** "Vendor" or "Purchaser". */

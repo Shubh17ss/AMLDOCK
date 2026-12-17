@@ -31,9 +31,7 @@ const VARIANCE = {
  *
  * <p>Both ends of a move open the version the deal stood on, which is where its evidence lives.
  *
- * <p>Rendered in place of the deal page's tabs, at `?view=transactions`, rather than over them: it
- * is a view of the deal in its own right, and having it in the URL lets the browser's Back return
- * to the deal details.
+ * <p>Rendered as the deal page's Transaction Monitoring tab, at `?tab=transactions`.
  *
  * <p>A reviewer may add a note to a move, or correct the one it was made with. The row then says
  * who last changed it; the text it replaced is in the audit log.
@@ -59,10 +57,10 @@ export function TransactionMonitoringView({ dealId, onOpenVersion, canEditNotes 
         <Typography sx={{ fontFamily: fonts.display, fontSize: '1.3rem', color: tokens.ink }}>
           Transaction monitoring
         </Typography>
-        <Typography sx={{ fontSize: '0.88rem', color: tokens.muted, mt: 0.25 }}>
+        {/* <Typography sx={{ fontSize: '0.88rem', color: tokens.muted, mt: 0.25 }}>
           Every move between Verified and Closed, newest first. Select a status to open the version
           the deal stood on.
-        </Typography>
+        </Typography> */}
       </Box>
 
       <Box>

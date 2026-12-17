@@ -33,13 +33,37 @@ export function CountryCell({ code }) {
 }
 
 /**
+ * A row's way through to its deal: the property address as a blue link, cut short with the full
+ * address on hover. Every CDD register uses it so they read alike.
+ */
+export function PropertyLink({ dealId, address }) {
+  return (
+    <Tooltip title={address ?? ''}>
+      <Box
+        component={RouterLink}
+        to={`/deals/${dealId}`}
+        sx={{
+          display: 'block', maxWidth: 320, color: tokens.blue,
+          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+        }}
+      >
+        {dealName(address)}
+      </Box>
+    </Tooltip>
+  );
+}
+
+/**
  * The rows both CDD registers show.
  *
  * <p>The same person on two deals is two rows on purpose. These registers answer "who has this
  * branch done diligence on, and against which file" — the file is half the answer, and collapsing
  * the duplicates would hide the more interesting fact, that someone turned up twice.
+ *
+ * <p>`showDateOfBirth={false}` drops the birthday column; Beneficial Owners does, Overseas
+ * Residents keeps it.
  */
-export function IndividualsTable({ rows, loading, emptyMessage }) {
+export function IndividualsTable({ rows, loading, emptyMessage, showDateOfBirth = true }) {
   return (
     <TableContainer component={Paper}>
       <Table size="small">
@@ -47,7 +71,7 @@ export function IndividualsTable({ rows, loading, emptyMessage }) {
           <TableRow>
             <TableCell>Name</TableCell>
             <TableCell>Type</TableCell>
-            <TableCell>Date of birth</TableCell>
+            {showDateOfBirth && <TableCell>Date of birth</TableCell>}
             <TableCell>Country of residence / incorporation</TableCell>
             <TableCell>Property</TableCell>
             <TableCell>Party</TableCell>
@@ -61,29 +85,17 @@ export function IndividualsTable({ rows, loading, emptyMessage }) {
                   very differently. The columns after this one are person-shaped and show a dash
                   for an entity — a company has an incorporation date, not a birthday. */}
               <TableCell sx={{ color: tokens.muted }}>{nodeTypeLabel(r.nodeType)}</TableCell>
-              <TableCell sx={{ fontFamily: fonts.mono, fontSize: '0.8rem' }}>
-                {/* A birthday nobody recorded reads as a gap, not as a blank cell. */}
-                {formatListDate(r.dateOfBirth)}
-              </TableCell>
+              {showDateOfBirth && (
+                <TableCell sx={{ fontFamily: fonts.mono, fontSize: '0.8rem' }}>
+                  {/* A birthday nobody recorded reads as a gap, not as a blank cell. */}
+                  {formatListDate(r.dateOfBirth)}
+                </TableCell>
+              )}
               <TableCell><CountryCell code={r.countryOfResidence} /></TableCell>
               <TableCell>
                 {/* Straight to the deal the person stands on — the register is a way in, not a
-                    dead end. The Assurance register's link treatment: ink at rest, blue and
-                    underlined on hover. */}
-                <Tooltip title={r.propertyAddress ?? ''}>
-                  <Box
-                    component={RouterLink}
-                    to={`/deals/${r.dealId}`}
-                    sx={{
-                      display: 'inline-block', maxWidth: 380, verticalAlign: 'bottom',
-                      fontWeight: 700, color: tokens.ink, textDecoration: 'none',
-                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                      '&:hover': { color: tokens.blue, textDecoration: 'underline' },
-                    }}
-                  >
-                    {dealName(r.propertyAddress)}
-                  </Box>
-                </Tooltip>
+                    dead end. */}
+                <PropertyLink dealId={r.dealId} address={r.propertyAddress} />
               </TableCell>
               <TableCell>
                 {/* Which side of the deal they stand on. A purchaser is recorded after the deal
@@ -100,7 +112,7 @@ export function IndividualsTable({ rows, loading, emptyMessage }) {
           ))}
           {!loading && rows.length === 0 && (
             <TableRow>
-              <TableCell colSpan={6} align="center" sx={{ py: 5, color: tokens.muted }}>
+              <TableCell colSpan={showDateOfBirth ? 6 : 5} align="center" sx={{ py: 5, color: tokens.muted }}>
                 {emptyMessage}
               </TableCell>
             </TableRow>

@@ -15,6 +15,8 @@ import { compact } from './deals.js';
  * - `q`: the owner's name contains the text (3+ characters; shorter is ignored).
  * - `residence`: 'OVERSEAS' (lives outside the deal's reporting-entity country) or 'UNANSWERED'.
  * - `verification`: e.g. 'VERIFIED_WITH_EXCEPTION'.
+ * - `pepFlagged`: only people whose latest completed PEP check failed, overridden or not; each row
+ *   then carries that check as `pep`. The PEPs register.
  * - `page` (0-based), `size` (max 100).
  */
 export async function listIndividuals({ allTypes, ...rest } = {}) {
