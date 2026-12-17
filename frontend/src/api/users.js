@@ -12,6 +12,20 @@ export async function createUser(payload) {
   return data;
 }
 
+/**
+ * The switched-off accounts already on `email` that adding it to `realEstateFirmId` could bring
+ * back: `[{ id, publicId, fullName, lastRole, lastBranchName, deactivatedAt }]`. Empty when an
+ * active account holds the address (that one is simply added) or nobody earlier had it. Asked
+ * before a create, so the creator can choose between reactivating one and onboarding someone new.
+ */
+export async function findEmailMatches(email, realEstateFirmId) {
+  const { data } = await apiClient.post('/users/email-matches', {
+    email,
+    realEstateFirmId: realEstateFirmId ?? undefined,
+  });
+  return data;
+}
+
 export async function bulkCreateUsers(payload) {
   const { data } = await apiClient.post('/users/bulk', payload);
   return data;

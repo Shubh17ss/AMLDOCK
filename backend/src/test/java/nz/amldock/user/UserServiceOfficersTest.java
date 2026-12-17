@@ -176,7 +176,7 @@ class UserServiceOfficersTest {
 
     @Test
     void firmLevelStaffMayAppointAnAuditorToABranch() {
-        when(users.findByEmailIgnoreCase(any())).thenReturn(Optional.empty());
+        when(users.findActiveByEmail(any())).thenReturn(Optional.empty());
         when(users.save(any(User.class))).thenAnswer(inv -> {
             User u = inv.getArgument(0);
             ReflectionTestUtils.setField(u, "id", 70L);

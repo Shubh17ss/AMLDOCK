@@ -2,7 +2,6 @@ package nz.amldock.announcement;
 
 import nz.amldock.email.BulkEmailSender;
 import nz.amldock.email.EmailLayout;
-import nz.amldock.email.ses.SesBulkEmailSender;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -89,8 +88,10 @@ public class AnnouncementDispatchService {
 
     public List<SendOutcome> send(List<Sendable> batch) {
         List<SendOutcome> outcomes = new ArrayList<>(batch.size());
-        for (int i = 0; i < batch.size(); i += SesBulkEmailSender.MAX_ENTRIES_PER_CALL) {
-            List<Sendable> chunk = batch.subList(i, Math.min(i + SesBulkEmailSender.MAX_ENTRIES_PER_CALL, batch.size()));
+        // Chunked to what one call may carry at this instance's sending rate, not the SES API cap.
+        int size = BulkEmailSender.callSize(sender);
+        for (int i = 0; i < batch.size(); i += size) {
+            List<Sendable> chunk = batch.subList(i, Math.min(i + size, batch.size()));
             outcomes.addAll(sendChunk(chunk));
         }
         return outcomes;

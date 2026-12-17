@@ -37,7 +37,7 @@ public class SesBulkEmailSender implements BulkEmailSender {
     private static final Logger log = LoggerFactory.getLogger(SesBulkEmailSender.class);
 
     /** SES rejects a call carrying more than this many entries. Chunking is the caller's job. */
-    public static final int MAX_ENTRIES_PER_CALL = 50;
+    public static final int MAX_ENTRIES_PER_CALL = BulkEmailSender.API_MAX_ENTRIES_PER_CALL;
 
     private final SesV2Client ses;
     private final ObjectMapper json;
@@ -45,15 +45,27 @@ public class SesBulkEmailSender implements BulkEmailSender {
     private final String fromName;
     private final String replyTo;
     private final String configurationSet;
+    /** Shared with every other SES call on this instance; see {@link SesSendRateLimiter}. */
+    private final SesSendRateLimiter limiter;
+    private final int maxRecipientsPerCall;
 
     public SesBulkEmailSender(SesV2Client ses, ObjectMapper json, String fromAddress,
-                              String fromName, String replyTo, String configurationSet) {
+                              String fromName, String replyTo, String configurationSet,
+                              SesSendRateLimiter limiter, int maxRecipientsPerCall) {
         this.ses = ses;
+        this.limiter = limiter;
+        this.maxRecipientsPerCall = maxRecipientsPerCall;
         this.json = json;
         this.fromAddress = fromAddress;
         this.fromName = fromName;
         this.replyTo = replyTo;
         this.configurationSet = configurationSet;
+    }
+
+    /** What this instance's sending rate allows in one call; see SesRateProperties#standardChunkSize. */
+    @Override
+    public int maxRecipientsPerCall() {
+        return maxRecipientsPerCall;
     }
 
     @Override
@@ -94,6 +106,16 @@ public class SesBulkEmailSender implements BulkEmailSender {
         }
         if (configurationSet != null && !configurationSet.isBlank()) {
             request.configurationSetName(configurationSet);
+        }
+
+        // Each recipient is one message against the account's rate. Wait our turn rather than let
+        // SES refuse the call: it does not queue, it throttles. Standard lane, so a sign-in code
+        // can still go out while a backlog drains.
+        try {
+            limiter.acquire(recipients.size(), SesSendRateLimiter.Lane.STANDARD);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted waiting for the SES sending rate", e);
         }
 
         // Not caught. A whole-call failure leaves every entry equally undecided, and the caller

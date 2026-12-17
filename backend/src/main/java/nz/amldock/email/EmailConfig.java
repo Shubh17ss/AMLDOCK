@@ -3,22 +3,34 @@ package nz.amldock.email;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import nz.amldock.email.ses.SesBulkEmailSender;
 import nz.amldock.email.ses.SesEmailService;
+import nz.amldock.email.ses.SesRateProperties;
+import nz.amldock.email.ses.SesSendRateLimiter;
 import nz.amldock.email.ses.SesTemplateProvisioner;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.PropertySource;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.scheduling.annotation.EnableAsync;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import software.amazon.awssdk.services.sesv2.model.SendQuota;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.sesv2.SesV2Client;
 
 @Configuration
 @EnableAsync
+// The SES sending limits (amldock.ses.*), in a tracked file at the lowest precedence: yml and
+// environment variables override it, and the CI-built jar has it even though application.yml is not.
+@PropertySource("classpath:ses-sending.properties")
 public class EmailConfig {
+
+    private static final Logger log = LoggerFactory.getLogger(EmailConfig.class);
 
     // Binds the canonical amldock.mail.* properties (application.yml), which themselves resolve
     // from MAIL_ENABLED / MAIL_FROM / MAIL_FROM_NAME / MAIL_REPLY_TO with a fallback.
@@ -56,7 +68,8 @@ public class EmailConfig {
             @Value("${amldock.notifications.configuration-set:}") String configurationSet,
             @Value("${MAIL_LOG_BODIES:false}") boolean logBodies,
             ObjectProvider<SesV2Client> ses,
-            ObjectProvider<JavaMailSender> sender) {
+            ObjectProvider<JavaMailSender> sender,
+            ObjectProvider<SesSendRateLimiter> limiter) {
 
         if (!enabled) {
             return new LoggingEmailService(logBodies);
@@ -64,9 +77,13 @@ public class EmailConfig {
 
         if ("ses".equalsIgnoreCase(transport)) {
             SesV2Client client = ses.getIfAvailable();
-            if (client != null) {
-                return new SesEmailService(
-                        client, fromAddress, fromName, replyTo, configurationSet);
+            SesSendRateLimiter rate = limiter.getIfAvailable();
+            if (client != null && rate != null) {
+                // The service's own pools, not beans: another Executor bean would change which
+                // executor Spring picks for @Async elsewhere. SesEmailService.shutdown drains them
+                // when the context closes (an inferred destroy method).
+                return new SesEmailService(client, fromAddress, fromName, replyTo, configurationSet,
+                        rate, urgentMailPool(), standardMailPool());
             }
             return new LoggingEmailService(logBodies);
         }
@@ -98,6 +115,103 @@ public class EmailConfig {
     }
 
     /**
+     * This instance's share of the SES sending rate, from {@code amldock.ses.*}. Every number is a
+     * property — a quota raised by AWS, or more instances, is a config change and a restart. Invalid
+     * values fail startup rather than quietly sending too fast or never at all.
+     */
+    @Bean
+    @ConditionalOnProperty(name = "amldock.notifications.transport", havingValue = "ses",
+                           matchIfMissing = true)
+    public SesRateProperties sesRateProperties(
+            @Value("${amldock.ses.account-max-send-rate}") double accountMaxSendRate,
+            @Value("${amldock.ses.instance-count}") int instanceCount,
+            @Value("${amldock.ses.urgent-reserve}") int urgentReserve,
+            @Value("${amldock.ses.urgent-max-wait-ms}") long urgentMaxWaitMs,
+            @Value("${amldock.ses.account-max-24h-send}") long accountMax24hSend) {
+        return new SesRateProperties(accountMaxSendRate, instanceCount, urgentReserve,
+                urgentMaxWaitMs, accountMax24hSend);
+    }
+
+    /**
+     * The one gate every SES call on this instance passes through — bulk and single, every thread.
+     * See {@link SesSendRateLimiter}.
+     */
+    @Bean
+    @ConditionalOnProperty(name = "amldock.notifications.transport", havingValue = "ses",
+                           matchIfMissing = true)
+    public SesSendRateLimiter sesSendRateLimiter(SesRateProperties props) {
+        return new SesSendRateLimiter(props);
+    }
+
+    /**
+     * Sign-in codes, on threads of their own so they never queue behind ordinary mail. Two is
+     * plenty: each send waits at most {@code urgent-max-wait-ms} for the rate.
+     */
+    static ThreadPoolTaskExecutor urgentMailPool() {
+        return mailPool("mail-urgent-", 2, 500);
+    }
+
+    /**
+     * Every other single message: welcome, training, notices. Its threads wait on the sending rate,
+     * so a large fan-out drains at the rate rather than all at once. The queue is bounded; when it
+     * is full a send is dropped with an error log (SesEmailService), never run on the caller's —
+     * a request — thread.
+     */
+    static ThreadPoolTaskExecutor standardMailPool() {
+        return mailPool("mail-", 4, 2000);
+    }
+
+    private static ThreadPoolTaskExecutor mailPool(String prefix, int threads, int queue) {
+        ThreadPoolTaskExecutor ex = new ThreadPoolTaskExecutor();
+        ex.setCorePoolSize(threads);
+        ex.setMaxPoolSize(threads);
+        ex.setQueueCapacity(queue);
+        ex.setThreadNamePrefix(prefix);
+        ex.setWaitForTasksToCompleteOnShutdown(true);
+        ex.setAwaitTerminationSeconds(30);
+        ex.initialize();
+        return ex;
+    }
+
+    /**
+     * Says at startup what rate this instance will send at, and checks it against what AWS actually
+     * granted. Only a check: the properties stay in charge, and a lower account rate is a WARN for
+     * whoever set them. A missing {@code ses:GetAccount} permission costs only the check.
+     */
+    @Bean
+    @ConditionalOnProperty(name = "amldock.notifications.transport", havingValue = "ses",
+                           matchIfMissing = true)
+    public ApplicationRunner sesRateReport(SesRateProperties props, ObjectProvider<SesV2Client> ses) {
+        return args -> {
+            log.info("SES sending rate: {}/s for the account over {} instance(s) = {}/s here;"
+                            + " {} reserved for sign-in codes; bulk calls carry up to {} recipients;"
+                            + " daily quota {}",
+                    props.accountMaxSendRate(), props.instanceCount(),
+                    String.format("%.2f", props.perInstanceRate()), props.urgentReserve(),
+                    props.standardChunkSize(), props.accountMax24hSend());
+            SesV2Client client = ses.getIfAvailable();
+            if (client == null) return;
+            try {
+                SendQuota quota = client.getAccount(r -> { }).sendQuota();
+                if (quota == null) return;
+                log.info("SES account reports {}/s and {} per day; {} sent in the last 24 hours",
+                        quota.maxSendRate(), quota.max24HourSend(), quota.sentLast24Hours());
+                if (quota.maxSendRate() != null && quota.maxSendRate() < props.accountMaxSendRate()) {
+                    log.warn("amldock.ses.account-max-send-rate is {}/s but AWS grants this account {}/s"
+                                    + " — lower SES_ACCOUNT_MAX_SEND_RATE or sends will be throttled",
+                            props.accountMaxSendRate(), quota.maxSendRate());
+                }
+                if (quota.max24HourSend() != null && quota.max24HourSend() < props.accountMax24hSend()) {
+                    log.warn("amldock.ses.account-max-24h-send is {} but AWS grants this account {} per day",
+                            props.accountMax24hSend(), quota.max24HourSend());
+                }
+            } catch (Exception e) {
+                log.debug("Could not read the SES account quota to check the configured rate: {}", e.toString());
+            }
+        };
+    }
+
+    /**
      * Chooses how bulk deal notifications leave the box.
      *
      * <p>Three transports rather than two, because the dev story matters: Mailpit cannot receive an
@@ -124,13 +238,17 @@ public class EmailConfig {
             EmailTemplateStore templates,
             ObjectMapper json,
             ObjectProvider<SesV2Client> ses,
-            ObjectProvider<JavaMailSender> mail) {
+            ObjectProvider<JavaMailSender> mail,
+            ObjectProvider<SesSendRateLimiter> limiter,
+            ObjectProvider<SesRateProperties> rate) {
 
         if ("ses".equalsIgnoreCase(transport)) {
             SesV2Client client = ses.getIfAvailable();
-            if (client != null) {
-                return new SesBulkEmailSender(
-                        client, json, fromAddress, fromName, replyTo, configurationSet);
+            SesSendRateLimiter gate = limiter.getIfAvailable();
+            SesRateProperties props = rate.getIfAvailable();
+            if (client != null && gate != null && props != null) {
+                return new SesBulkEmailSender(client, json, fromAddress, fromName, replyTo,
+                        configurationSet, gate, props.standardChunkSize());
             }
             return new LoggingBulkEmailSender(templates);
         }

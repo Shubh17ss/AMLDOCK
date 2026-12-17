@@ -32,6 +32,7 @@ import nz.amldock.ownership.dto.TreeDto;
 import nz.amldock.ownership.dto.UpdateEdgeRequest;
 import nz.amldock.ownership.dto.UpdateNodeRequest;
 import nz.amldock.ownership.dto.VerifyNodeRequest;
+import nz.amldock.pep.PepCheckService;
 import nz.amldock.user.User;
 import nz.amldock.user.UserPrincipal;
 import nz.amldock.user.UserRepository;
@@ -85,6 +86,7 @@ public class OwnershipService {
     private final nz.amldock.deal.version.DealVersionDocumentRepository versionDocuments;
     private final VerificationReset verificationReset;
     private final OwnershipSubtree subtree;
+    private final PepCheckService pepChecks;
 
     public OwnershipService(OwnershipStructureRepository structures,
                             OwnershipNodeRepository nodes,
@@ -101,7 +103,8 @@ public class OwnershipService {
                             UserRepository users,
                             nz.amldock.deal.version.DealVersionDocumentRepository versionDocuments,
                             VerificationReset verificationReset,
-                            OwnershipSubtree subtree) {
+                            OwnershipSubtree subtree,
+                            PepCheckService pepChecks) {
         this.structures = structures;
         this.nodes = nodes;
         this.edges = edges;
@@ -118,6 +121,7 @@ public class OwnershipService {
         this.versionDocuments = versionDocuments;
         this.verificationReset = verificationReset;
         this.subtree = subtree;
+        this.pepChecks = pepChecks;
     }
 
     /* ---------- queries ---------- */
@@ -215,6 +219,8 @@ public class OwnershipService {
         }
 
         OwnershipNode savedNode = nodes.save(n);
+        // Queues a PEP screen if the form already carried all three details it needs.
+        pepChecks.onDetailsSaved(savedNode, person);
         if (req.copyDocumentsFromNodeId() != null) {
             copyDocumentsOnto(deal, savedNode, req.copyDocumentsFromNodeId());
         }
@@ -275,13 +281,18 @@ public class OwnershipService {
             n.setOwnershipStructureId(structure.getId());
             copyDetails(src, n);
             n.setIdentityKey(src.getIdentityKey());
+            BeneficialOwner person = null;
             if (src.getNodeType() == NodeType.INDIVIDUAL) {
-                BeneficialOwner person = createPersonFor(deal, src.getDisplayName());
+                person = createPersonFor(deal, src.getDisplayName());
                 copyPerson(personFor(src), person);
                 n.setBeneficialOwnerId(person.getId());
                 if (src == sourceRoot) rootPerson = person;
             }
-            copies.put(src.getId(), nodes.save(n));
+            OwnershipNode saved = nodes.save(n);
+            copies.put(src.getId(), saved);
+            // A copy is screened on its own deal like any new owner. Its details are its source's,
+            // so inside the cache window this costs no query.
+            pepChecks.onDetailsSaved(saved, person);
         }
         for (OwnershipEdge e : walk.edges()) {
             OwnershipEdge c = new OwnershipEdge();
@@ -412,6 +423,9 @@ public class OwnershipService {
         if (!detailsOf(n, person).equals(detailsBefore)) {
             verificationReset.clearIfVerified(n, "details changed");
         }
+        // Screens again only if the name, date of birth or country of residence changed; the
+        // service compares against what the owner was last screened as.
+        pepChecks.onDetailsSaved(n, person);
 
         // Two of the company answers feed the deal's rating, so a node write is now one of the
         // ways it can move. Runs unconditionally: working out whether this particular patch
@@ -931,6 +945,8 @@ public class OwnershipService {
         nodes.findFirstByBeneficialOwnerId(beneficialOwnerId).ifPresent(n -> {
             if (displayName != null) n.setDisplayName(displayName);
             if (dateOfBirth != null) n.setDateOfBirth(dateOfBirth);
+            // A scan can complete the details a screen needs, or change them.
+            pepChecks.onDetailsSaved(n, personFor(n));
         });
     }
 

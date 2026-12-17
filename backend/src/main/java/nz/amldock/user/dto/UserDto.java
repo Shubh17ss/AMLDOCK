@@ -15,6 +15,8 @@ import java.time.Instant;
  */
 public record UserDto(
         Long id,
+        /** The 6-digit User ID: what tells two accounts on one address apart (V78). */
+        String publicId,
         String email,
         String fullName,
         Role role,
@@ -31,7 +33,7 @@ public record UserDto(
     }
 
     public static UserDto from(UserService.Member m, boolean existingAccount) {
-        return new UserDto(m.user().getId(), m.user().getEmail(), m.user().getFullName(), m.role(),
+        return new UserDto(m.user().getId(), m.user().getPublicId(), m.user().getEmail(), m.user().getFullName(), m.role(),
                 m.firmId(), m.branchId(), m.active(), m.user().getCreatedAt(), existingAccount,
                 m.membership() == null ? null : m.membership().getId());
     }

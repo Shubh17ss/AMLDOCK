@@ -83,6 +83,7 @@ class OwnershipServiceTest {
     @Mock nz.amldock.audit.AuditService audit;
     @Mock nz.amldock.user.UserRepository users;
     @Mock nz.amldock.deal.version.DealVersionDocumentRepository versionDocuments;
+    @Mock nz.amldock.pep.PepCheckService pepChecks;
 
     OwnershipService service;
     Deal deal;
@@ -93,7 +94,7 @@ class OwnershipServiceTest {
     void setUp() {
         service = new OwnershipService(structures, nodes, edges, deals, branches, lifecycle,
                 owners, ownerLinks, risk, documents, storage, audit, users, versionDocuments,
-                new VerificationReset(nodes, audit), new OwnershipSubtree(nodes, edges));
+                new VerificationReset(nodes, audit), new OwnershipSubtree(nodes, edges), pepChecks);
 
         deal = new Deal();
         ReflectionTestUtils.setField(deal, "id", DEAL_ID);

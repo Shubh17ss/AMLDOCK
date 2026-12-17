@@ -115,7 +115,9 @@ public class OtpService {
         }
         codes.save(otp);
 
-        email.send(render(destination, code, purpose));
+        // Urgent: someone is waiting at the sign-in screen for this, so it must not queue behind
+        // bulk mail for the SES sending rate.
+        email.send(render(destination, code, purpose).urgent());
         log.info("Issued {} OTP for user {}", purpose, user.getId());
     }
 

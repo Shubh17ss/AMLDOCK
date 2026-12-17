@@ -10,6 +10,8 @@ import nz.amldock.email.EmailChangeNotice;
 import nz.amldock.user.dto.BulkCreateUsersRequest;
 import nz.amldock.user.dto.ChangePasswordRequest;
 import nz.amldock.user.dto.CreateUserRequest;
+import nz.amldock.user.dto.EmailMatchDto;
+import nz.amldock.user.dto.EmailMatchRequest;
 import nz.amldock.user.dto.EmailChangeRequest;
 import nz.amldock.user.dto.EmailChangeVerifyRequest;
 import nz.amldock.user.dto.ResetPasswordRequest;
@@ -94,6 +96,18 @@ public class UserController {
     }
 
     /**
+     * The switched-off accounts already on an address, that onboarding it could bring back (V78).
+     * The client asks this before a create and, if any come back, lets the creator choose between
+     * reactivating one and onboarding someone new. POST so the address stays out of URLs and logs.
+     */
+    @PostMapping("/email-matches")
+    @PreAuthorize("isAuthenticated()")
+    public List<EmailMatchDto> emailMatches(@AuthenticationPrincipal UserPrincipal principal,
+                                            @Valid @RequestBody EmailMatchRequest req) {
+        return users.emailMatches(principal, req.email(), req.realEstateFirmId());
+    }
+
+    /**
      * At most {@link UserService#MAX_BULK_ROWS} rows per call; who may import is checked first.
      * All-or-nothing: the service throws before anything commits if any row is invalid. Only once
      * every user is in does each get the same audit row and onboarding email as a manual add —
@@ -114,12 +128,12 @@ public class UserController {
         User u = m.user();
         if (created.existingAccount()) {
             audit.record(AuditAction.USER_ADDED_TO_ENTITY, "User", u.getId(),
-                    "Added existing user " + u.getEmail() + " to reporting entity " + m.firmId()
+                    "Added existing user " + MembershipService.label(u) + " to reporting entity " + m.firmId()
                             + " as " + m.role());
             onboarding.sendAddedToEntity(u, m.firmId(), m.role());
         } else {
             audit.record(AuditAction.USER_CREATED, "User", u.getId(),
-                    "Created user " + u.getEmail() + " with role " + m.role());
+                    "Created user " + MembershipService.label(u) + " with role " + m.role());
             onboarding.sendWelcome(u);
         }
     }
@@ -154,7 +168,7 @@ public class UserController {
             auth.reissueSession(u, principal, response);
         }
         audit.record(AuditAction.USER_UPDATED, "User", u.getId(),
-                "Updated user " + u.getEmail());
+                "Updated user " + MembershipService.label(u));
         if (m.role() != before || !Objects.equals(m.branchId(), branchBefore)) {
             Set<Long> seatsAfter = seatIds(id, m.firmId());
             long folded = seatsBefore.stream().filter(sid -> !seatsAfter.contains(sid)).count();
@@ -168,7 +182,7 @@ public class UserController {
             String where = m.firmId() == null ? "" : " in reporting entity " + m.firmId();
             audit.record(m.active() ? AuditAction.USER_ACTIVATED : AuditAction.USER_DEACTIVATED,
                     "User", u.getId(),
-                    (m.active() ? "Activated " : "Deactivated ") + u.getEmail() + where);
+                    (m.active() ? "Activated " : "Deactivated ") + MembershipService.label(u) + where);
         }
         // An administrative email change skips the verification a self-service one goes through,
         // so it is named differently in the trail — the two are not the same act and should not
@@ -199,7 +213,7 @@ public class UserController {
                                        @RequestParam(required = false) Long membershipId) {
         User u = users.findById(id);
         users.delete(principal, id, firmId, membershipId);
-        audit.record(AuditAction.USER_DELETED, "User", id, "Deleted user " + u.getEmail());
+        audit.record(AuditAction.USER_DELETED, "User", id, "Deleted user " + MembershipService.label(u));
         return ResponseEntity.noContent().build();
     }
 

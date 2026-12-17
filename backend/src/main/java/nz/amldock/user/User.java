@@ -18,8 +18,16 @@ public class User extends BaseEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true)
+    /**
+     * How the holder signs in — not the account's identity. Several accounts may share one, but at
+     * most one of them active (uq_app_user_active_email_lower, V78).
+     */
+    @Column(nullable = false)
     private String email;
+
+    /** The 6-digit User ID: shown and searched by, never reused. See {@link UserPublicIds}. */
+    @Column(name = "public_id", nullable = false, updatable = false, length = 6)
+    private String publicId;
 
     /** Only ROOT has a password (password + OTP login). All other roles are passwordless (email + OTP). */
     @Column(name = "password_hash")
@@ -49,6 +57,8 @@ public class User extends BaseEntity {
     private int tokenVersion;
 
     public Long getId() { return id; }
+    public String getPublicId() { return publicId; }
+    public void setPublicId(String publicId) { this.publicId = publicId; }
     public String getEmail() { return email; }
     public void setEmail(String email) { this.email = email; }
     public String getPasswordHash() { return passwordHash; }

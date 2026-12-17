@@ -6,6 +6,7 @@ import nz.amldock.common.exception.ApiException;
 import nz.amldock.common.exception.BadRequestException;
 import nz.amldock.common.exception.BulkValidationException;
 import nz.amldock.common.exception.ForbiddenException;
+import nz.amldock.common.exception.InactiveAccountExistsException;
 import nz.amldock.common.exception.NotFoundException;
 import nz.amldock.common.web.ApiError;
 import nz.amldock.firm.FirmBranch;
@@ -14,6 +15,7 @@ import nz.amldock.firm.RealEstateFirm;
 import nz.amldock.firm.RealEstateFirmRepository;
 import nz.amldock.user.dto.BulkCreateUsersRequest;
 import nz.amldock.user.dto.CreateUserRequest;
+import nz.amldock.user.dto.EmailMatchDto;
 import nz.amldock.user.dto.UpdateUserRequest;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -235,7 +237,7 @@ public class UserService {
         }
         if (rows.isEmpty()) throw new NotFoundException("User " + u.getId() + " not found");
         if (rows.size() == 1) return rows.get(0);
-        throw new BadRequestException(u.getEmail()
+        throw new BadRequestException(MembershipService.label(u)
                 + " belongs to several branches here — say which membership (membershipId)");
     }
 
@@ -244,10 +246,15 @@ public class UserService {
      *   1. the actor may create the requested role (ROOT and level 1, any role but ROOT);
      *   2. firm/branch linkage matches the target role;
      *   3. the new user lands within the actor's own scope (level 1 creates inside its own firm);
-     *   4. an address already in use joins its account to this entity rather than failing — if
-     *      MembershipService's rule allows it: several entities at once for compliance officers
-     *      and senior managers only, and for anyone else only once they are switched off where
-     *      they were. The account's name is kept; it is theirs, not this entity's.
+     *   4. an address an <em>active</em> account holds joins that account to this entity rather
+     *      than failing — if MembershipService's rule allows it: several entities at once for
+     *      compliance officers and senior managers only. The account's name is kept; it is theirs,
+     *      not this entity's.
+     *   5. an address only switched-off accounts hold (V78) is either one of them coming back
+     *      ({@code reactivateUserId}) or someone new ({@code asNewUser}) — a leaver's mailbox handed
+     *      to their replacement. The creator says which; if they can see such an account and said
+     *      neither, the create is refused with {@link InactiveAccountExistsException}. One they
+     *      can't see (it was only ever in another entity) is never mentioned: a new account it is.
      */
     @Transactional
     public Created create(UserPrincipal creator, CreateUserRequest req) {
@@ -260,7 +267,7 @@ public class UserService {
         bindCreationScope(creator, req.role(), firmId, branchId);
         validateFirmLinkage(req.role(), firmId, branchId);
 
-        User existing = users.findByEmailIgnoreCase(req.email()).orElse(null);
+        User existing = users.findActiveByEmail(req.email()).orElse(null);
         if (existing != null) {
             if (!req.role().requiresFirm() || existing.getRole().seesAllFirms()) {
                 throw new BadRequestException("Email already in use");
@@ -270,7 +277,26 @@ public class UserService {
             return new Created(new Member(existing, joined.membership()), true);
         }
 
+        if (req.role().requiresFirm()) {
+            List<User> earlier = inactiveMatches(creator, req.email(), firmId);
+            if (req.reactivateUserId() != null) {
+                User back = earlier.stream().filter(e -> e.getId().equals(req.reactivateUserId())).findFirst()
+                        .orElseThrow(() -> new BadRequestException(
+                                "That user can't be brought back here — onboard them as a new user instead"));
+                MembershipService.Joined joined = memberships.join(
+                        back, req.role(), firmId, branchId, creator.role().seesAllFirms());
+                return new Created(new Member(back, joined.membership()), true);
+            }
+            if (!earlier.isEmpty() && !req.wantsNewUser()) {
+                throw new InactiveAccountExistsException(req.email().toLowerCase()
+                        + " belongs to " + (earlier.size() == 1 ? "an inactive user" : "inactive users")
+                        + " (" + earlier.stream().map(e -> "ID " + e.getPublicId()).collect(Collectors.joining(", "))
+                        + "). Choose whether to reactivate them or onboard a new user.");
+            }
+        }
+
         User u = new User();
+        u.setPublicId(newPublicId());
         u.setEmail(req.email().toLowerCase());
         u.setFullName(req.fullName());
         // The account's home starts as this membership; see MembershipService.syncAccount.
@@ -285,6 +311,56 @@ public class UserService {
         }
         FirmMembership m = memberships.join(u, req.role(), firmId, branchId, true).membership();
         return new Created(new Member(u, m), false);
+    }
+
+    /**
+     * The switched-off accounts on {@code email} the creator may be told about, newest first: any,
+     * for ROOT; otherwise only those that ever held a seat in {@code firmId} (the creator's own
+     * entity), so that onboarding never reveals an address was used in another entity. Platform
+     * accounts are never candidates — they have no seat to come back to.
+     */
+    private List<User> inactiveMatches(UserPrincipal creator, String email, Long firmId) {
+        List<User> out = new ArrayList<>();
+        for (User u : users.findAllByEmail(email)) {
+            if (u.isActive() || u.getRole().seesAllFirms()) continue;
+            if (!creator.role().seesAllFirms() && memberships.in(u.getId(), firmId).isEmpty()) continue;
+            out.add(0, u);
+        }
+        return out;
+    }
+
+    /**
+     * What {@link #create} would ask about: the switched-off accounts on this address the creator
+     * may bring back into {@code firmId}. Empty when an active account holds it (that one is simply
+     * joined) or there is nothing earlier to choose from.
+     */
+    @Transactional(readOnly = true)
+    public List<EmailMatchDto> emailMatches(UserPrincipal creator, String email, Long requestedFirmId) {
+        if (creator.role().creatableRoles().isEmpty()) {
+            throw new ForbiddenException("You are not permitted to create users");
+        }
+        Long firmId = creator.role() == Role.ROOT ? requestedFirmId : creator.realEstateFirmId();
+        if (firmId == null || users.existsActiveByEmail(email)) return List.of();
+        List<EmailMatchDto> out = new ArrayList<>();
+        for (User u : inactiveMatches(creator, email, firmId)) {
+            List<FirmMembership> seats = creator.role().seesAllFirms()
+                    ? membershipRepo.findByUserIdOrderByIdAsc(u.getId())
+                    : memberships.in(u.getId(), firmId);
+            Instant deactivatedAt = seats.stream().map(FirmMembership::getDeactivatedAt)
+                    .filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse(null);
+            String branchName = u.getFirmBranchId() == null ? null
+                    : branches.findById(u.getFirmBranchId()).map(FirmBranch::getName).orElse(null);
+            out.add(new EmailMatchDto(u.getId(), u.getPublicId(), u.getFullName(), u.getRole(),
+                    u.getFirmBranchId(), branchName, deactivatedAt));
+        }
+        return out;
+    }
+
+    /** A User ID no account has yet. A clash is rare; the unique index is the backstop. */
+    private String newPublicId() {
+        String id = UserPublicIds.newId();
+        while (users.existsByPublicId(id)) id = UserPublicIds.newId();
+        return id;
     }
 
     /** Most users one bulk import may create. Mirrored by MAX_BULK_USERS in userImportExcel.js. */
@@ -358,7 +434,10 @@ public class UserService {
                 // The same path as a single create, existing addresses included. Rows are written
                 // as they pass; a later row's failure rolls them all back, because the whole
                 // import is one transaction and fails by throwing.
-                CreateUserRequest single = new CreateUserRequest(email, fullName, role, firmId, branchId);
+                // asNewUser: an import can't stop to ask about each switched-off account on an
+                // address, so those rows are new people; bringing someone back is a single add.
+                CreateUserRequest single = new CreateUserRequest(email, fullName, role, firmId, branchId,
+                        null, true);
                 created.add(create(creator, single));
             } catch (ApiException ex) {
                 errors.add(new ApiError.FieldError(field, ex.getMessage()));
@@ -437,8 +516,9 @@ public class UserService {
             u.setFullName(req.fullName());
         }
         if (changesEmail(req.email(), u.getEmail())) {
-            if (users.existsByEmailIgnoreCaseAndIdNot(req.email(), u.getId())) {
-                throw new BadRequestException("Email already in use");
+            // Only a live account claims its address (V78): a switched-off one may share it.
+            if (u.isActive() && users.existsActiveByEmailAndIdNot(req.email(), u.getId())) {
+                throw new BadRequestException("Email already in use by another active user");
             }
             u.setEmail(req.email().toLowerCase());
         }
@@ -475,6 +555,7 @@ public class UserService {
                 throw new BadRequestException("You can't change your own account's status");
             }
             if (m == null) {
+                if (req.active()) memberships.assertAddressFree(u);
                 u.setActive(req.active());
             } else {
                 if (req.active()) assertScopeActive(m);

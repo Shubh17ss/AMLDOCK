@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import nz.amldock.audit.AuditAction;
 import nz.amldock.audit.AuditService;
 import nz.amldock.email.BulkEmailSender;
-import nz.amldock.email.ses.SesBulkEmailSender;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -117,7 +116,7 @@ public class DealNotificationDispatchService {
     /* ---------- phase 2: send (no transaction, no connection held) ---------- */
 
     /**
-     * Sends a claimed batch, one SES call per (deal, event) group, chunked to the provider cap.
+     * Sends a claimed batch, one SES call per (deal, event) group, chunked to what one call may carry at this instance's sending rate.
      *
      * <p>Never throws for one recipient: a per-entry problem becomes a failed outcome so the rest
      * of the batch still lands. A whole-call failure marks that chunk retryable, which is the right
@@ -127,7 +126,7 @@ public class DealNotificationDispatchService {
         List<SendOutcome> outcomes = new ArrayList<>(batch.size());
         for (Map.Entry<GroupKey, List<Sendable>> group : groupByEvent(batch).entrySet()) {
             for (List<Sendable> chunk : chunk(group.getValue(),
-                    SesBulkEmailSender.MAX_ENTRIES_PER_CALL)) {
+                    BulkEmailSender.callSize(sender))) {
                 outcomes.addAll(sendChunk(group.getKey().event(), chunk));
             }
         }

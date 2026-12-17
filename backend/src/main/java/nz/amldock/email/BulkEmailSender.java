@@ -22,9 +22,30 @@ import java.util.Map;
  */
 public interface BulkEmailSender {
 
+    /** SES {@code SendBulkEmail}'s cap on entries per call — an API limit, not a quota. */
+    int API_MAX_ENTRIES_PER_CALL = 50;
+
+    /**
+     * The most recipients one {@link #sendBulk} call should carry. Callers chunk to this. SES says
+     * less than its API cap, so that one call never asks for more of the sending rate than this
+     * instance can spend in a second (see {@code SesRateProperties#standardChunkSize}).
+     */
+    default int maxRecipientsPerCall() {
+        return API_MAX_ENTRIES_PER_CALL;
+    }
+
+    /**
+     * {@link #maxRecipientsPerCall()} held to 1..{@link #API_MAX_ENTRIES_PER_CALL}, so a sender that
+     * answers nonsense (or a test double that answers 0) can neither stall nor overfill a call.
+     */
+    static int callSize(BulkEmailSender sender) {
+        int n = sender.maxRecipientsPerCall();
+        return n < 1 || n > API_MAX_ENTRIES_PER_CALL ? API_MAX_ENTRIES_PER_CALL : n;
+    }
+
     /**
      * @param templateName one of {@link nz.amldock.notification.DealNotificationEvent#templateName()}
-     * @param recipients   at most 50 — the SES per-call cap. Chunking is the caller's job.
+     * @param recipients   at most {@link #maxRecipientsPerCall()}. Chunking is the caller's job.
      * @return one outcome per recipient, in the same order
      * @throws RuntimeException only when the whole call failed and no entry can be judged
      */
