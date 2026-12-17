@@ -88,6 +88,26 @@ amldock:
     poll-ms: 5000
     batch-size: 4
     lease-minutes: 10
+  pep:
+    # PEP screening against OpenSanctions. /match is billed per query, so off unless
+    # PEP_ENABLED=true is set in SSM; setting it back to false stops new screens on the next deploy.
+    enabled: ${PEP_ENABLED:false}
+    base-url: ${OPENSANCTIONS_BASE_URL:https://api.opensanctions.org}
+    # No default: a secret. Set OPENSANCTIONS_API_KEY as a SecureString in SSM.
+    api-key: ${OPENSANCTIONS_API_KEY:}
+    dataset: ${PEP_DATASET:default}
+    algorithm: ${PEP_ALGORITHM:logic-v2}
+    threshold: ${PEP_THRESHOLD:0.7}
+    limit: ${PEP_LIMIT:5}
+    cache-ttl: ${PEP_CACHE_TTL:PT24H}
+    cache-retention: ${PEP_CACHE_RETENTION:P7D}
+    poll-ms: 2000
+    batch-size: 8
+    threads: ${PEP_THREADS:2}
+    max-attempts: 3
+    lease: PT5M
+    connect-timeout: PT3S
+    read-timeout: PT10S
   notifications:
     enabled: ${NOTIFICATIONS_ENABLED:true}
     transport: ${NOTIFICATIONS_TRANSPORT:ses}

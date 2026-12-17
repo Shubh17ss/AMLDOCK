@@ -1,0 +1,371 @@
+package nz.amldock.pep;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import nz.amldock.beneficialowner.BeneficialOwner;
+import nz.amldock.beneficialowner.BeneficialOwnerRepository;
+import nz.amldock.common.exception.ApiException;
+import nz.amldock.common.exception.BadRequestException;
+import nz.amldock.common.exception.NotFoundException;
+import nz.amldock.deal.Deal;
+import nz.amldock.deal.DealLifecycleService;
+import nz.amldock.deal.DealRepository;
+import nz.amldock.firm.FirmBranch;
+import nz.amldock.firm.FirmBranchRepository;
+import nz.amldock.ownership.NodeType;
+import nz.amldock.ownership.OwnershipNode;
+import nz.amldock.ownership.OwnershipNodeRepository;
+import nz.amldock.ownership.OwnershipStructure;
+import nz.amldock.ownership.OwnershipStructureRepository;
+import nz.amldock.pep.dto.PepCheckDto;
+import nz.amldock.pep.dto.PepDossierDto;
+import nz.amldock.pep.dto.PepViewDto;
+import nz.amldock.user.User;
+import nz.amldock.user.UserPrincipal;
+import nz.amldock.user.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * PEP screening as the rest of the application sees it: queue a run when an owner's details
+ * change, show an owner's runs, let a reviewer run one or clear a failed one, and fetch the record
+ * behind a match.
+ *
+ * <p>The screening itself happens off the request thread, in {@link PepCheckWorker} driven by
+ * {@link PepCheckDispatcher}. Nothing here calls OpenSanctions except {@link #entity}, which a
+ * reviewer asks for explicitly and which is served from cache when it can be.
+ */
+@Service
+public class PepCheckService {
+
+    private static final Logger log = LoggerFactory.getLogger(PepCheckService.class);
+
+    /** What a reviewer is told when a run could not complete. The detail stays in the log. */
+    static final String INTERNAL_ERROR = "Internal error while running the PEP check. Try running it again.";
+
+    private final PepCheckRepository checks;
+    private final PepEntityCacheRepository entityCache;
+    private final OpenSanctionsClient client;
+    private final PepSettings settings;
+    private final OwnershipNodeRepository nodes;
+    private final OwnershipStructureRepository structures;
+    private final BeneficialOwnerRepository owners;
+    private final DealRepository deals;
+    private final FirmBranchRepository branches;
+    private final DealLifecycleService lifecycle;
+    private final UserRepository users;
+    private final ObjectMapper json;
+    private final PepReferenceData reference;
+
+    public PepCheckService(PepCheckRepository checks,
+                           PepEntityCacheRepository entityCache,
+                           OpenSanctionsClient client,
+                           PepSettings settings,
+                           OwnershipNodeRepository nodes,
+                           OwnershipStructureRepository structures,
+                           BeneficialOwnerRepository owners,
+                           DealRepository deals,
+                           FirmBranchRepository branches,
+                           DealLifecycleService lifecycle,
+                           UserRepository users,
+                           ObjectMapper json,
+                           PepReferenceData reference) {
+        this.checks = checks;
+        this.entityCache = entityCache;
+        this.client = client;
+        this.settings = settings;
+        this.nodes = nodes;
+        this.structures = structures;
+        this.owners = owners;
+        this.deals = deals;
+        this.branches = branches;
+        this.lifecycle = lifecycle;
+        this.users = users;
+        this.json = json;
+        this.reference = reference;
+    }
+
+    /* ---------- the automatic trigger ---------- */
+
+    /**
+     * Queues a screen for an owner whose details were just written, if they now need one.
+     *
+     * <p>Called from every path that can change a person's name, date of birth or country of
+     * residence, inside that path's transaction, so the run commits with the change or not at all.
+     * No permission check: the caller has already made its own, and the OCR worker that calls this
+     * has no user at all.
+     *
+     * <p>It needs one when the owner is an individual with all three details, and those details are
+     * not what their latest run asked about. Comparing against the latest run rather than against
+     * the values before this write is what makes the rule hold on every path. A save that touches
+     * only the phone number asks nothing new; a scan that fills in a date of birth the form left
+     * blank does, even though the node's own field was the one that changed.
+     */
+    @Transactional
+    public void onDetailsSaved(OwnershipNode node, BeneficialOwner person) {
+        if (!settings.enabled() || node == null || node.getId() == null) return;
+        Optional<PepSubject> subject = PepSubject.of(node, person);
+        if (subject.isEmpty()) return;
+        Optional<PepCheck> latest = checks.findFirstByOwnershipNodeIdAndStatusNotOrderByIdDesc(
+                node.getId(), PepCheckStatus.SUPERSEDED);
+        if (latest.isPresent() && latest.get().asked(subject.get())) return;
+        Long dealId = structures.findById(node.getOwnershipStructureId())
+                .map(OwnershipStructure::getDealId)
+                .orElse(null);
+        if (dealId == null) return;
+        enqueue(dealId, node, subject.get(), PepTrigger.AUTO, currentUserIdOrNull());
+    }
+
+    /**
+     * Writes a PENDING run. Any run for the same owner still waiting to start is superseded: it
+     * would ask about details that are no longer the owner's, and pay for it. A run already in
+     * progress is left to finish; it is not the latest, so it only adds a line to the history.
+     */
+    private PepCheck enqueue(Long dealId, OwnershipNode node, PepSubject subject, PepTrigger trigger,
+                             Long requestedBy) {
+        for (PepCheck waiting : checks.findAllByOwnershipNodeIdAndStatus(node.getId(), PepCheckStatus.PENDING)) {
+            waiting.setStatus(PepCheckStatus.SUPERSEDED);
+            waiting.setNextAttemptAt(null);
+        }
+        PepCheck c = new PepCheck();
+        c.setDealId(dealId);
+        c.setOwnershipNodeId(node.getId());
+        c.setBeneficialOwnerId(node.getBeneficialOwnerId());
+        c.setQueryName(subject.name());
+        c.setQueryDob(subject.dob());
+        c.setQueryCountry(subject.country());
+        c.setTrigger(trigger);
+        c.setRequestedByUserId(requestedBy);
+        c.setStatus(PepCheckStatus.PENDING);
+        return checks.save(c);
+    }
+
+    /* ---------- the PEP tab ---------- */
+
+    @Transactional(readOnly = true)
+    public PepViewDto view(Long dealId, Long nodeId) {
+        Deal deal = mustLoadDeal(dealId);
+        lifecycle.assertCanRead(deal, currentPrincipal(), firmIdFor(deal));
+        return viewOf(mustLoadNodeForDeal(deal, nodeId));
+    }
+
+    /**
+     * Runs a screen now, at a reviewer's request.
+     *
+     * <p>Respects the cache like any other run: OpenSanctions refreshes once a day, so a second
+     * paid query inside the window would only return the same answer. If a run for this owner is
+     * already waiting or in progress, that run is the answer and no second one is queued.
+     */
+    @Transactional
+    public PepViewDto runManual(Long dealId, Long nodeId) {
+        Deal deal = mustLoadDeal(dealId);
+        UserPrincipal actor = currentPrincipal();
+        lifecycle.assertReviewer(deal, actor, firmIdFor(deal));
+        if (!settings.enabled()) throw new BadRequestException("PEP screening is not enabled");
+        OwnershipNode node = mustLoadNodeForDeal(deal, nodeId);
+        if (node.getNodeType() != NodeType.INDIVIDUAL) {
+            throw new BadRequestException("Only individuals are screened for PEP");
+        }
+        BeneficialOwner person = personFor(node);
+        PepSubject subject = PepSubject.of(node, person).orElseThrow(() -> new BadRequestException(
+                "Add " + String.join(", ", PepSubject.missingFor(node, person)) + " before running a PEP check"));
+
+        boolean inFlight = checks.findFirstByOwnershipNodeIdAndStatusNotOrderByIdDesc(nodeId, PepCheckStatus.SUPERSEDED)
+                .map(c -> c.getStatus().inFlight() && c.asked(subject))
+                .orElse(false);
+        if (!inFlight) enqueue(deal.getId(), node, subject, PepTrigger.MANUAL, actor.id());
+        return viewOf(node);
+    }
+
+    /**
+     * Clears a failed screen by hand.
+     *
+     * <p>Only the owner's latest run, and only while it stands as FAILED: clearing an older run
+     * would say nothing about the person as they are now, and a run that passed or errored has
+     * nothing to clear. The note is the reviewer's reason and is kept with the run.
+     */
+    @Transactional
+    public PepViewDto override(Long dealId, Long nodeId, Long checkId, String note) {
+        Deal deal = mustLoadDeal(dealId);
+        UserPrincipal actor = currentPrincipal();
+        lifecycle.assertReviewer(deal, actor, firmIdFor(deal));
+        OwnershipNode node = mustLoadNodeForDeal(deal, nodeId);
+        PepCheck latest = checks.findFirstByOwnershipNodeIdAndStatusNotOrderByIdDesc(nodeId, PepCheckStatus.SUPERSEDED)
+                .orElseThrow(() -> new NotFoundException("No PEP check has run for this owner"));
+        if (!latest.getId().equals(checkId)) {
+            throw new BadRequestException("Only the latest PEP check can be overridden");
+        }
+        if (latest.getStatus() != PepCheckStatus.FAILED) {
+            throw new BadRequestException("Only a failed PEP check can be overridden");
+        }
+        String trimmed = note == null ? "" : note.trim();
+        if (trimmed.length() < 3) throw new BadRequestException("A note is required to override a PEP check");
+        latest.setStatus(PepCheckStatus.OVERRIDDEN);
+        latest.setOverrideByUserId(actor.id());
+        latest.setOverrideNote(trimmed);
+        latest.setOverrideAt(Instant.now());
+        return viewOf(node);
+    }
+
+    /**
+     * The full OpenSanctions record behind one of this owner's matches.
+     *
+     * <p>Only an id that one of this owner's runs actually matched. Without that rule this endpoint
+     * would let anyone who can read a deal look up any record on our API key.
+     *
+     * <p>Not transactional: the upstream call must not hold a connection. The cache write is its
+     * own short transaction.
+     */
+    public PepDossierDto entity(Long dealId, Long nodeId, String entityId) {
+        Deal deal = mustLoadDeal(dealId);
+        lifecycle.assertCanRead(deal, currentPrincipal(), firmIdFor(deal));
+        mustLoadNodeForDeal(deal, nodeId);
+        boolean matched = checks.findAllByOwnershipNodeIdAndStatusNotOrderByIdDesc(nodeId, PepCheckStatus.SUPERSEDED)
+                .stream()
+                .anyMatch(c -> PepMatches.names(c.getMatches(), entityId, json));
+        if (!matched) throw new NotFoundException("Record " + entityId + " is not one of this owner's matches");
+
+        PepDossierBuilder builder = new PepDossierBuilder(reference, LocalDate.now());
+
+        // The cache holds what came over the wire ({entity, statements}), not the dossier, so a
+        // change to how the dossier is put together, or a fresher dataset catalog, applies at once.
+        // A row from before statements were fetched has no "entity" key and is fetched again.
+        Instant freshAfter = Instant.now().minus(settings.cacheTtl());
+        Optional<PepEntityCache> cached = entityCache.findById(entityId)
+                .filter(e -> e.getFetchedAt().isAfter(freshAfter));
+        if (cached.isPresent()) {
+            try {
+                JsonNode payload = json.readTree(cached.get().getPayload());
+                if (payload.has("entity")) return builder.build(payload.get("entity"), payload.get("statements"));
+            } catch (Exception e) {
+                log.warn("Unreadable cached PEP entity {}; fetching again", entityId, e);
+            }
+        }
+
+        JsonNode entity;
+        try {
+            entity = client.entity(entityId);
+        } catch (OpenSanctionsException e) {
+            log.warn("Could not fetch OpenSanctions entity {}: {}", entityId, e.getMessage());
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "Internal error while loading this record. Try again.");
+        }
+        String canonical = entity.path("id").asText(entityId);
+
+        // Provenance is a bonus, not the record. Without it the dossier still answers why the
+        // person was flagged; it is just not cached, so the next look tries for it again.
+        JsonNode statements;
+        try {
+            statements = client.statements(canonical);
+        } catch (OpenSanctionsException e) {
+            log.warn("Could not fetch OpenSanctions statements for {}: {}", canonical, e.getMessage());
+            return builder.build(entity, null);
+        }
+
+        ObjectNode payload = json.createObjectNode();
+        payload.set("entity", entity);
+        payload.set("statements", statements);
+        Instant now = Instant.now();
+        entityCache.upsert(entityId, canonical, payload.toString(), now);
+        if (!canonical.equals(entityId)) entityCache.upsert(canonical, canonical, payload.toString(), now);
+        return builder.build(entity, statements);
+    }
+
+    /* ---------- assembling the view ---------- */
+
+    private PepViewDto viewOf(OwnershipNode node) {
+        boolean individual = node.getNodeType() == NodeType.INDIVIDUAL;
+        List<String> missing = individual ? PepSubject.missingFor(node, personFor(node)) : List.of();
+        List<PepCheck> runs = checks.findAllByOwnershipNodeIdAndStatusNotOrderByIdDesc(
+                node.getId(), PepCheckStatus.SUPERSEDED);
+
+        Set<Long> userIds = new HashSet<>();
+        for (PepCheck c : runs) {
+            if (c.getRequestedByUserId() != null) userIds.add(c.getRequestedByUserId());
+            if (c.getOverrideByUserId() != null) userIds.add(c.getOverrideByUserId());
+        }
+        Map<Long, String> names = userIds.isEmpty() ? Map.of()
+                : users.findAllById(userIds).stream()
+                        .collect(Collectors.toMap(User::getId, u -> u.getFullName() != null ? u.getFullName() : u.getEmail()));
+        Function<PepCheck, PepCheckDto> toDto = c -> toDto(c, names);
+
+        List<PepCheckDto> history = runs.stream().map(toDto).toList();
+        return new PepViewDto(settings.enabled(), individual, missing,
+                history.isEmpty() ? null : history.get(0), history);
+    }
+
+    private PepCheckDto toDto(PepCheck c, Map<Long, String> names) {
+        JsonNode matches = null;
+        if (c.getMatches() != null) {
+            try {
+                matches = json.readTree(c.getMatches());
+            } catch (Exception e) {
+                log.warn("Unreadable matches on PEP check {}", c.getId(), e);
+            }
+        }
+        return new PepCheckDto(
+                c.getId(), c.getStatus(), c.getTrigger(),
+                nameOf(names, c.getRequestedByUserId()),
+                c.getCreatedAt(), c.getCompletedAt(), c.isCacheHit(),
+                c.getQueryName(), c.getQueryDob(), c.getQueryCountry(),
+                c.getMatchCount(), matches,
+                c.getStatus() == PepCheckStatus.ERROR ? INTERNAL_ERROR : null,
+                nameOf(names, c.getOverrideByUserId()), c.getOverrideNote(), c.getOverrideAt());
+    }
+
+    /** Null-safe: an immutable map refuses a null key, and a run queued by the OCR worker has no user. */
+    private static String nameOf(Map<Long, String> names, Long userId) {
+        return userId == null ? null : names.get(userId);
+    }
+
+    /* ---------- loading and scoping ---------- */
+
+    private Deal mustLoadDeal(Long dealId) {
+        return deals.findById(dealId).orElseThrow(() -> new NotFoundException("Deal " + dealId + " not found"));
+    }
+
+    private OwnershipNode mustLoadNodeForDeal(Deal deal, Long nodeId) {
+        OwnershipNode n = nodes.findById(nodeId)
+                .orElseThrow(() -> new NotFoundException("Node " + nodeId + " not found"));
+        Long nodeDeal = structures.findById(n.getOwnershipStructureId())
+                .map(OwnershipStructure::getDealId)
+                .orElse(null);
+        if (!deal.getId().equals(nodeDeal)) {
+            throw new BadRequestException("Node " + nodeId + " does not belong to deal " + deal.getId());
+        }
+        return n;
+    }
+
+    private BeneficialOwner personFor(OwnershipNode n) {
+        return n.getBeneficialOwnerId() == null ? null : owners.findById(n.getBeneficialOwnerId()).orElse(null);
+    }
+
+    private Long firmIdFor(Deal deal) {
+        return branches.findById(deal.getFirmBranchId()).map(FirmBranch::getRealEstateFirmId).orElse(null);
+    }
+
+    private static UserPrincipal currentPrincipal() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof UserPrincipal up) return up;
+        throw new BadRequestException("No authenticated user");
+    }
+
+    private static Long currentUserIdOrNull() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getPrincipal() instanceof UserPrincipal up ? up.id() : null;
+    }
+}
