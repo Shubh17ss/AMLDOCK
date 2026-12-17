@@ -1,6 +1,8 @@
 package nz.amldock.email;
 
 import nz.amldock.email.ses.SesEmailService;
+import nz.amldock.email.ses.SesRateProperties;
+import nz.amldock.email.ses.SesSendRateLimiter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -82,11 +84,25 @@ class EmailConfigTest {
                 .isInstanceOf(LoggingEmailService.class);
     }
 
+    @Test
+    void sesWithoutARateLimiterLogsRatherThanSendingUnpaced() {
+        // The limiter is what keeps every SES call under the account rate; without it SES would
+        // throttle, so this is treated like a missing client.
+        assertThat(config.emailService(true, "ses", "admin@amldock.com", "AMLDOCK", "", "", false,
+                provider(sesClient), provider(mailSender), provider(null)))
+                .isInstanceOf(LoggingEmailService.class);
+    }
+
+    private final SesSendRateLimiter limiter =
+            new SesSendRateLimiter(new SesRateProperties(14, 1, 3, 3000, 50_000));
+
     private EmailService emailService(boolean enabled, String transport,
                                       SesV2Client ses, JavaMailSender mail) {
-        return config.emailService(enabled, transport,
+        EmailService s = config.emailService(enabled, transport,
                 "admin@amldock.com", "AMLDOCK", "", "", false,
-                provider(ses), provider(mail));
+                provider(ses), provider(mail), provider(limiter));
+        if (s instanceof SesEmailService ses2) ses2.shutdown();
+        return s;
     }
 
     /** A minimal ObjectProvider: present, or empty the way an unsatisfied one behaves. */

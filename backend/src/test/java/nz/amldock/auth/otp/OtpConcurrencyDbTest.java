@@ -63,6 +63,7 @@ class OtpConcurrencyDbTest {
     void setUp() {
         when(email.send(any())).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(true));
         User u = new User();
+        u.setPublicId(nz.amldock.user.UserPublicIds.newId());
         u.setEmail("otp-race-" + UUID.randomUUID() + "@test.invalid");
         u.setFullName("OTP race test");
         // ROOT: the one role with no firm to set up. Disabled, so it can't sign in either way.

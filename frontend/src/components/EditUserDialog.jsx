@@ -106,7 +106,14 @@ export function EditUserDialog({ target, firmId, currentUser, onClose }) {
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
       <Box component="form" onSubmit={submit}>
-        <DialogTitle>Edit user</DialogTitle>
+        <DialogTitle>
+          Edit user
+          {target?.publicId && (
+            <Typography component="span" variant="body2" sx={{ color: tokens.muted, ml: 1 }}>
+              User ID {target.publicId}
+            </Typography>
+          )}
+        </DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             <TextField label="Full name" value={form.fullName} onChange={ch('fullName')} required />

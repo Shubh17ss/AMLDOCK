@@ -78,7 +78,7 @@ class AuthServiceMobileTest {
     @Test
     void verifyReturnsTokensInBody() {
         User u = agent();
-        when(users.findByEmailIgnoreCase("agent@firm.nz")).thenReturn(Optional.of(u));
+        when(users.findActiveByEmail("agent@firm.nz")).thenReturn(Optional.of(u));
         stubJwt();
 
         MobileAuthResponse res = service.verifyLoginOtpMobile("agent@firm.nz", "123456");
@@ -99,7 +99,7 @@ class AuthServiceMobileTest {
     @Test
     void wrongCodeIsRejectedAndAudited() {
         User u = agent();
-        when(users.findByEmailIgnoreCase("agent@firm.nz")).thenReturn(Optional.of(u));
+        when(users.findActiveByEmail("agent@firm.nz")).thenReturn(Optional.of(u));
         doThrow(new RuntimeException("bad")).when(otp).verify(u, "000000", OtpPurpose.LOGIN);
 
         assertThatThrownBy(() -> service.verifyLoginOtpMobile("agent@firm.nz", "000000"))
@@ -113,7 +113,7 @@ class AuthServiceMobileTest {
     void rootCannotUseMobileSignIn() {
         User u = agent();
         u.setRole(Role.ROOT);
-        when(users.findByEmailIgnoreCase("agent@firm.nz")).thenReturn(Optional.of(u));
+        when(users.findActiveByEmail("agent@firm.nz")).thenReturn(Optional.of(u));
 
         assertThatThrownBy(() -> service.verifyLoginOtpMobile("agent@firm.nz", "123456"))
                 .isInstanceOf(ApiException.class);

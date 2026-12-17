@@ -6,14 +6,15 @@ import {
 import CloseIcon from '@mui/icons-material/Close';
 import { NodeEditorPane } from '../../ownership/NodeEditorPane.jsx';
 import { NodeVerificationTab } from '../../ownership/NodeVerificationTab.jsx';
+import { NodePepFooter, NodePepTab } from '../../ownership/NodePepTab.jsx';
 import { isVerified } from '../../ownership/verificationDisplay.js';
 import { useToast } from '../../../components/ToastProvider.jsx';
 import { nodeTypeLabel } from '../../../api/ownership.js';
 import { tokens, fonts, motion } from '../../../theme/theme.js';
 
 /**
- * The five faces of one owner. `pep` and `echecks` are parked — labelled, reachable, and honest
- * about having nothing behind them yet.
+ * The five faces of one owner. `echecks` is parked — labelled, reachable, and honest about having
+ * nothing behind it yet.
  */
 const TABS = [
   { value: 'details', label: 'Details' },
@@ -236,7 +237,17 @@ export function NodeDrawer({ open, node, tree, useTree, dealId, onClose, onReque
           />
         )}
 
-        {node && tab !== 'verification' && (
+        {node && tab === 'pep' && (
+          <NodePepTab
+            dealId={dealId}
+            node={node}
+            // The roles that verify owners clear a failed screen. Not on a version, which turns
+            // off every write.
+            canAct={mayVerify && !version}
+          />
+        )}
+
+        {node && tab !== 'verification' && tab !== 'pep' && (
           <NodeEditorPane
             readOnly={readOnly}
             canUpload={canUpload}
@@ -270,6 +281,10 @@ export function NodeDrawer({ open, node, tree, useTree, dealId, onClose, onReque
             has nothing to save and keeps the single way out. */}
         {detailsActionsInFooter ? (
           <Box ref={setActionsEl} />
+        ) : tab === 'pep' ? (
+          // Run is open to the verifying roles even when the structure itself is locked: screening
+          // an owner again changes nothing about the deal.
+          <NodePepFooter dealId={dealId} node={node} canAct={mayVerify && !version} onClose={onClose} />
         ) : tab === 'verification' && !readOnly && mayVerify ? (
           <Stack direction="row" spacing={1.5}>
             <Button fullWidth variant="outlined" onClick={onClose}>Close</Button>

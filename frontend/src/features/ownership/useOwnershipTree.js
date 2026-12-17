@@ -88,6 +88,9 @@ export function useOwnershipTree(dealId, side = null) {
     qc.invalidateQueries({ queryKey: ['individuals'] });
     // A verification here is a row in this owner's trail, wherever else they appear.
     qc.invalidateQueries({ queryKey: ['verificationTrail'] });
+    // Saving a person's name, date of birth or country of residence queues a PEP screen on the
+    // server, so the PEP tab should pick up the new run rather than show the last one.
+    if (dealId) qc.invalidateQueries({ queryKey: ['pep', dealId] });
   };
 
   const createNodeMut = useMutation({ mutationFn: (payload) => createNode(dealId, payload, side), onSuccess: invalidate });

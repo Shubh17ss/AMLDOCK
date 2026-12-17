@@ -148,11 +148,12 @@ public class MembershipService {
     @Transactional
     public Joined join(User u, Role role, Long firmId, Long branchId, boolean revealEntity) {
         users.findByIdForUpdate(u.getId());
+        assertAddressFree(u);
         Long seatBranch = role.requiresBranch() ? branchId : null;
         FirmMembership m = memberships.findSeat(u.getId(), firmId, seatBranch).orElse(null);
         boolean existed = m != null;
         if (existed && m.isActive()) {
-            throw new ApiException(HttpStatus.CONFLICT, u.getEmail() + (seatBranch == null
+            throw new ApiException(HttpStatus.CONFLICT, label(u) + (seatBranch == null
                     ? " is already a member of this reporting entity"
                     : " is already a member of this branch"));
         }
@@ -176,6 +177,7 @@ public class MembershipService {
     public void setActive(User u, FirmMembership m, boolean active, boolean revealEntity) {
         users.findByIdForUpdate(u.getId());
         if (active && !m.isActive()) {
+            assertAddressFree(u);
             assertMayBeActive(u, m.getRealEstateFirmId(), m.getRole(), m.getId(), revealEntity);
         }
         m.setActive(active);
@@ -221,7 +223,7 @@ public class MembershipService {
                     .filter(other -> !other.getId().equals(m.getId()));
             if (there.isPresent()) {
                 if (there.get().isActive()) {
-                    throw new ApiException(HttpStatus.CONFLICT, u.getEmail()
+                    throw new ApiException(HttpStatus.CONFLICT, label(u)
                             + " already has a membership there — change or remove that one instead");
                 }
                 removing.add(there.get());
@@ -273,6 +275,9 @@ public class MembershipService {
                     .ifPresent(m -> copyToAccount(u, m));
             return;
         }
+        // Backstop for every path that switches an account on: the partial unique index would
+        // refuse it anyway, but as a 500 at flush rather than a clear 409 here.
+        assertAddressFree(u);
         u.setActive(true);
         FirmMembership home = active.stream()
                 .filter(m -> m.getRealEstateFirmId().equals(u.getRealEstateFirmId())
@@ -321,6 +326,9 @@ public class MembershipService {
             User u = users.findByIdForUpdate(m.getUserId())
                     .orElseThrow(() -> new NotFoundException("User " + m.getUserId() + " not found"));
             if (blockingMembership(u, m.getRealEstateFirmId(), m.getRole(), m.getId()).isPresent()) continue;
+            // Someone else is live on this address now (V78): the seat stays off until this
+            // account's address is changed, rather than failing the whole restore.
+            if (addressTaken(u)) continue;
             m.activate();
             memberships.save(m);
             syncAccount(u);
@@ -328,6 +336,30 @@ public class MembershipService {
             restored++;
         }
         return restored;
+    }
+
+    /* ---------- one live account per address (V78) ---------- */
+
+    /**
+     * Whether {@code u}, currently switched off, could not be switched on because another account
+     * is active on the same address. An account that is already active holds the address itself.
+     */
+    public boolean addressTaken(User u) {
+        return !u.isActive() && users.existsActiveByEmailAndIdNot(u.getEmail(), u.getId());
+    }
+
+    /** Refuses to switch on an account whose address another active account now holds. */
+    public void assertAddressFree(User u) {
+        if (!addressTaken(u)) return;
+        String holder = users.findActiveByEmail(u.getEmail())
+                .map(User::getPublicId).orElse("another user");
+        throw new ApiException(HttpStatus.CONFLICT, u.getEmail() + " is in use by active user " + holder
+                + ". Change this user's email before reactivating them.");
+    }
+
+    /** How a message names an account: the address alone no longer tells two accounts apart. */
+    static String label(User u) {
+        return u.getPublicId() == null ? u.getEmail() : u.getEmail() + " (ID " + u.getPublicId() + ")";
     }
 
     /* ---------- the rule ---------- */
@@ -374,7 +406,7 @@ public class MembershipService {
         if (found.isEmpty()) return;
         FirmMembership blocking = found.get();
         if (blocking.getRealEstateFirmId().equals(firmId)) {
-            throw new ApiException(HttpStatus.CONFLICT, u.getEmail() + " is already active here as "
+            throw new ApiException(HttpStatus.CONFLICT, label(u) + " is already active here as "
                     + blocking.getRole() + ". A firm-wide role and a branch role can't be held in the"
                     + " same reporting entity — remove that one first.");
         }
@@ -384,15 +416,15 @@ public class MembershipService {
                 : "another reporting entity";
         String why;
         if (role.mayServeSeveralFirms()) {
-            why = u.getEmail() + " is active as " + blocking.getRole() + " in " + where
+            why = label(u) + " is active as " + blocking.getRole() + " in " + where
                     + ". Only compliance officers, support officers, senior managers and auditors"
                     + " can belong to more than one reporting entity — deactivate them there first.";
         } else if (roleChange) {
-            why = u.getEmail() + " is also active in " + where + ", and " + role
+            why = label(u) + " is also active in " + where + ", and " + role
                     + " is a role held in one reporting entity only. Deactivate them there before"
                     + " changing their role here.";
         } else {
-            why = u.getEmail() + " is active in " + where + ". Deactivate them there before adding them here.";
+            why = label(u) + " is active in " + where + ". Deactivate them there before adding them here.";
         }
         throw new ApiException(HttpStatus.CONFLICT, why);
     }

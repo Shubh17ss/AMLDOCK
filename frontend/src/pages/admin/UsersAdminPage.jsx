@@ -46,10 +46,11 @@ export function UsersAdminPage() {
 
   // Filtered client-side: the list is already narrowed to the actor's tier and the selected
   // scope, so it's small enough that a round trip per keystroke would buy nothing. Searching
-  // the role label as well as the raw value means "auditor" finds an AUDIT user.
+  // the role label as well as the raw value means "auditor" finds an AUDIT user. The User ID too,
+  // since one email can belong to several accounts (only one of them active).
   const rows = useMemo(
     () => (usersQ.data ?? []).filter(
-      (u) => matchesSearch(search, u.fullName, u.email, u.role, roleLabel(u.role)),
+      (u) => matchesSearch(search, u.publicId, u.fullName, u.email, u.role, roleLabel(u.role)),
     ),
     [usersQ.data, search],
   );
@@ -116,7 +117,7 @@ export function UsersAdminPage() {
 
       {usersQ.isError && <Alert severity="error">Failed to load users.</Alert>}
 
-      <SearchField value={search} onChange={setSearch} placeholder="Search name, email or role…" />
+      <SearchField value={search} onChange={setSearch} placeholder="Search User ID, name, email or role…" />
 
       {/* The same placeholder the CDD registers show while their first page loads, rather than an
           empty table saying "No users yet" before the server has answered. */}
@@ -125,7 +126,7 @@ export function UsersAdminPage() {
           <Table size="small">
             <TableHead>
               <TableRow>
-                <TableCell>ID</TableCell>
+                <TableCell>User ID</TableCell>
                 <TableCell>Name</TableCell>
                 <TableCell>Email</TableCell>
                 <TableCell>Role</TableCell>
@@ -157,7 +158,7 @@ export function UsersAdminPage() {
                   onResetPassword={() => setResetTarget(u)}
                   onEdit={() => setEditTarget(u)}
                   onDelete={() => {
-                    if (window.confirm(`Delete ${u.email}? This cannot be undone.`)) deleteMut.mutate(u);
+                    if (window.confirm(`Delete ${u.email} (User ID ${u.publicId})? This cannot be undone.`)) deleteMut.mutate(u);
                   }}
                 />
               ))}
@@ -202,7 +203,7 @@ function UserRow({ user, firmName, firmActive, canResetPassword, canEdit, canDel
 
   return (
     <TableRow>
-      <TableCell>{user.id}</TableCell>
+      <TableCell sx={{ fontVariantNumeric: 'tabular-nums' }}>{user.publicId}</TableCell>
       <TableCell>{user.fullName}</TableCell>
       <TableCell>{user.email}</TableCell>
       <TableCell><Chip size="small" label={roleLabel(user.role)} /></TableCell>
@@ -265,7 +266,7 @@ function ResetPasswordDialog({ target, onClose }) {
         <DialogTitle>Reset password</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
-            <Typography>For <strong>{target?.email}</strong></Typography>
+            <Typography>For <strong>{target?.email}</strong> (User ID {target?.publicId})</Typography>
             <TextField label="New password" type="password" value={newPassword}
                        onChange={(e) => setNewPassword(e.target.value)} required helperText="At least 8 characters" />
             {error && <Alert severity="error">{error}</Alert>}

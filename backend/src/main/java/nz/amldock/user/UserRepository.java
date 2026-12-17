@@ -23,9 +23,31 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("SELECT u FROM User u WHERE u.id = :id")
     Optional<User> findByIdForUpdate(@Param("id") Long id);
 
-    Optional<User> findByEmailIgnoreCase(String email);
-    boolean existsByEmailIgnoreCase(String email);
-    boolean existsByEmailIgnoreCaseAndIdNot(String email, Long id);
+    /*
+     * Addresses are compared with lower() on both sides so the V78 indexes on lower(email) are used;
+     * Spring's IgnoreCase derivation compares upper() and would not.
+     */
+
+    /**
+     * The one active account on this address, if any: who signs in with it. At most one exists
+     * (uq_app_user_active_email_lower).
+     */
+    @Query("SELECT u FROM User u WHERE lower(u.email) = lower(:email) AND u.active = true")
+    Optional<User> findActiveByEmail(@Param("email") String email);
+
+    /** Every account on this address, active or not, oldest first. */
+    @Query("SELECT u FROM User u WHERE lower(u.email) = lower(:email) ORDER BY u.id")
+    List<User> findAllByEmail(@Param("email") String email);
+
+    /** Whether an active account other than {@code id} holds this address. */
+    @Query("SELECT COUNT(u) > 0 FROM User u WHERE lower(u.email) = lower(:email) AND u.active = true AND u.id <> :id")
+    boolean existsActiveByEmailAndIdNot(@Param("email") String email, @Param("id") Long id);
+
+    /** Whether any active account holds this address. */
+    @Query("SELECT COUNT(u) > 0 FROM User u WHERE lower(u.email) = lower(:email) AND u.active = true")
+    boolean existsActiveByEmail(@Param("email") String email);
+
+    boolean existsByPublicId(String publicId);
     List<User> findByRealEstateFirmIdOrderByIdAsc(Long realEstateFirmId);
     List<User> findByFirmBranchIdOrderByIdAsc(Long firmBranchId);
 

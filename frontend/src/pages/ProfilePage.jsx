@@ -133,6 +133,13 @@ function IdentityCard({ user, adoptSession }) {
               inputProps={{ maxLength: 255 }}
             />
 
+            {user?.userPublicId && (
+              <Box>
+                <Typography variant="caption" sx={{ color: tokens.muted }}>User ID</Typography>
+                <Typography sx={{ fontVariantNumeric: 'tabular-nums' }}>{user.userPublicId}</Typography>
+              </Box>
+            )}
+
             {/* Read-only, with its own action beside it — the field is not the way this changes. */}
             <Box>
               <Typography variant="caption" sx={{ color: tokens.muted }}>Email</Typography>

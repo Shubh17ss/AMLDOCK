@@ -93,7 +93,7 @@ export function UserTrainingDetailDialog({ record, branchName, onClose }) {
       <DialogContent>
         <Stack spacing={3} sx={{ mt: 1 }}>
           <Typography sx={{ fontSize: '0.8rem', color: tokens.muted }}>
-            {[user.email, roleLabel(user.role), branchName].filter(Boolean).join(' · ')}
+            {[user.publicId && `User ID ${user.publicId}`, user.email, roleLabel(user.role), branchName].filter(Boolean).join(' · ')}
           </Typography>
 
           <Stack direction="row" spacing={4}>

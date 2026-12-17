@@ -264,11 +264,10 @@ export function NodeEditorPane({
         </Stack>
       )}
 
-      {(tab === 'echecks' || tab === 'pep') && (
-        <ParkedPanel title={tab === 'echecks' ? 'Electronic checks' : 'Politically exposed person'}>
-          {tab === 'echecks'
-            ? 'Identity and address verification against external registers will run from here, with each result kept against this node as evidence.'
-            : 'PEP and sanctions screening for this party will show here, along with what was matched and who cleared it.'}
+      {/* PEP has its own tab component, drawn by NodeDrawer. */}
+      {tab === 'echecks' && (
+        <ParkedPanel title="Electronic checks">
+          Identity and address verification against external registers will run from here, with each result kept against this node as evidence.
         </ParkedPanel>
       )}
 
