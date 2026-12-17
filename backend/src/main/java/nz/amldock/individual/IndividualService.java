@@ -21,8 +21,12 @@ import nz.amldock.ownership.OwnershipStructure;
 import nz.amldock.ownership.OwnershipStructureRepository;
 import nz.amldock.ownership.OwnershipSubtree;
 import nz.amldock.ownership.dto.PersonDto;
+import nz.amldock.pep.PepCheck;
+import nz.amldock.pep.PepCheckRepository;
 import nz.amldock.property.Property;
 import nz.amldock.property.PropertyRepository;
+import nz.amldock.user.User;
+import nz.amldock.user.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -60,6 +64,8 @@ public class IndividualService {
     private final PropertyRepository properties;
     private final DocumentService documentService;
     private final OwnershipSubtree subtree;
+    private final PepCheckRepository pepChecks;
+    private final UserRepository users;
 
     public IndividualService(DealService dealService,
                              DealListService dealList,
@@ -70,7 +76,9 @@ public class IndividualService {
                              BeneficialOwnerRepository owners,
                              PropertyRepository properties,
                              DocumentService documentService,
-                             OwnershipSubtree subtree) {
+                             OwnershipSubtree subtree,
+                             PepCheckRepository pepChecks,
+                             UserRepository users) {
         this.dealService = dealService;
         this.dealList = dealList;
         this.query = query;
@@ -81,6 +89,8 @@ public class IndividualService {
         this.properties = properties;
         this.documentService = documentService;
         this.subtree = subtree;
+        this.pepChecks = pepChecks;
+        this.users = users;
     }
 
     /**
@@ -91,11 +101,16 @@ public class IndividualService {
     public PageResponse<IndividualRowDto> list(IndividualQuery.Filter filter, PageRequests paging) {
         DealScope scope = dealList.scopeForCurrentUser(filter.firmId(), filter.branchId());
         IdPage ids = query.page(scope, filter, paging.size(), paging.offset());
-        return PageResponse.of(rows(ids.ids()), paging, ids.total(), ids.exact());
+        return PageResponse.of(rows(ids.ids(), filter.pepFlagged()), paging, ids.total(), ids.exact());
     }
 
-    /** Rows for the given node ids, in that order. Bulk-loads each table once for the batch. */
-    List<IndividualRowDto> rows(List<Long> nodeIds) {
+    /**
+     * Rows for the given node ids, in that order. Bulk-loads each table once for the batch.
+     *
+     * @param withPep also load each owner's latest completed PEP check. Only the PEPs register asks,
+     *                so the other registers pay nothing for it.
+     */
+    List<IndividualRowDto> rows(List<Long> nodeIds, boolean withPep) {
         if (nodeIds.isEmpty()) return List.of();
         Map<Long, OwnershipNode> nodeById = byId(nodes.findAllById(nodeIds), OwnershipNode::getId);
         List<OwnershipNode> page = nodeIds.stream().map(nodeById::get).filter(java.util.Objects::nonNull).toList();
@@ -111,6 +126,7 @@ public class IndividualService {
                 BeneficialOwner::getId);
         Map<Long, Property> propertyById = byId(
                 properties.findAllById(distinct(List.copyOf(dealById.values()), Deal::getPropertyId)), Property::getId);
+        Map<Long, IndividualRowDto.PepSummary> pepByNode = withPep ? pepSummaries(nodeIds) : Map.of();
 
         return page.stream().map(n -> {
             OwnershipStructure structure = structureById.get(n.getOwnershipStructureId());
@@ -146,8 +162,22 @@ public class IndividualService {
                     n.getPersonRoles(),
                     n.getVerificationStatus(),
                     n.getVerifiedAt(),
-                    n.getVerificationNotes());
+                    n.getVerificationNotes(),
+                    pepByNode.get(n.getId()));
         }).filter(java.util.Objects::nonNull).toList();
+    }
+
+    /** Each owner's latest completed PEP check, with the overriding reviewer named. */
+    private Map<Long, IndividualRowDto.PepSummary> pepSummaries(List<Long> nodeIds) {
+        List<PepCheck> latest = pepChecks.findLatestAnsweredByNodeIds(nodeIds);
+        // Named as the PEP tab names them: full name, else email.
+        Map<Long, String> names = byId(users.findAllById(distinct(latest, PepCheck::getOverrideByUserId)), User::getId)
+                .entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey,
+                        e -> e.getValue().getFullName() != null ? e.getValue().getFullName() : e.getValue().getEmail()));
+        return latest.stream().collect(Collectors.toMap(PepCheck::getOwnershipNodeId, c ->
+                new IndividualRowDto.PepSummary(c.getId(), c.getStatus(), c.getCompletedAt(), c.getMatchCount(),
+                        c.getOverrideByUserId() == null ? null : names.get(c.getOverrideByUserId()),
+                        c.getOverrideNote(), c.getOverrideAt()), (a, b) -> a));
     }
 
     /** Most rows one export will write. Far above any real register; a guard, not a feature. */
@@ -165,13 +195,16 @@ public class IndividualService {
     @Transactional(readOnly = true)
     public int export(IndividualQuery.Filter filter, Appendable out) throws java.io.IOException {
         DealScope scope = dealList.scopeForCurrentUser(filter.firmId(), filter.branchId());
-        boolean exceptions = filter.verification() != null;
-        out.append(exceptions ? IndividualCsv.EXCEPTION_HEADERS : IndividualCsv.REGISTER_HEADERS).append('\n');
+        boolean peps = filter.pepFlagged();
+        boolean exceptions = !peps && filter.verification() != null;
+        out.append(peps ? IndividualCsv.PEP_HEADERS
+                : exceptions ? IndividualCsv.EXCEPTION_HEADERS : IndividualCsv.REGISTER_HEADERS).append('\n');
         int written = 0;
         for (long offset = 0; written < EXPORT_MAX_ROWS; offset += EXPORT_CHUNK) {
             IdPage ids = query.page(scope, filter, EXPORT_CHUNK, offset);
-            for (IndividualRowDto r : rows(ids.ids())) {
-                out.append(exceptions ? IndividualCsv.exceptionRow(r) : IndividualCsv.registerRow(r)).append('\n');
+            for (IndividualRowDto r : rows(ids.ids(), peps)) {
+                out.append(peps ? IndividualCsv.pepRow(r)
+                        : exceptions ? IndividualCsv.exceptionRow(r) : IndividualCsv.registerRow(r)).append('\n');
                 if (++written >= EXPORT_MAX_ROWS) break;
             }
             if (ids.ids().size() < EXPORT_CHUNK) break;

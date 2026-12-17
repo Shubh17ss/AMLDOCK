@@ -37,7 +37,7 @@ import { PlaceholderPage } from '../pages/PlaceholderPage.jsx';
 import {
   placeholderRoutes, CDD_REGISTER_PATH, DEALS_PATH, CDD_SECTION_PATHS, INTL_FUND_TRANSACTIONS_PATH,
   MANAGEMENT_REPORTS_PATH,
-  BENEFICIAL_OWNERS_PATH, OVERSEAS_RESIDENTS_PATH, CDD_EXCEPTIONS_PATH, CDD_ASSURANCE_PATH,
+  BENEFICIAL_OWNERS_PATH, OVERSEAS_RESIDENTS_PATH, CDD_EXCEPTIONS_PATH, CDD_ASSURANCE_PATH, PEPS_PATH,
   SUSPICIOUS_ACTIVITIES_PATH, STAFF_TRAINING_PATH, MY_TRAINING_PATH, SECTION_LANDING_GROUPS,
   FINANCE_PATHS, SALES_MANAGER_PATHS, AUDIT_LOG_PATH, WORKSPACE_PATH, QUERIES_PATH,
 } from '../navigation/moduleRegistry.jsx';
@@ -60,11 +60,11 @@ import { DealsPage } from '../pages/DealsPage.jsx';
 import { BeneficialOwnersPage } from '../pages/cdd/BeneficialOwnersPage.jsx';
 import { OverseasResidentsPage } from '../pages/cdd/OverseasResidentsPage.jsx';
 import { CddExceptionsPage } from '../pages/cdd/CddExceptionsPage.jsx';
+import { PepsPage } from '../pages/cdd/PepsPage.jsx';
 import { CddAssurancePage } from '../pages/cdd/CddAssurancePage.jsx';
 import { FirmDealsPage } from '../pages/FirmDealsPage.jsx';
 import { NewDealPage } from '../pages/NewDealPage.jsx';
 import { DealReviewScreen } from '../pages/DealReviewScreen.jsx';
-import { DealVersionsPage } from '../pages/DealVersionsPage.jsx';
 import { NotFoundPage } from '../pages/NotFoundPage.jsx';
 import { FlatSurface } from '../components/FlatSurface.jsx';
 
@@ -88,6 +88,12 @@ const rolesFor = (path) => {
 function EditDealRedirect() {
   const { id } = useParams();
   return <Navigate to={`/deals/${id}`} replace />;
+}
+
+/** CDD Versions used to be its own page; it is now a tab on the deal page. Keeps old links working. */
+function DealVersionsRedirect({ base }) {
+  const { id } = useParams();
+  return <Navigate to={`${base}/${id}?tab=versions`} replace />;
 }
 
 export function AppRoutes() {
@@ -124,12 +130,13 @@ export function AppRoutes() {
 
         {/* Deals — the full deal list with filters (formerly the /queue compliance queue) */}
         <Route path={DEALS_PATH} element={flat(<DealsPage />)} />
-        {/* The three CDD registers. Unguarded like the rest of the CDD section: who may see
+        {/* The CDD registers. Unguarded like the rest of the CDD section: who may see
             which individuals is decided by the server narrowing the deals behind them, not by
             which roles can open the page. */}
         <Route path={BENEFICIAL_OWNERS_PATH} element={flat(<BeneficialOwnersPage />)} />
         <Route path={OVERSEAS_RESIDENTS_PATH} element={flat(<OverseasResidentsPage />)} />
         <Route path={CDD_EXCEPTIONS_PATH} element={flat(<CddExceptionsPage />)} />
+        <Route path={PEPS_PATH} element={flat(<PepsPage />)} />
         {/* Guarded, unlike its neighbours: it is compliance's own workspace, and the server
             refuses the list to every other role (AssuranceController). */}
         <Route path={CDD_ASSURANCE_PATH} element={
@@ -284,8 +291,8 @@ export function AppRoutes() {
             and what they may *change* is decided inside DealReviewScreen by role and status —
             a guard here could only answer the coarser question of who gets to read it. */}
         <Route path="/deals/:id" element={<DealReviewScreen />} />
-        {/* CDD Versions: the deal's signed-off versions. Same reach as the deal page. */}
-        <Route path="/deals/:id/versions" element={<DealVersionsPage />} />
+        {/* CDD Versions is a tab on the deal page now; the old address lands on it. */}
+        <Route path="/deals/:id/versions" element={<DealVersionsRedirect base="/deals" />} />
         {/* The old address of the deal form. The web form now ends at the address and every deal is
             finished from its own page, so this only keeps old links and bookmarks working. */}
         <Route path="/deals/:id/edit" element={<EditDealRedirect />} />
@@ -302,7 +309,7 @@ export function AppRoutes() {
         } />
         <Route path="/firm/deals/:id/versions" element={
           <ProtectedRoute roles={[...DEAL_REVIEWER_ROLES, 'ROOT']}>
-            <DealVersionsPage />
+            <DealVersionsRedirect base="/firm/deals" />
           </ProtectedRoute>
         } />
 

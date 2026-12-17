@@ -99,6 +99,7 @@ export function BeneficialOwnersPage() {
           <IndividualsTable
             rows={rows}
             loading={q.isLoading}
+            showDateOfBirth={false}
             emptyMessage={query.trim()
               ? 'Nobody matches that search.'
               : 'No individuals yet — they appear here as owners are added to this branch’s deals.'}

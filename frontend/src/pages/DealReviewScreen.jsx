@@ -31,8 +31,7 @@ import { DealStatusDialog } from '../features/deal/DealStatusDialog.jsx';
 import { CloseDealDialog } from '../features/deal/CloseDealDialog.jsx';
 import { useDealStatusAction } from '../features/deal/useDealStatusAction.js';
 import { TransactionMonitoringView } from '../features/deal/TransactionMonitoringView.jsx';
-import ReceiptLongOutlinedIcon from '@mui/icons-material/ReceiptLongOutlined';
-import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined';
+import { DealVersionsList } from '../features/deal/DealVersionsList.jsx';
 import { ASSURANCE_META, AssuranceDialog } from '../features/deal/assurance/AssuranceDialog.jsx';
 import { formatPropertyAddressShort } from '../data/addressFinderMeta.js';
 import { DealVersionBanner } from '../features/deal/DealVersionBanner.jsx';
@@ -45,16 +44,17 @@ import {
 } from '../data/dealStatus.js';
 
 /**
- * The three faces of a deal under review.
+ * The faces of a deal under review.
  *
- * <p>Order is the reviewer's order: the structure is the work, so it opens first; the two parked
- * sections sit next to it because that is where they will belong; and the three reference
- * surfaces — what was captured, what was said, what happened — come after.
+ * <p>Order is the reviewer's order: the structure is the work, so it opens first, and the risk it
+ * adds up to sits beside it. The deal's history follows — where it has been since verification
+ * (transaction monitoring) and what was signed off (CDD versions).
  */
 const TABS = [
   { value: 'structure', label: 'Structure' },
-  { value: 'echecks', label: 'eChecks' },
   { value: 'risk', label: 'Risk' },
+  { value: 'transactions', label: 'Transaction Monitoring' },
+  { value: 'versions', label: 'CDD Versions' },
 ];
 
 const TAB_VALUES = TABS.map((t) => t.value);
@@ -98,11 +98,13 @@ export function DealReviewScreen() {
   // The tab lives in the URL so a reload keeps your place and a link can point at one. An
   // unknown or missing value falls back rather than rendering nothing.
   const [params, setParams] = useSearchParams();
-  const requested = params.get('tab');
+  // Transaction monitoring used to be its own view at ?view=transactions; old links land on its tab.
+  const requested = params.get('tab') ?? (params.get('view') === 'transactions' ? 'transactions' : null);
   const tab = TAB_VALUES.includes(requested) ? requested : 'structure';
   const setTab = (next) => {
     const merged = new URLSearchParams(params);
     merged.set('tab', next);
+    merged.delete('view');
     setParams(merged, { replace: true });
   };
 
@@ -143,38 +145,15 @@ export function DealReviewScreen() {
     setParams(merged, { replace: true });
   };
 
-  /*
-   * Transaction monitoring, shown in place of the tabs at ?view=transactions.
-   *
-   * Pushed rather than replaced, unlike ?tab= and ?version=: it is a different view of the deal,
-   * and the browser's Back should return to the details it was opened from. The state flag says
-   * so, letting the Deal details button go back to that same entry rather than stacking another
-   * copy of the details on top of it — and fall back to a replace when the view was reached by a
-   * reload or a pasted link, where there is no such entry behind it.
+  /**
+   * From a row of the transaction history or the CDD versions list to the version it names, on
+   * the Structure tab. Pushed rather than replaced, so Back returns to the list it came from.
    */
-  const showingTransactions = params.get('view') === 'transactions';
-  const openTransactions = () => {
-    const merged = new URLSearchParams(params);
-    merged.set('view', 'transactions');
-    merged.delete('version');
-    setSelectedNodeId(null);
-    setDealDrawerOpen(false);
-    setParams(merged, { state: { fromDetails: true } });
-  };
-  const backToDetails = () => {
-    if (location.state?.fromDetails) {
-      navigate(-1);
-      return;
-    }
-    const merged = new URLSearchParams(params);
-    merged.delete('view');
-    setParams(merged, { replace: true });
-  };
-  /** From a row of the history to the version it names — pushed, so Back returns to the table. */
-  const openVersionFromHistory = (versionNo) => {
+  const openVersion = (versionNo) => {
     const merged = new URLSearchParams(params);
     merged.delete('view');
     merged.set('version', String(versionNo));
+    merged.set('tab', 'structure');
     setSelectedNodeId(null);
     setDealDrawerOpen(false);
     setParams(merged);
@@ -419,22 +398,15 @@ export function DealReviewScreen() {
   const canUpdateAssurance = isDealReviewer(user?.role) && canWrite(user?.role)
     && !snapshot && !branchClosed && currentVersion != null
     && (liveDeal.status === 'VERIFIED' || liveDeal.status === 'CLOSED');
-  const showVersionLinks = versions.length > 0 && !showingTransactions;
 
   return (
     <Stack spacing={2}>
       {/* ── Header ──────────────────────────────────────────────────────── */}
       <Stack spacing={1.5}>
         <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
-          {showingTransactions ? (
-            <Button startIcon={<ArrowBackIcon />} onClick={backToDetails} size="small">
-              Deal details
-            </Button>
-          ) : (
-            <Button startIcon={<ArrowBackIcon />} onClick={() => navigate(listPath)} size="small">
-              Listing Register
-            </Button>
-          )}
+          <Button startIcon={<ArrowBackIcon />} onClick={() => navigate(listPath)} size="small">
+            Listing Register
+          </Button>
           <Box sx={{ flexGrow: 1 }} />
           {/* The reference used to lead this row. It is not how anyone identifies a deal — the
               property is, and that now sits in the app bar above, where it stays visible
@@ -446,25 +418,11 @@ export function DealReviewScreen() {
           )}
         </Stack>
 
-        {/* History on the left — where the deal has been (transaction monitoring) and what was
-            signed off (CDD versions). Absent until the deal has been verified once. Actions on the
-            right: compliance's assurance verdict, then the deal's next move. */}
-        {(canUpdateStatus || canUpdateAssurance || showVersionLinks || canToggleDelay || maySubmit) && (
-          <Stack direction="row" justifyContent="space-between" alignItems="center"
+        {/* Actions: compliance's assurance verdict, then the deal's next move. The deal's history
+            (transaction monitoring, CDD versions) lives in the tabs below. */}
+        {(canUpdateStatus || canUpdateAssurance || canToggleDelay || maySubmit) && (
+          <Stack direction="row" justifyContent="flex-end" alignItems="center"
             spacing={1} flexWrap="wrap" useFlexGap sx={{ py: 1.5 }}>
-            <Stack direction="row" spacing={1}>
-              {showVersionLinks && (
-                <>
-                  <Button size="small" startIcon={<ReceiptLongOutlinedIcon />} onClick={openTransactions}>
-                    Transaction monitoring
-                  </Button>
-                  <Button size="small" startIcon={<HistoryOutlinedIcon />}
-                    onClick={() => navigate(`${pathname.replace(/\/$/, '')}/versions`)}>
-                    CDD Versions
-                  </Button>
-                </>
-              )}
-            </Stack>
             <Stack direction="row" spacing={1}>
               {canToggleDelay && !liveDeal.cddDelayed && (
                 <Button variant="outlined" size="small" onClick={() => setDelayOpen(true)}>
@@ -507,14 +465,6 @@ export function DealReviewScreen() {
         <Alert severity="error" onClose={() => setActionError(null)}>{actionError}</Alert>
       )}
 
-      {showingTransactions ? (
-        <TransactionMonitoringView
-          dealId={dealId}
-          onOpenVersion={openVersionFromHistory}
-          canEditNotes={isDealReviewer(user?.role) && canWrite(user?.role) && !branchClosed}
-        />
-      ) : (
-      <>
       {versionFailed && (
         <Alert severity="error" onClose={() => setViewingVersion(null)}>
           Couldn’t load version {viewingVersion} of this deal.
@@ -642,13 +592,6 @@ export function DealReviewScreen() {
         )}
       </ReviewTabPanel>
 
-      <ReviewTabPanel value="echecks" current={tab}>
-        <ParkedPanel title="Electronic checks">
-          Identity, address and register checks for every party on this deal will run here, with
-          each result kept as evidence against the party it belongs to.
-        </ParkedPanel>
-      </ReviewTabPanel>
-
       <ReviewTabPanel value="risk" current={tab}>
         {snapshot ? (
           // A version records what the deal said when it was signed off; the risk endpoint
@@ -675,8 +618,18 @@ export function DealReviewScreen() {
           />
         )}
       </ReviewTabPanel>
-      </>
-      )}
+
+      <ReviewTabPanel value="transactions" current={tab}>
+        <TransactionMonitoringView
+          dealId={dealId}
+          onOpenVersion={openVersion}
+          canEditNotes={isDealReviewer(user?.role) && canWrite(user?.role) && !branchClosed}
+        />
+      </ReviewTabPanel>
+
+      <ReviewTabPanel value="versions" current={tab}>
+        <DealVersionsList query={versionsQ} onOpenVersion={openVersion} />
+      </ReviewTabPanel>
 
       {/* ── The deal itself ─────────────────────────────────────────────── */}
       <DealDrawer

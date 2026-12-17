@@ -33,16 +33,39 @@ public class IndividualQuery {
      * @param verification only owners with this verification outcome, e.g. VERIFIED_WITH_EXCEPTION
      * @param nodeType     only owners of this one type; outranks {@code allTypes}. The owner picker
      *                     uses it: adding a trust offers the firm's trusts, nothing else
+     * @param pepFlagged   only owners whose latest completed PEP check failed, whether it still
+     *                     stands as failed or a reviewer has since overridden it to passed. The
+     *                     PEPs register.
      */
     public record Filter(Long firmId, Long branchId, boolean allTypes, String q,
-                         Residence residence, String verification, NodeType nodeType) {
+                         Residence residence, String verification, NodeType nodeType, boolean pepFlagged) {
+
+        public Filter(Long firmId, Long branchId, boolean allTypes, String q,
+                      Residence residence, String verification, NodeType nodeType) {
+            this(firmId, branchId, allTypes, q, residence, verification, nodeType, false);
+        }
 
         /** The registers' form, which never narrows to one type. */
         public Filter(Long firmId, Long branchId, boolean allTypes, String q,
                       Residence residence, String verification) {
-            this(firmId, branchId, allTypes, q, residence, verification, null);
+            this(firmId, branchId, allTypes, q, residence, verification, null, false);
         }
     }
+
+    /**
+     * Owners whose latest completed PEP check failed: a FAILED or OVERRIDDEN run with no later run
+     * that answered (PASSED, FAILED or OVERRIDDEN) after it. A run still queued or in flight, one
+     * that errored, or one superseded before it started answered nothing, so it neither adds an
+     * owner nor takes one off. Driven from the flagged runs (idx_pep_check_flagged, V80), which are
+     * few, rather than from every owner in scope.
+     */
+    static final String PEP_FLAGGED_SQL = " AND n.id IN ("
+            + "SELECT f.ownership_node_id FROM pep_check f"
+            + " WHERE f.status IN ('FAILED', 'OVERRIDDEN')"
+            + " AND NOT EXISTS (SELECT 1 FROM pep_check p"
+            + " WHERE p.ownership_node_id = f.ownership_node_id"
+            + " AND p.status IN ('PASSED', 'FAILED', 'OVERRIDDEN')"
+            + " AND p.id > f.id))";
 
     private static final String NAME_MATCH = " ILIKE :q" + PageRequests.LIKE_ESCAPE;
 
@@ -97,6 +120,7 @@ public class IndividualQuery {
         } else if (f.residence() == Residence.UNANSWERED) {
             where.append(" AND n.residence_country IS NULL");
         }
+        if (f.pepFlagged()) where.append(PEP_FLAGGED_SQL);
         if (pattern != null) {
             where.append(searchSql(scope, pattern));
             params.addValue("q", pattern);

@@ -18,6 +18,18 @@ public interface PepCheckRepository extends JpaRepository<PepCheck, Long> {
 
     List<PepCheck> findAllByOwnershipNodeIdAndStatus(Long nodeId, PepCheckStatus status);
 
+    /**
+     * Each owner's latest run that answered something (PASSED, FAILED or OVERRIDDEN), for a page of
+     * the PEPs register. Owners with no such run are absent from the result.
+     */
+    @Query(value = """
+            SELECT DISTINCT ON (ownership_node_id) * FROM pep_check
+             WHERE ownership_node_id IN (:nodeIds)
+               AND status IN ('PASSED', 'FAILED', 'OVERRIDDEN')
+             ORDER BY ownership_node_id, id DESC
+            """, nativeQuery = true)
+    List<PepCheck> findLatestAnsweredByNodeIds(@Param("nodeIds") java.util.Collection<Long> nodeIds);
+
     /*
      * Claiming, in two queries for the same reason DocumentRepository gives: each matches its own
      * partial index (V79), and FOR UPDATE does not allow a UNION. SKIP LOCKED gives concurrent

@@ -4,6 +4,7 @@ import nz.amldock.ownership.NodeType;
 import nz.amldock.ownership.NodeVerificationStatus;
 import nz.amldock.ownership.PersonRole;
 import nz.amldock.ownership.StructureSide;
+import nz.amldock.pep.PepCheckStatus;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -55,5 +56,34 @@ public record IndividualRowDto(
          * The note recorded with the verification decision. Required for an exception, so the CDD
          * Exceptions register shows why each one was granted. Null when none was written.
          */
-        String verificationNotes
-) {}
+        String verificationNotes,
+        /**
+         * The owner's latest completed PEP check. Filled only for the PEPs register
+         * ({@code pepFlagged}); null on every other list, which never asks for it.
+         */
+        PepSummary pep
+) {
+
+    /** The registers that do not show a PEP result. */
+    public IndividualRowDto(Long nodeId, NodeType nodeType, StructureSide side, String dealId,
+                            String dealReference, String propertyAddress, String displayName,
+                            LocalDate dateOfBirth, String countryOfResidence, Set<PersonRole> personRoles,
+                            NodeVerificationStatus verificationStatus, Instant verifiedAt,
+                            String verificationNotes) {
+        this(nodeId, nodeType, side, dealId, dealReference, propertyAddress, displayName, dateOfBirth,
+                countryOfResidence, personRoles, verificationStatus, verifiedAt, verificationNotes, null);
+    }
+
+    /**
+     * One PEP check as the register lists it: FAILED, or OVERRIDDEN to passed with the reviewer's
+     * note. The matches themselves stay on the owner's PEP tab, one click away through the deal.
+     */
+    public record PepSummary(
+            Long checkId,
+            PepCheckStatus status,
+            Instant completedAt,
+            Integer matchCount,
+            String overrideBy,
+            String overrideNote,
+            Instant overrideAt) {}
+}
