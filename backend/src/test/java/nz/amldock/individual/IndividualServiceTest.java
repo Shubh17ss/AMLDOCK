@@ -72,13 +72,15 @@ class IndividualServiceTest {
     @Mock PropertyRepository properties;
     @Mock DocumentService documentService;
     @Mock OwnershipSubtree subtree;
+    @Mock nz.amldock.pep.PepCheckRepository pepChecks;
+    @Mock nz.amldock.user.UserRepository users;
 
     IndividualService service;
 
     @BeforeEach
     void setUp() {
         service = new IndividualService(dealService, dealList, query, deals, structures, nodes, owners, properties,
-                documentService, subtree);
+                documentService, subtree, pepChecks, users);
     }
 
     /* ---------- the register page ---------- */

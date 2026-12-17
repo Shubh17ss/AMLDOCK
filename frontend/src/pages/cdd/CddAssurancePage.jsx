@@ -26,6 +26,7 @@ import {
   AssuranceChip, AssuranceDialog, IssuesDialog, VersionChip,
 } from '../../features/deal/assurance/AssuranceDialog.jsx';
 import { dealName } from '../../utils/dealName.js';
+import { PropertyLink } from './IndividualsTable.jsx';
 
 const COLUMNS = 7;
 
@@ -157,28 +158,14 @@ export function CddAssurancePage() {
 
 /** A deal and the version it stands on, with that version's verdict. */
 function DealRow({ deal, version: v }) {
-  const label = dealName(deal.propertyAddress);
   // The verdict itself opens the findings behind it — the same dialog as the row menu's item.
   const [viewingIssues, setViewingIssues] = useState(false);
   const hasIssues = v?.assuranceStatus === 'ACTION_REQUIRED' && v.issues?.length > 0;
   return (
     <TableRow hover>
       <TableCell>
-        <Tooltip title={deal.propertyAddress ?? ''}>
-          <Box
-            component={RouterLink}
-            to={`/deals/${deal.id}`}
-            // The Listing Register's link treatment: ink at rest, blue and underlined on hover.
-            sx={{
-              display: 'inline-block', maxWidth: 380, verticalAlign: 'bottom',
-              fontWeight: 700, color: tokens.ink, textDecoration: 'none',
-              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              '&:hover': { color: tokens.blue, textDecoration: 'underline' },
-            }}
-          >
-            {label}
-          </Box>
-        </Tooltip>
+        {/* The same property link as the other CDD registers. */}
+        <PropertyLink dealId={deal.id} address={deal.propertyAddress} />
       </TableCell>
       <TableCell><DealStatusChip status={deal.status} /></TableCell>
       {v

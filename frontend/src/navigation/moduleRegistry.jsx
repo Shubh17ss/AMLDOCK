@@ -43,6 +43,7 @@ export const DEALS_PATH = '/cdd/deals';
 export const BENEFICIAL_OWNERS_PATH = '/cdd/beneficial-owners';
 export const OVERSEAS_RESIDENTS_PATH = '/cdd/overseas-residents';
 export const CDD_EXCEPTIONS_PATH = '/cdd/cdd-exceptions';
+export const PEPS_PATH = '/cdd/peps';
 export const CDD_ASSURANCE_PATH = '/cdd/assurance';
 export const WORKSPACE_PATH = '/workspace';
 export const QUERIES_PATH = '/workspace/queries';
@@ -83,8 +84,8 @@ export const MODULE_GROUPS = [
       { id: 'assurance',         label: 'Assurance',         to: CDD_ASSURANCE_PATH,       icon: <FactCheckIcon />,
         roles: ASSURANCE_ROLES,
         blurb: 'A second look at every signed-off deal, version by version.' },
-      { id: 'peps',              label: 'PEPs',              to: '/cdd/peps',              icon: <GavelIcon />,
-        blurb: 'Screen and record politically exposed persons found across your customers.' },
+      { id: 'peps',              label: 'PEPs',              to: PEPS_PATH,                icon: <GavelIcon />,
+        blurb: 'Every person whose PEP check failed, including those cleared by override.' },
       { id: 'overseas-residents', label: 'Overseas Residents Register', to: OVERSEAS_RESIDENTS_PATH, icon: <PublicIcon />,
         blurb: 'Enhanced due diligence for customers residing outside New Zealand.' },
     ],
@@ -244,6 +245,7 @@ export const IMPLEMENTED_PATHS = [
   BENEFICIAL_OWNERS_PATH,
   OVERSEAS_RESIDENTS_PATH,
   CDD_EXCEPTIONS_PATH,
+  PEPS_PATH,
   CDD_ASSURANCE_PATH,
   '/documents/risk-assessment',
   '/documents/compliance-programme',

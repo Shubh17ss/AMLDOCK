@@ -44,6 +44,9 @@ public class IndividualController {
      *
      * <p>{@code nodeType} narrows to one type of owner and outranks {@code allTypes}: the picker
      * asks for trusts when a trust is being added, companies for a company.
+     *
+     * <p>{@code pepFlagged} narrows to owners whose latest completed PEP check failed, overridden or
+     * not, and adds that check to each row. The PEPs register.
      */
     @GetMapping
     public PageResponse<IndividualRowDto> list(@RequestParam(required = false) Long firmId,
@@ -53,11 +56,12 @@ public class IndividualController {
                                                @RequestParam(required = false) IndividualQuery.Residence residence,
                                                @RequestParam(required = false) NodeVerificationStatus verification,
                                                @RequestParam(required = false) NodeType nodeType,
+                                               @RequestParam(defaultValue = "false") boolean pepFlagged,
                                                @RequestParam(required = false) Integer page,
                                                @RequestParam(required = false) Integer size) {
-        IndividualQuery.Filter f = filter(firmId, branchId, allTypes, q, residence, verification);
+        IndividualQuery.Filter f = filter(firmId, branchId, allTypes, q, residence, verification, pepFlagged);
         return individuals.list(new IndividualQuery.Filter(f.firmId(), f.branchId(), f.allTypes(), f.q(),
-                        f.residence(), f.verification(), nodeType),
+                        f.residence(), f.verification(), nodeType, f.pepFlagged()),
                 PageRequests.of(page, size));
     }
 
@@ -72,17 +76,19 @@ public class IndividualController {
                        @RequestParam(required = false) String q,
                        @RequestParam(required = false) IndividualQuery.Residence residence,
                        @RequestParam(required = false) NodeVerificationStatus verification,
+                       @RequestParam(defaultValue = "false") boolean pepFlagged,
                        HttpServletResponse response) throws IOException {
         response.setContentType("text/csv;charset=UTF-8");
         response.setHeader("Content-Disposition", "attachment; filename=\"owners.csv\"");
-        individuals.export(filter(firmId, branchId, allTypes, q, residence, verification), response.getWriter());
+        individuals.export(filter(firmId, branchId, allTypes, q, residence, verification, pepFlagged),
+                response.getWriter());
     }
 
     private static IndividualQuery.Filter filter(Long firmId, Long branchId, boolean allTypes, String q,
                                                  IndividualQuery.Residence residence,
-                                                 NodeVerificationStatus verification) {
+                                                 NodeVerificationStatus verification, boolean pepFlagged) {
         return new IndividualQuery.Filter(firmId, branchId, allTypes, q, residence,
-                verification == null ? null : verification.name());
+                verification == null ? null : verification.name(), null, pepFlagged);
     }
 
     /**

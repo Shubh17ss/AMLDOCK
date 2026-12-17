@@ -91,6 +91,20 @@ class IndividualCsvTest {
                 .isEqualTo("\"Mei Chen\",\"Individual\",\"2026-09-01T10:00:00Z\",\"1 Queen St, Auckland\",\"Vendor\"");
     }
 
+    @Test
+    void pepRowSaysWhoOverrodeTheFailureAndWhy() {
+        IndividualRowDto base = row("NZ", null);
+        IndividualRowDto r = new IndividualRowDto(base.nodeId(), base.nodeType(), base.side(), base.dealId(),
+                base.dealReference(), base.propertyAddress(), base.displayName(), base.dateOfBirth(),
+                base.countryOfResidence(), base.personRoles(), base.verificationStatus(), null, null,
+                new IndividualRowDto.PepSummary(9L, nz.amldock.pep.PepCheckStatus.OVERRIDDEN,
+                        Instant.parse("2026-11-01T09:00:00Z"), 2, "Ana Reviewer", "Different person, DOB differs",
+                        Instant.parse("2026-11-02T09:00:00Z")));
+        assertThat(IndividualCsv.pepRow(r)).isEqualTo("\"Mei Chen\",\"1980-02-01\",\"New Zealand\","
+                + "\"Passed (manual override)\",\"2\",\"2026-11-01T09:00:00Z\",\"Different person, DOB differs\","
+                + "\"Ana Reviewer\",\"1 Queen St, Auckland\",\"Vendor\"");
+    }
+
     private static IndividualRowDto row(String country, Instant verifiedAt) {
         return new IndividualRowDto(1L, NodeType.INDIVIDUAL, StructureSide.VENDOR, "pubdealid234", "D-1", "1 Queen St, Auckland", "Mei Chen",
                 LocalDate.of(1980, 2, 1), country, Set.of(), NodeVerificationStatus.VERIFIED_WITH_EXCEPTION,
