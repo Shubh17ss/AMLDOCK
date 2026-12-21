@@ -414,14 +414,14 @@ function ScopedOutlet() {
 /** The logo file carries a wide white margin; the frame crops to the mark and wordmark. */
 function BrandLogo() {
   return (
-    <Box sx={{ position: 'relative', width: 92, height: 52, overflow: 'hidden', flexShrink: 0 }}>
+    <Box sx={{ position: 'relative', width: 92, height: 62, overflow: 'hidden', flexShrink: 0 }}>
       <Box
         component="img"
         src={logoSrc}
         alt=""
         sx={{
           position: 'absolute', left: '50%', top: '50%',
-          width: 118, height: 118, maxWidth: 'none',
+          width: 102, height: 68, maxWidth: 'none',
           transform: 'translate(-50%, -50%)',
         }}
       />

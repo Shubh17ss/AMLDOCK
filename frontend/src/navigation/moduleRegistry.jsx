@@ -58,7 +58,7 @@ export const AUDIT_LOG_PATH = '/settings/audit-log';
 
 export const MODULE_GROUPS = [
   {
-    group: 'Documents', slug: 'documents', to: '/documents', title: 'Documents',
+    group: 'Governance', slug: 'documents', to: '/documents', title: 'Governance',
     icon: <FolderRoundedIcon />,
     items: [
       { id: 'risk-assessment',      label: 'Risk Assessment',      to: '/documents/risk-assessment',      icon: <AssessmentIcon />,
