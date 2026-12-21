@@ -187,10 +187,26 @@ export function NodeEditorPane({
             value={form}
             onChange={setForm}
             includeTypeSelector={false}
-            // Top of the chain — nothing owns it, so its share is of the property itself.
-            showPropertyShare={!incomingEdge}
             nested={Boolean(incomingEdge)}
           />
+
+          {/* Top of the chain — nothing owns it, so its share is of the property itself. Drawn at
+              the foot of the form like the nested owner's shareholding below, so the two
+              ownership figures sit in the same place whichever one a node has.
+
+              Nothing checks that the top-level shares add up to 100. A structure under review is
+              routinely part-answered, and refusing to record what the client actually said would
+              be worse than a register that does not balance. */}
+          {!incomingEdge && (
+            <>
+              <Divider />
+              <Typography variant="subtitle2">Beneficial Ownership</Typography>
+              <TextField label="Percentage" type="number" inputProps={{ min: 0, max: 100, step: 0.01 }}
+                value={form.propertyPercentage ?? ''}
+                onChange={(e) => setForm((f) => ({ ...f, propertyPercentage: e.target.value }))}
+                sx={{ width: 180 }} />
+            </>
+          )}
 
           {incomingEdge && (
             <>
