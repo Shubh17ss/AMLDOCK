@@ -41,12 +41,6 @@ const SOURCE_OF_WEALTH_ON_NODE = (nodeType) => Boolean(nodeType) && nodeType !==
  */
 export function NodeFormFields({
   value, onChange, includeTypeSelector = true,
-  /**
-   * Show "Beneficial Ownership" — the share of the property itself. True only for a node at the
-   * top of the chain — everyone else owns a share of their parent, and that number lives on the
-   * link rather than here.
-   */
-  showPropertyShare = false,
   /** Held by another entity rather than sitting on the property. */
   nested = false,
 }) {
@@ -69,25 +63,6 @@ export function NodeFormFields({
       <TextField label={nameLabelFor(value.nodeType)}
                  value={value.displayName ?? ''}
                  onChange={(e) => set({ displayName: e.target.value })} required />
-
-      {/* Only for an owner with nothing above it — its beneficial ownership is of the property
-          itself. Everyone lower down owns a share of their parent, and that figure belongs to the
-          link — asking both of one node would be two answers to different questions sitting in
-          the same column.
-
-          Nothing checks that the top-level shares add up to 100. A structure under review is
-          routinely part-answered, and refusing to record what the client actually said would be
-          worse than a register that does not balance. */}
-      {showPropertyShare && (
-        <TextField
-          label="Beneficial Ownership"
-          type="number"
-          inputProps={{ min: 0, max: 100, step: 0.01 }}
-          value={value.propertyPercentage ?? ''}
-          onChange={(e) => set({ propertyPercentage: e.target.value })}
-          sx={{ width: 220 }}
-        />
-      )}
 
       {value.nodeType === 'INDIVIDUAL' && (
         <>
