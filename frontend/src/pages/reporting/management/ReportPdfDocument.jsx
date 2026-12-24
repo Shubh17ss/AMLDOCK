@@ -2,7 +2,8 @@ import { Document, Font, Page, Path, StyleSheet, Svg, Text, View } from '@react-
 import { roleLabel } from '../../../auth/roles.js';
 import { formatDate, formatMoney } from '../../../utils/formatters.js';
 import {
-  ASSURANCE_KEYS, assuranceLabel, hours, ownerTypeLabel, percent, propertyTypeLabel,
+  ASSURANCE_KEYS, assuranceLabel, hours, individualOwners, ownerTypeLabel, pepErrorNote, percent,
+  propertyTypeLabel,
 } from './reportPalette.js';
 
 // The renderer hyphenates by default, which breaks short labels mid-word ("Medi-um"). Words in this
@@ -92,6 +93,10 @@ export function ReportPdfDocument({ meta, overview, propertyTypes, owners, train
         {/* ── owners ── */}
         <Text style={s.h2} minPresenceAhead={80}>Owners by type</Text>
         <OwnerTable s={s} data={owners} n={n} />
+
+        {/* ── PEP checks ── */}
+        <Text style={s.h2} minPresenceAhead={80}>PEP checks</Text>
+        <PepTable s={s} data={owners} n={n} />
 
         {/* ── training ── */}
         <Text style={s.h2} minPresenceAhead={80}>Staff training</Text>
@@ -227,6 +232,26 @@ function OwnerTable({ s, data, n }) {
       <Text style={s.note}>
         Each owner is counted once, however many deals it is on; owners added with the owner picker are recognised as
         the same owner. Overseas residence follows the most recent deal an owner appears on.
+      </Text>
+    </View>
+  );
+}
+
+function PepTable({ s, data, n }) {
+  const individuals = individualOwners(data);
+  const { total, passed, failed, errors } = data.pepChecks;
+  if (individuals === 0 && total === 0 && errors === 0) {
+    return <Text style={s.empty}>No individual owners have been recorded on deals created in this window yet.</Text>;
+  }
+  const widths = ['25%', '25%', '25%', '25%'];
+  return (
+    <View style={s.table}>
+      <Row s={s} head widths={widths} cells={['Individual owners', 'PEP checks run', 'Passed', 'Failed']} />
+      <Row s={s} widths={widths} cells={[n(individuals), n(total), n(passed), n(failed)]} />
+      <Text style={s.note}>
+        Each person is counted once, but every check run on them counts, so checks can outnumber people. A failed check
+        that a reviewer has overridden counts as passed. People missing a name, date of birth or country of residence
+        are not checked until it is added.{errors > 0 ? ` ${pepErrorNote(errors)}` : ''}
       </Text>
     </View>
   );

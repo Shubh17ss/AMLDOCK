@@ -195,6 +195,29 @@ class DealNotificationEnqueuerTest {
                 .isEqualTo(DealNotificationEvent.DEAL_STATUS_CHANGED);
     }
 
+    @Test
+    void closingADealEnqueuesNothing() {
+        Deal d = deal();
+        d.setStatus(DealStatus.CLOSED);
+
+        enqueuer.enqueueStatusChanged(d, principal(), DealStatus.VERIFIED);
+
+        verify(preferences, never()).findRecipientCandidates(
+                anyLong(), anyLong(), anyString(), anyLong(), anyLong());
+        verify(notifications, never()).saveAll(any());
+    }
+
+    @Test
+    void undoingAClosureIsStillAnnounced() {
+        givenCandidates(candidate(BROKER, "broker@x.test", Role.AGENT, null));
+        Deal d = deal();
+        d.setStatus(DealStatus.VERIFIED);
+
+        enqueuer.enqueueStatusChanged(d, principal(), DealStatus.CLOSED);
+
+        assertThat(saved()).hasSize(1);
+    }
+
     /* ---------- the payload snapshot ---------- */
 
     @Test

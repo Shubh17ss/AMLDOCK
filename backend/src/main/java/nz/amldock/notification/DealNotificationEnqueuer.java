@@ -87,10 +87,14 @@ public class DealNotificationEnqueuer {
     }
 
     /**
+     * Closing a deal is deliberately silent, whatever the recipient's preferences say. Every other
+     * move is announced, undoing a closure included.
+     *
      * @param previous the status before the transition; a no-op transition enqueues nothing
      */
     public void enqueueStatusChanged(Deal deal, UserPrincipal actor, DealStatus previous) {
         if (previous == deal.getStatus()) return;
+        if (deal.getStatus() == DealStatus.CLOSED) return;
         enqueue(deal, actor, DealNotificationEvent.DEAL_STATUS_CHANGED, previous, deal.getStatus());
     }
 

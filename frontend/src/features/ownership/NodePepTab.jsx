@@ -9,6 +9,7 @@ import ReportProblemOutlinedIcon from '@mui/icons-material/ReportProblemOutlined
 import HourglassTopIcon from '@mui/icons-material/HourglassTop';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded';
 import { getPepEntity } from '../../api/pep.js';
 import { countryName } from '../../data/countries.js';
 import { StatusNoteDialog } from '../deal/DecisionDialogs.jsx';
@@ -147,8 +148,9 @@ export function NodePepFooter({ dealId, node, canAct, onClose }) {
   return (
     <Stack direction="row" spacing={1.5}>
       <Button fullWidth variant="outlined" onClick={onClose}>Close</Button>
-      <Button fullWidth variant="contained" disabled={!ready || busy} onClick={submit}>
-        {busy ? 'Checking…' : 'Run PEP check'}
+      <Button fullWidth variant="contained" disabled={!ready || busy} onClick={submit}
+        endIcon={busy ? null : <ReplayRoundedIcon />}>
+        {busy ? 'Checking…' : 'Run Again'}
       </Button>
     </Stack>
   );
