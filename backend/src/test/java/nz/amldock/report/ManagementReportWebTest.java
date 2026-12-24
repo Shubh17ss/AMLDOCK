@@ -84,7 +84,8 @@ class ManagementReportWebTest {
         when(reports.propertyTypes(any())).thenReturn(new PropertyTypeReportDto(List.of(rural), total));
         when(reports.owners(any())).thenReturn(new OwnerTypeReportDto(
                 List.of(new OwnerTypeReportDto.Row("TRUST", 2, 1)),
-                new OwnerTypeReportDto.Row(null, 2, 1)));
+                new OwnerTypeReportDto.Row(null, 2, 1),
+                new OwnerTypeReportDto.PepChecks(5, 3, 2, 1)));
         when(reports.training(any())).thenReturn(new TrainingReportDto(
                 new TrainingReportDto.Summary(1, 2, 1, 1, 1, 1, 1, 1, 60),
                 List.of(new TrainingReportDto.Person(5L, "Aaron Agent", "AGENT", "Ponsonby", 2, 1, 1, 1, 1, 60,
@@ -101,7 +102,11 @@ class ManagementReportWebTest {
                 .andExpect(jsonPath("$.rows[0].ownerType").value("TRUST"))
                 .andExpect(jsonPath("$.total.owners").value(2))
                 .andExpect(jsonPath("$.total.overseas").value(1))
-                .andExpect(jsonPath("$.total.reused").doesNotExist());
+                .andExpect(jsonPath("$.total.reused").doesNotExist())
+                .andExpect(jsonPath("$.pepChecks.total").value(5))
+                .andExpect(jsonPath("$.pepChecks.passed").value(3))
+                .andExpect(jsonPath("$.pepChecks.failed").value(2))
+                .andExpect(jsonPath("$.pepChecks.errors").value(1));
         mvc.perform(get(BASE + "/training"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.summary.minutesAttended").value(60))
@@ -113,7 +118,7 @@ class ManagementReportWebTest {
     @WithMockUser(roles = "AUDIT")
     void auditReads() throws Exception {
         when(reports.owners(any())).thenReturn(new OwnerTypeReportDto(List.of(),
-                new OwnerTypeReportDto.Row(null, 0, 0)));
+                new OwnerTypeReportDto.Row(null, 0, 0), new OwnerTypeReportDto.PepChecks(0, 0, 0, 0)));
         mvc.perform(get(BASE + "/owners").param("firmId", "7")).andExpect(status().isOk());
     }
 
@@ -121,7 +126,7 @@ class ManagementReportWebTest {
     @WithMockUser(roles = "FINANCE")
     void financeReads() throws Exception {
         when(reports.owners(any())).thenReturn(new OwnerTypeReportDto(List.of(),
-                new OwnerTypeReportDto.Row(null, 0, 0)));
+                new OwnerTypeReportDto.Row(null, 0, 0), new OwnerTypeReportDto.PepChecks(0, 0, 0, 0)));
         mvc.perform(get(BASE + "/owners")).andExpect(status().isOk());
     }
 

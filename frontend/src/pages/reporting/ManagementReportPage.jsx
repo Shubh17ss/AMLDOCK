@@ -27,6 +27,7 @@ import { ComparisonBarChart } from './management/ComparisonBarChart.jsx';
 import { BreakdownDonut } from './management/BreakdownDonut.jsx';
 import { PropertyTypeTable } from './management/PropertyTypeTable.jsx';
 import { OwnerTypeTable } from './management/OwnerTypeTable.jsx';
+import { PepChecksSection } from './management/PepChecksSection.jsx';
 import { TrainingSection } from './management/TrainingSection.jsx';
 
 const FIVE_MINUTES = 5 * 60 * 1000;
@@ -50,7 +51,7 @@ const slug = (s) => (s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(
  * Reporting › Management Reports: the firm's deals, owners and training over a window of days,
  * for the whole firm or one branch, with a PDF of exactly what is on screen.
  *
- * Four sections, four requests, fired together: each draws as soon as its own answer arrives, so
+ * Four requests, fired together: each section draws as soon as its own answer arrives, so
  * the top of the report is readable while the tables further down are still being counted.
  * Answers are kept for five minutes, so moving between windows and back, or downloading, does not
  * ask again.
@@ -261,7 +262,15 @@ export function ManagementReportPage() {
         </ReportSection>
 
         <ReportSection
-          id="report-training" index={6} query={trainingQ}
+          id="report-pep" index={6} query={ownersQ}
+          title="PEP checks"
+          description="Individual owners on deals created in the window, and the politically exposed person checks run on them."
+        >
+          {(d) => <PepChecksSection data={d} />}
+        </ReportSection>
+
+        <ReportSection
+          id="report-training" index={7} query={trainingQ}
           title="Staff training"
           description={branch
             ? `Courses and sessions run for ${branch.name}.`

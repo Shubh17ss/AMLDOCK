@@ -70,6 +70,11 @@ class ManagementReportDbTest {
     Long agent;
     String officerEmail;
     final UUID trustKey = UUID.randomUUID();
+    Long d1;
+    Long d2;
+    Long d3;
+    Long d5;
+    Long dx;
     Long d6;
     Long d8;
 
@@ -96,13 +101,13 @@ class ManagementReportDbTest {
 
         // ── deals ──
         // d1: new, low risk, inside the window.
-        Long d1 = deal(branchA, "RESIDENTIAL", "NEW", "LOW", "2025-08-01T10:00:00+12:00", null, null, null, null);
+        d1 = deal(branchA, "RESIDENTIAL", "NEW", "LOW", "2025-08-01T10:00:00+12:00", null, null, null, null);
         // d2: verified in the window, high risk, signed off and not yet assured.
-        Long d2 = deal(branchA, "RESIDENTIAL", "VERIFIED", "HIGH", "2025-09-01T10:00:00+12:00",
+        d2 = deal(branchA, "RESIDENTIAL", "VERIFIED", "HIGH", "2025-09-01T10:00:00+12:00",
                 "2025-09-10T10:00:00+12:00", null, null, null);
         assurance(d2, null);
         // d3: closed and sold in the window, assured.
-        Long d3 = deal(branchB, "RURAL", "CLOSED", "MEDIUM", "2025-10-01T10:00:00+13:00",
+        d3 = deal(branchB, "RURAL", "CLOSED", "MEDIUM", "2025-10-01T10:00:00+13:00",
                 "2025-10-05T10:00:00+13:00", "2025-10-20T10:00:00+13:00", true, new BigDecimal("1000000"));
         assurance(d3, "ASSURED");
         // d4: a development closed and sold in the window; its price is its units', and it is unrated.
@@ -112,7 +117,7 @@ class ManagementReportDbTest {
         jdbc.update("INSERT INTO deal_sale_unit (deal_id, unit_name, sale_price, sort_order) VALUES"
                 + " (:d, 'Unit 1', 300000, 0), (:d, 'Unit 2', 200000, 1)", Map.of("d", d4));
         // d5: 23:30 on 30 June 2025 in Auckland - the previous AML year, though 1 July is not far off.
-        Long d5 = deal(branchA, "RESIDENTIAL", "REVIEW", "LOW", "2025-06-30T23:30:00+12:00", null, null, null, null);
+        d5 = deal(branchA, "RESIDENTIAL", "REVIEW", "LOW", "2025-06-30T23:30:00+12:00", null, null, null, null);
         // d6: 23:30 on the window's last day, and no property type.
         d6 = deal(branchA, null, "ON_HOLD", null, "2026-06-30T23:30:00+12:00", null, null, null, null);
         // d7: created long before the window but verified inside it.
@@ -130,7 +135,7 @@ class ManagementReportDbTest {
         valuation(d3, "900000", "1100000", null);     // 1.0M
         valuation(d4, null, null, "400000");          // 400k
         // The other firm's deal sits inside the window and must not be counted.
-        Long dx = deal(otherBranch, "RESIDENTIAL", "NEW", "HIGH", "2025-08-01T10:00:00+12:00", null, null, null, null,
+        dx = deal(otherBranch, "RESIDENTIAL", "NEW", "HIGH", "2025-08-01T10:00:00+12:00", null, null, null, null,
                 otherAgent);
 
         // ── owners ──
@@ -329,6 +334,29 @@ class ManagementReportDbTest {
         assertThat(byKey(latest.rows(), OwnerTypeReportDto.Row::ownerType).get("TRUST"))
                 .isEqualTo(new OwnerTypeReportDto.Row("TRUST", 1, 1));
         assertThat(latest.total()).isEqualTo(new OwnerTypeReportDto.Row(null, 4, 1));
+    }
+
+    @Test
+    void pepChecksCountEveryRunThatGaveAResultOnTheWindowsDeals() {
+        assertThat(reports.owners(window(null, null)).pepChecks())
+                .isEqualTo(new OwnerTypeReportDto.PepChecks(0, 0, 0, 0));
+
+        pepCheck(d1, "Ann", "FAILED");
+        pepCheck(d1, "Ann", "PASSED");             // screened again: both runs count
+        pepCheck(d2, "Ann", "OVERRIDDEN");         // cleared by a reviewer: passed
+        pepCheck(d2, "Ann", "ERROR");              // no result, so outside the total
+        pepCheck(d2, "Ann", "PENDING");
+        pepCheck(d2, "Ann", "IN_PROGRESS");
+        pepCheck(d2, "Ann", "SUPERSEDED");
+        pepCheck(d3, "Bob", "FAILED");
+        pepCheck(d5, "Bob", "PASSED");             // a deal from before the window
+        pepCheck(dx, "Foreign Trust", "FAILED");   // the other firm's
+
+        assertThat(reports.owners(window(null, null)).pepChecks())
+                .isEqualTo(new OwnerTypeReportDto.PepChecks(4, 2, 2, 1));
+        // Takapuna has only Bob's deal.
+        assertThat(reports.owners(new ReportParams(null, branchB, FROM, TO, TZ)).pepChecks())
+                .isEqualTo(new OwnerTypeReportDto.PepChecks(1, 0, 1, 0));
     }
 
     @Test
@@ -549,6 +577,19 @@ class ManagementReportDbTest {
         p.put("j", jurisdiction);
         jdbc.update("INSERT INTO ownership_node (ownership_structure_id, node_type, display_name, identity_key,"
                 + " verification_status, jurisdiction_country) VALUES (:s, :t, :n, :k, :v, :j)", p);
+    }
+
+    /** One screening run on the deal's owner of that name. */
+    private void pepCheck(Long dealId, String owner, String status) {
+        int rows = jdbc.update("INSERT INTO pep_check (deal_id, ownership_node_id, query_name, query_dob, query_country,"
+                + " status, trigger_type, next_attempt_at, claimed_at, created_at)"
+                + " SELECT s.deal_id, n.id, n.display_name, DATE '1980-01-01', 'NZ', :st, 'AUTO',"
+                // Never due and never stale, so a dispatcher running beside the test leaves them be.
+                + "        now() + interval '1 day', now() + interval '1 day', now()"
+                + "   FROM ownership_node n JOIN ownership_structure s ON s.id = n.ownership_structure_id"
+                + "  WHERE s.deal_id = :d AND n.display_name = :o",
+                Map.of("d", dealId, "o", owner, "st", status));
+        assertThat(rows).isEqualTo(1);
     }
 
     private Long course(Long firmId, Long branchId, String dueDate) {

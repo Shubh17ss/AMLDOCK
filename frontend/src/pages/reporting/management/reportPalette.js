@@ -48,6 +48,14 @@ export const propertyTypeLabel = (k) => (k === 'NOT_SET' ? 'Not set' : PROPERTY_
 
 export const ownerTypeLabel = (k) => nodeTypeLabel(k);
 
+/** How many of the owners answer's owners are people: the only ones screened for PEP. */
+export const individualOwners = (owners) => owners.rows.find((r) => r.ownerType === 'INDIVIDUAL')?.owners ?? 0;
+
+/** Shared by the page and the PDF. Checks that errored are outside the total, so they are named. */
+export const pepErrorNote = (errors) => (errors === 1
+  ? '1 more check could not be completed and is not included.'
+  : `${errors.toLocaleString('en-NZ')} more checks could not be completed and are not included.`);
+
 /** "40%" or "12.5%"; the server already rounds to one decimal. */
 export const percent = (n) => `${Number.isInteger(n) ? n : n.toFixed(1)}%`;
 

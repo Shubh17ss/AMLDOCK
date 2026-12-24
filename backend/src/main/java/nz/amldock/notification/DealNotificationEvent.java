@@ -17,9 +17,9 @@ public enum DealNotificationEvent {
 
     /**
      * A deal moved between {@link nz.amldock.deal.DealStatus} values — submitted, put on hold,
-     * verified, closed, reverted, or overridden. One event rather than six: the from/to pair is in
+     * verified, reverted, or overridden. One event rather than one per move: the from/to pair is in
      * the payload, and a subscriber who wants to hear about verification almost always wants to
-     * hear about a hold too.
+     * hear about a hold too. Closing a deal is the one move that is never emailed.
      */
     DEAL_STATUS_CHANGED("deal-status-changed", "Deal status change");
 
