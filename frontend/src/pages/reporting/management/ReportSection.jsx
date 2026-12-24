@@ -124,6 +124,31 @@ export function errorText(error) {
   return 'This part of the report did not load. Check your connection, then refresh the page.';
 }
 
+/**
+ * A section's headline figures, side by side under a rule each. `alert` turns one red.
+ * figures: [{ label, value, alert }], with value already formatted.
+ */
+export function FigureRow({ figures, sx }) {
+  return (
+    <Box sx={{
+      display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' },
+      gap: { xs: 2, md: 3 }, ...sx,
+    }}>
+      {figures.map((f) => (
+        <Box key={f.label} sx={{ borderTop: `2px solid ${f.alert ? tokens.rejected : tokens.ink}`, pt: 1.25 }}>
+          <Typography sx={{
+            fontFamily: fonts.display, fontWeight: 500, fontSize: '1.6rem', letterSpacing: '-0.03em',
+            lineHeight: 1.15, color: f.alert ? tokens.rejected : tokens.ink, fontVariantNumeric: 'tabular-nums',
+          }}>
+            {f.value}
+          </Typography>
+          <Typography variant="caption" sx={{ color: tokens.muted }}>{f.label}</Typography>
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
 /** A muted footnote under a table: how a figure is counted, where it could be misread. */
 export function Footnote({ children }) {
   return (

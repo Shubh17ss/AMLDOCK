@@ -13,8 +13,11 @@ import java.util.List;
  *
  * <p>An owner's type and overseas status are those of its most recent appearance anywhere in the
  * firm: what the owner is now, whatever window is chosen.
+ *
+ * <p>The PEP checks run on those deals' owners come in the same answer, so the individuals and the
+ * checks beside them are always counted over the same deals.
  */
-public record OwnerTypeReportDto(List<Row> rows, Row total) {
+public record OwnerTypeReportDto(List<Row> rows, Row total, PepChecks pepChecks) {
 
     /**
      * @param ownerType NodeType name, or null on the totals row
@@ -22,5 +25,18 @@ public record OwnerTypeReportDto(List<Row> rows, Row total) {
      * @param overseas  of those, overseas residents as at their latest appearance
      */
     public record Row(String ownerType, long owners, long overseas) {
+    }
+
+    /**
+     * PEP screening runs on the owners of those deals, whenever they ran. Runs, not people: someone
+     * screened again, or on two deals, counts each time. Runs still queued, or superseded before
+     * they started, answered nothing and are left out.
+     *
+     * @param total  runs that gave a result: passed plus failed
+     * @param passed runs with no match, and failed ones a reviewer has since overridden
+     * @param failed runs that matched and still stand
+     * @param errors runs that could not complete; not part of the total
+     */
+    public record PepChecks(long total, long passed, long failed, long errors) {
     }
 }

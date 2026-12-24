@@ -1,8 +1,8 @@
-import { Box, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material';
-import { fonts, tokens } from '../../../theme/theme.js';
+import { Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material';
+import { tokens } from '../../../theme/theme.js';
 import { roleLabel } from '../../../auth/roles.js';
 import { formatDate } from '../../../utils/formatters.js';
-import { ledgerSx, Footnote } from './ReportSection.jsx';
+import { FigureRow, ledgerSx, Footnote } from './ReportSection.jsx';
 import { hours } from './reportPalette.js';
 
 /**
@@ -29,22 +29,7 @@ export function TrainingSection({ data }) {
 
   return (
     <>
-      <Box sx={{
-        display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' },
-        gap: { xs: 2, md: 3 }, mb: 3,
-      }}>
-        {figures.map((f) => (
-          <Box key={f.label} sx={{ borderTop: `2px solid ${f.alert ? tokens.rejected : tokens.ink}`, pt: 1.25 }}>
-            <Typography sx={{
-              fontFamily: fonts.display, fontWeight: 500, fontSize: '1.6rem', letterSpacing: '-0.03em',
-              lineHeight: 1.15, color: f.alert ? tokens.rejected : tokens.ink, fontVariantNumeric: 'tabular-nums',
-            }}>
-              {f.value}
-            </Typography>
-            <Typography variant="caption" sx={{ color: tokens.muted }}>{f.label}</Typography>
-          </Box>
-        ))}
-      </Box>
+      <FigureRow figures={figures} sx={{ mb: 3 }} />
 
       <TableContainer sx={{ overflowX: 'auto' }}>
         <Table size="small" sx={ledgerSx} aria-label="Training by person">

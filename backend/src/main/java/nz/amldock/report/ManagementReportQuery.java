@@ -255,7 +255,30 @@ class ManagementReportQuery {
         }
         rows.addAll(new TreeMap<>(byType).values());
         return new OwnerTypeReportDto(rows,
-                total[0] != null ? total[0] : new OwnerTypeReportDto.Row(null, 0, 0));
+                total[0] != null ? total[0] : new OwnerTypeReportDto.Row(null, 0, 0),
+                pepChecks(scoped.toString(), params));
+    }
+
+    /**
+     * PEP runs on the owners of the scoped deals. Reached through the owners rather than by
+     * pep_check.deal_id, which has no index: idx_pep_check_node_created leads with the owner.
+     *
+     * @param scoped the deal ids in scope, as SQL over {@code params}
+     */
+    private OwnerTypeReportDto.PepChecks pepChecks(String scoped, MapSqlParameterSource params) {
+        String sql = "SELECT count(*) FILTER (WHERE c.status IN ('PASSED', 'OVERRIDDEN')) AS passed,"
+                + "        count(*) FILTER (WHERE c.status = 'FAILED') AS failed,"
+                + "        count(*) FILTER (WHERE c.status = 'ERROR') AS errors"
+                + "   FROM ownership_structure s"
+                + "   JOIN ownership_node n ON n.ownership_structure_id = s.id"
+                + "   JOIN pep_check c ON c.ownership_node_id = n.id"
+                + "  WHERE n.real_estate_firm_id = :firm"
+                + "    AND s.deal_id IN (" + scoped + ")";
+        return jdbc.queryForObject(sql, params, (rs, i) -> {
+            long passed = rs.getLong("passed");
+            long failed = rs.getLong("failed");
+            return new OwnerTypeReportDto.PepChecks(passed + failed, passed, failed, rs.getLong("errors"));
+        });
     }
 
     // ── Staff training ──────────────────────────────────────────────────────

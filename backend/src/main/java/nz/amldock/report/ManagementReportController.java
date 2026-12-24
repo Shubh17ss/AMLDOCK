@@ -39,7 +39,10 @@ public class ManagementReportController {
         return reports.propertyTypes(params);
     }
 
-    /** Owners on the window's deals by owner type, each counted once, and how many live overseas. */
+    /**
+     * Owners on the window's deals by owner type, each counted once, and how many live overseas;
+     * and the PEP checks run on them, passed and failed.
+     */
     @GetMapping("/owners")
     public OwnerTypeReportDto owners(@ModelAttribute ReportParams params) {
         return reports.owners(params);
