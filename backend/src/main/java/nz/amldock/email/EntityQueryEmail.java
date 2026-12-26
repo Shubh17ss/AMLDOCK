@@ -44,7 +44,7 @@ public class EntityQueryEmail {
                         + "<br><strong>Raised by:</strong> " + EmailLayout.escape(raisedBy))
                 + EmailLayout.paragraph(EmailLayout.escape(message).replace("\n", "<br>"))
                 + EmailLayout.button(queriesUrl, "Open Queries");
-        String html = EmailLayout.page(EmailLayout.logoUrl(appBaseUrl), "New change request", body);
+        String html = EmailLayout.page("New change request", body);
 
         return EmailMessage.of(recipientEmail, subject, html, text);
     }

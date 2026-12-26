@@ -20,7 +20,7 @@ class ContactServiceTest {
 
     private final EmailService email = mock(EmailService.class);
     private final ContactService service = new ContactService(email,
-            new ContactEnquiryEmail("enquiry@amldock.com", "contact@amldock.com", "https://app.test/"));
+            new ContactEnquiryEmail("enquiry@amldock.com", "contact@amldock.com"));
 
     private static ContactRequest request(String name, String agency, String message) {
         return new ContactRequest(name, " jo@agency.co.nz ", agency, "Harbour Homes", message, null);

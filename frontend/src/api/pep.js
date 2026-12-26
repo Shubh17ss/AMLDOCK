@@ -4,11 +4,15 @@ import { apiClient } from './client.js';
  * PEP screening of one owner (OpenSanctions). The server runs every screen in the background; the
  * client only reads the result, asks for a run, or clears a failed one.
  *
+ * `versionNo` asks for the one result that verified version of the deal kept.
+ *
  * @returns {Promise<{ enabled: boolean, individual: boolean, missingFields: string[],
- *   latest: object|null, history: object[] }>}
+ *   latest: object|null, history: object[], resultRemoved: boolean }>} `resultRemoved`: an
+ *   older version whose result was deleted with the owner; not the same as never screened.
  */
-export async function getPep(dealId, nodeId) {
-  const { data } = await apiClient.get(`/deals/${dealId}/ownership/nodes/${nodeId}/pep`);
+export async function getPep(dealId, nodeId, versionNo = null) {
+  const { data } = await apiClient.get(`/deals/${dealId}/ownership/nodes/${nodeId}/pep`,
+    versionNo == null ? undefined : { params: { version: versionNo } });
   return data;
 }
 

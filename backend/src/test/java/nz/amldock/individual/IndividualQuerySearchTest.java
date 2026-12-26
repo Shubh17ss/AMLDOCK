@@ -50,6 +50,14 @@ class IndividualQuerySearchTest {
     }
 
     @Test
+    void leavingOutADealDoesNotJoinTheDeal() {
+        query.page(FIRM, new IndividualQuery.Filter(null, null, false, null, null, null, null, false, 5L), 25, 0);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sql.capture(), any(SqlParameterSource.class), eq(Long.class));
+        assertThat(sql.getValue()).contains("n.identity_key NOT IN", "xs.deal_id = :excludeDeal").doesNotContain("JOIN deal");
+    }
+
+    @Test
     void aCommonNameIsTestedOnTheOwnerRowWithoutJoiningTheDeal() {
         when(probe.fewerThan(anyString(), anyString(), anyLong())).thenReturn(false);
         assertThat(countSql(FIRM, "Smith"))
@@ -86,6 +94,69 @@ class IndividualQuerySearchTest {
     void shortTextIsNoSearchSoNoProbe() {
         assertThat(countSql(FIRM, "ab")).doesNotContain("ILIKE", "JOIN deal");
         verify(probe, never()).fewerThan(anyString(), anyString(), anyLong());
+    }
+
+    @Test
+    void pastVersionsAreScopedOnTheLiveDealAndLeaveOutOwnersStillOnIt() {
+        when(probe.fewerThan(anyString(), anyString(), anyLong())).thenReturn(true);
+        assertThat(versionCountSql(BRANCH, "Smith Ltd")).contains(
+                "FROM deal_version_node vn", "d.firm_branch_id = :scopeBranch",
+                "vn.id IN (SELECT nn.id FROM deal_version_node nn WHERE nn.display_name ILIKE",
+                "NOT EXISTS (SELECT 1 FROM ownership_node n", "vn.node_type = 'INDIVIDUAL'");
+    }
+
+    @Test
+    void anAgentsPastVersionsAreTheirOwnDealsOnly() {
+        assertThat(versionCountSql(AGENT, "Smith")).contains(":scopeCreator", "vn.display_name ILIKE");
+        verify(probe, never()).fewerThan(anyString(), anyString(), anyLong());
+    }
+
+    @Test
+    void pastVersionsAreNeverListedWithoutASearch() {
+        assertThat(query.versionPage(FIRM, new IndividualQuery.Filter(null, null, false, "ab", null, null), 25, 0).total())
+                .isZero();
+        verify(jdbc, never()).queryForObject(anyString(), any(SqlParameterSource.class), eq(Long.class));
+    }
+
+    @Test
+    void exceptionsReadTheLiveOwnersAndEveryVersionInOneScopedStatement() {
+        query.registerPage(BRANCH, new IndividualQuery.Filter(null, null, true, null, null,
+                "VERIFIED_WITH_EXCEPTION"), 25, 0);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sql.capture(), any(SqlParameterSource.class), eq(Long.class));
+        String[] halves = sql.getValue().split("UNION ALL");
+        assertThat(halves).hasSize(2);
+        assertThat(halves[0]).contains("FROM ownership_node n", "d.firm_branch_id = :scopeBranch",
+                "n.verification_status = 'VERIFIED_WITH_EXCEPTION'");
+        assertThat(halves[1]).contains("FROM deal_version_node vn", "d.firm_branch_id = :scopeBranch",
+                "vn.verification_status = 'VERIFIED_WITH_EXCEPTION'");
+    }
+
+    @Test
+    void pepsStartFromTheFirmsOwnFlaggedResultsInBothHalves() {
+        assertThat(pepHalves(FIRM)[0]).contains("FROM pep_check f", "f.real_estate_firm_id = :ownerFirm");
+        assertThat(pepHalves(FIRM)[1]).contains("FROM deal_version_pep_check pc", "pc.real_estate_firm_id = :ownerFirm")
+                .doesNotContain("JOIN deal d");
+        // Narrower than a firm still has to ask the deal.
+        assertThat(pepHalves(BRANCH)[1]).contains("d.firm_branch_id = :scopeBranch", "pc.real_estate_firm_id =");
+        assertThat(pepHalves(AGENT)[1]).contains(":scopeCreator");
+    }
+
+    private String[] pepHalves(DealScope scope) {
+        org.mockito.Mockito.clearInvocations(jdbc);
+        query.registerPage(scope, new IndividualQuery.Filter(null, null, false, null, null, null, null, true), 25, 0);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sql.capture(), any(SqlParameterSource.class), eq(Long.class));
+        String[] halves = sql.getValue().split("UNION ALL");
+        assertThat(halves).hasSize(2);
+        return halves;
+    }
+
+    private String versionCountSql(DealScope scope, String q) {
+        query.versionPage(scope, new IndividualQuery.Filter(null, null, false, q, null, null), 25, 0);
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sql.capture(), any(SqlParameterSource.class), eq(Long.class));
+        return sql.getValue();
     }
 
     private String countSql(DealScope scope, String q) {

@@ -1,16 +1,12 @@
 package nz.amldock.email;
 
 /**
- * The one look AMLDOCK's account emails share: the logo, a blue heading, ink body text, all
- * centred on a white card.
+ * The one look AMLDOCK's account emails share: a blue heading and ink body text, centred on a white
+ * card. No images.
  *
  * <p>Built from tables with inline styles because that is what email clients render — Outlook
  * ignores most of CSS and Gmail drops {@code <style>} blocks. Colours are the app's own: the blue
  * is {@code --cl-blue} and the ink {@code --cl-ink} in frontend/src/styles/theme-vars.css.
- *
- * <p>The logo is linked rather than embedded: Gmail strips {@code data:} images, and inline
- * attachments would need raw MIME through every sender. It is served by the web app at
- * {@link #LOGO_PATH}; its alt text keeps the name visible where images are blocked.
  *
  * <p>Callers pass HTML they have already escaped — see {@link #escape}.
  */
@@ -22,19 +18,23 @@ public final class EmailLayout {
     private static final String CODE_BG = "#EEF3FD";
     private static final String FONT = "-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
 
-    /** Where the web app serves the logo (frontend/public/email). */
-    public static final String LOGO_PATH = "/email/amldock-logo.png";
+    /** Where the web app serves the logo (frontend/public/email), for emails already sent. */
+    private static final String LOGO_PATH = "/email/amldock-logo.png";
 
     private EmailLayout() {}
 
-    /** The logo's absolute URL for a given app base URL, trailing slash or not. */
+    /**
+     * The logo's absolute URL. No email shows it any more. The bulk senders still supply it because
+     * SES keeps its own copy of their templates, replaced at boot, and drops a message whose
+     * template names a value it was not given. Remove once a release without it has been deployed.
+     */
     public static String logoUrl(String appBaseUrl) {
         String base = appBaseUrl.endsWith("/") ? appBaseUrl.substring(0, appBaseUrl.length() - 1) : appBaseUrl;
         return base + LOGO_PATH;
     }
 
-    /** A whole email: the logo, the heading and the body, centred on a card. */
-    public static String page(String logoUrl, String heading, String bodyHtml) {
+    /** A whole email: the heading and the body, centred on a card. */
+    public static String page(String heading, String bodyHtml) {
         return """
                 <!doctype html>
                 <html><body style="margin:0; padding:0; background:%s;">
@@ -42,11 +42,7 @@ public final class EmailLayout {
                   <tr><td align="center" style="padding:32px 16px;">
                     <table role="presentation" width="520" cellpadding="0" cellspacing="0"
                            style="max-width:520px; width:100%%; background:#ffffff; border-radius:14px;">
-                      <tr><td align="center" style="padding:32px 32px 8px 32px;">
-                        <img src="%s" width="160" alt="AMLDOCK"
-                             style="display:block; width:160px; height:auto; border:0; margin:0 auto;">
-                      </td></tr>
-                      <tr><td align="center" style="padding:16px 32px 32px 32px; font-family:%s; color:%s; font-size:15px; line-height:1.55; text-align:center;">
+                      <tr><td align="center" style="padding:32px; font-family:%s; color:%s; font-size:15px; line-height:1.55; text-align:center;">
                         <h1 style="margin:0 0 16px 0; font-size:22px; font-weight:700; color:%s;">%s</h1>
                         %s
                         <p style="margin:28px 0 0 0; font-size:12px; color:%s; opacity:0.6;">&mdash; AMLDOCK</p>
@@ -55,7 +51,7 @@ public final class EmailLayout {
                   </td></tr>
                 </table>
                 </body></html>
-                """.formatted(PAGE_BG, PAGE_BG, escape(logoUrl), FONT, INK, BLUE, heading, bodyHtml, INK);
+                """.formatted(PAGE_BG, PAGE_BG, FONT, INK, BLUE, heading, bodyHtml, INK);
     }
 
     /** A paragraph of body text. */

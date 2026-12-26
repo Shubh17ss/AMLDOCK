@@ -17,6 +17,7 @@ import nz.amldock.ownership.OwnershipNode;
 import nz.amldock.ownership.OwnershipNodeRepository;
 import nz.amldock.ownership.OwnershipStructure;
 import nz.amldock.ownership.OwnershipStructureRepository;
+import nz.amldock.pep.PepCheckRepository;
 import nz.amldock.property.PropertyRepository;
 import nz.amldock.user.UserPrincipal;
 import org.springframework.stereotype.Service;
@@ -48,6 +49,7 @@ public class DealVersionService {
     private final DealVersionEdgeRepository versionEdges;
     private final DealVersionDocumentRepository versionDocuments;
     private final DealVersionPersonRepository versionPeople;
+    private final DealVersionPepCheckRepository versionPepChecks;
 
     private final PropertyRepository properties;
     private final ClientRepository clients;
@@ -57,6 +59,7 @@ public class DealVersionService {
     private final DocumentRepository documents;
     private final DealBeneficialOwnerRepository dealOwners;
     private final BeneficialOwnerRepository owners;
+    private final PepCheckRepository pepChecks;
 
     public DealVersionService(DealVersionRepository versions,
                               DealVersionPropertyRepository versionProperties,
@@ -65,6 +68,7 @@ public class DealVersionService {
                               DealVersionEdgeRepository versionEdges,
                               DealVersionDocumentRepository versionDocuments,
                               DealVersionPersonRepository versionPeople,
+                              DealVersionPepCheckRepository versionPepChecks,
                               PropertyRepository properties,
                               ClientRepository clients,
                               OwnershipStructureRepository structures,
@@ -72,7 +76,8 @@ public class DealVersionService {
                               OwnershipEdgeRepository edges,
                               DocumentRepository documents,
                               DealBeneficialOwnerRepository dealOwners,
-                              BeneficialOwnerRepository owners) {
+                              BeneficialOwnerRepository owners,
+                              PepCheckRepository pepChecks) {
         this.versions = versions;
         this.versionProperties = versionProperties;
         this.versionClients = versionClients;
@@ -80,6 +85,7 @@ public class DealVersionService {
         this.versionEdges = versionEdges;
         this.versionDocuments = versionDocuments;
         this.versionPeople = versionPeople;
+        this.versionPepChecks = versionPepChecks;
         this.properties = properties;
         this.clients = clients;
         this.structures = structures;
@@ -88,6 +94,7 @@ public class DealVersionService {
         this.documents = documents;
         this.dealOwners = dealOwners;
         this.owners = owners;
+        this.pepChecks = pepChecks;
     }
 
     /**
@@ -190,6 +197,9 @@ public class DealVersionService {
         if (nodeIds.isEmpty()) return;
         List<OwnershipEdge> edgeList = edges.findAllByParentNodeIdIn(nodeIds);
         versionEdges.saveAll(edgeList.stream().map(e -> DealVersionEdge.copyOf(e, vid)).toList());
+        // Each owner's latest PEP result: the one the reviewer had in front of them.
+        versionPepChecks.saveAll(pepChecks.findLatestForVersion(nodeIds).stream()
+                .map(c -> DealVersionPepCheck.copyOf(c, vid)).toList());
     }
 
     /**

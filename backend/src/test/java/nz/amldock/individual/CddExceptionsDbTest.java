@@ -1,0 +1,331 @@
+package nz.amldock.individual;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import nz.amldock.client.dto.ClientInput;
+import nz.amldock.common.web.PageRequests;
+import nz.amldock.deal.Deal;
+import nz.amldock.deal.DealRepository;
+import nz.amldock.deal.DealService;
+import nz.amldock.deal.DealStatus;
+import nz.amldock.deal.TransactionType;
+import nz.amldock.deal.dto.CreateDealRequest;
+import nz.amldock.deal.version.DealVersionService;
+import nz.amldock.document.storage.FileStorageService;
+import nz.amldock.email.EmailService;
+import nz.amldock.firm.FirmPublicIds;
+import nz.amldock.ownership.NodeType;
+import nz.amldock.ownership.NodeVerificationStatus;
+import nz.amldock.ownership.OwnershipService;
+import nz.amldock.ownership.dto.CreateNodeRequest;
+import nz.amldock.ownership.dto.NodeDto;
+import nz.amldock.ownership.dto.UpdateNodeRequest;
+import nz.amldock.ownership.dto.VerifyNodeRequest;
+import nz.amldock.property.dto.PropertyInput;
+import nz.amldock.user.Role;
+import nz.amldock.user.UserPrincipal;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.context.ActiveProfiles;
+
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * The CDD Exceptions register against the real schema. An exception has to stay on record whatever
+ * becomes of the owner, so one the live deal no longer shows is listed from the newest verified
+ * version that holds it.
+ */
+@SpringBootTest(properties = "JWT_SECRET=test-only-secret-test-only-secret-0123456789")
+@ActiveProfiles("dev")
+class CddExceptionsDbTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
+
+    @Autowired DealService deals;
+    @Autowired DealRepository dealRows;
+    @Autowired DealVersionService versions;
+    @Autowired OwnershipService ownership;
+    @Autowired IndividualService individuals;
+    @Autowired NamedParameterJdbcTemplate jdbc;
+    @MockBean FileStorageService storage;
+    @MockBean EmailService email;
+
+    final List<Long> firms = new java.util.ArrayList<>();
+    Long firm;
+    Long branch;
+    Long deal;
+    NodeDto tom;
+
+    @BeforeEach
+    void setUp() {
+        firm = newFirm();
+        branch = newBranch(firm);
+        signInOfficer(firm);
+        deal = newDeal();
+        tom = ownership.createNode(deal, null, node(NodeType.INDIVIDUAL, "Tom Marsh", Map.of()));
+    }
+
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+        for (Long f : firms) {
+            Map<String, Object> p = Map.of("f", f);
+            String dealsOfFirm = "SELECT d.id FROM deal d JOIN firm_branch b ON b.id = d.firm_branch_id"
+                    + " WHERE b.real_estate_firm_id = :f";
+            jdbc.update("UPDATE ownership_node SET trust_deed_document_id = NULL WHERE real_estate_firm_id = :f", p);
+            jdbc.update("DELETE FROM document WHERE deal_id IN (" + dealsOfFirm + ")", p);
+            jdbc.update("DELETE FROM ownership_edge WHERE parent_node_id IN"
+                    + " (SELECT id FROM ownership_node WHERE real_estate_firm_id = :f)", p);
+            jdbc.update("DELETE FROM ownership_node WHERE real_estate_firm_id = :f", p);
+            jdbc.update("DELETE FROM ownership_structure WHERE deal_id IN (" + dealsOfFirm + ")", p);
+            List<Long> props = jdbc.queryForList("SELECT property_id FROM deal WHERE id IN (" + dealsOfFirm + ")", p, Long.class);
+            List<Long> clients = jdbc.queryForList("SELECT client_id FROM deal WHERE id IN (" + dealsOfFirm + ")", p, Long.class);
+            jdbc.update("DELETE FROM deal WHERE id IN (" + dealsOfFirm + ")", p);
+            if (!props.isEmpty()) jdbc.update("DELETE FROM property WHERE id IN (:ids)", Map.of("ids", props));
+            if (!clients.isEmpty()) jdbc.update("DELETE FROM client WHERE id IN (:ids)", Map.of("ids", clients));
+            jdbc.update("DELETE FROM beneficial_owner WHERE real_estate_firm_id = :f", p);
+            jdbc.update("DELETE FROM firm_membership WHERE real_estate_firm_id = :f", p);
+            jdbc.update("DELETE FROM app_user WHERE real_estate_firm_id = :f", p);
+            jdbc.update("DELETE FROM firm_branch WHERE real_estate_firm_id = :f", p);
+            jdbc.update("DELETE FROM real_estate_firm WHERE id = :f", p);
+        }
+    }
+
+    @Test
+    void aCurrentExceptionIsOneRowOnTheLiveDeal() {
+        exception(tom, "Passport expired");
+        verifyAndReopen();
+
+        assertThat(register(null)).singleElement().satisfies(r -> {
+            assertThat(r.nodeId()).isEqualTo(tom.id());
+            assertThat(r.versionNo()).isNull();
+            assertThat(r.verificationNotes()).isEqualTo("Passport expired");
+        });
+    }
+
+    @Test
+    void anExceptionOnARemovedOwnerStaysListedFromItsVersion() {
+        exception(tom, "Passport expired");
+        verifyAndReopen();
+        ownership.deleteNode(deal, tom.id(), true);
+
+        assertThat(register(null)).singleElement().satisfies(r -> {
+            assertThat(r.displayName()).isEqualTo("Tom Marsh");
+            assertThat(r.versionNo()).isEqualTo(1);
+            assertThat(r.verificationNotes()).isEqualTo("Passport expired");
+            assertThat(r.verifiedAt()).isNotNull();
+            assertThat(r.dealId()).isEqualTo(dealRows.findById(deal).orElseThrow().getPublicId());
+        });
+    }
+
+    @Test
+    void anExceptionLaterVerifiedOutrightStaysListed() {
+        exception(tom, "Passport expired");
+        verifyAndReopen();
+        ownership.verifyNode(deal, tom.id(), new VerifyNodeRequest(NodeVerificationStatus.VERIFIED, null));
+        verifyAndReopen();
+
+        // Version 2 holds a plain verification, so version 1 is the newest with the exception.
+        assertThat(register(null)).singleElement().satisfies(r -> {
+            assertThat(r.versionNo()).isEqualTo(1);
+            assertThat(r.verificationStatus()).isEqualTo(NodeVerificationStatus.VERIFIED_WITH_EXCEPTION);
+        });
+    }
+
+    @Test
+    void anExceptionClearedByAnEditStaysListedUnderTheNameItWasGrantedTo() {
+        exception(tom, "Passport expired");
+        verifyAndReopen();
+        ownership.updateNode(deal, tom.id(), JSON.convertValue(Map.of("displayName", "Thomas Marsh",
+                "person", Map.of("fullName", "Thomas Marsh")), UpdateNodeRequest.class));
+
+        assertThat(register("Tom Marsh")).singleElement()
+                .satisfies(r -> assertThat(r.versionNo()).isEqualTo(1));
+    }
+
+    @Test
+    void theNewestVersionWithTheExceptionIsTheOneShown() {
+        exception(tom, "Passport expired");
+        verifyAndReopen();
+        exception(tom, "Address unproven");
+        verifyAndReopen();
+        ownership.deleteNode(deal, tom.id(), true);
+
+        assertThat(register(null)).singleElement().satisfies(r -> {
+            assertThat(r.versionNo()).isEqualTo(2);
+            assertThat(r.verificationNotes()).isEqualTo("Address unproven");
+        });
+    }
+
+    @Test
+    void anOwnerNeverGrantedOneIsNotListed() {
+        ownership.verifyNode(deal, tom.id(), new VerifyNodeRequest(NodeVerificationStatus.VERIFIED, null));
+        verifyAndReopen();
+        ownership.deleteNode(deal, tom.id(), true);
+
+        assertThat(register(null)).isEmpty();
+    }
+
+    @Test
+    void liveAndPastExceptionsAreSearchedPagedAndExportedAsOneList() throws IOException {
+        NodeDto trust = ownership.createNode(deal, null, node(NodeType.TRUST, "Marsh Family Trust", Map.of()));
+        NodeDto jane = ownership.createNode(deal, null, node(NodeType.INDIVIDUAL, "Jane Whitcombe", Map.of()));
+        exception(tom, "a");
+        exception(trust, "b");
+        exception(jane, "c");
+        verifyAndReopen();
+        ownership.deleteNode(deal, trust.id(), true);
+
+        // Newest owner first, the removed trust in its place among the live ones.
+        assertThat(register(null)).extracting(IndividualRowDto::displayName)
+                .containsExactly("Jane Whitcombe", "Marsh Family Trust", "Tom Marsh");
+        assertThat(register("marsh")).extracting(IndividualRowDto::displayName)
+                .containsExactly("Marsh Family Trust", "Tom Marsh");
+        var second = individuals.list(filter(null), PageRequests.of(1, 1));
+        assertThat(second.totalElements()).isEqualTo(3);
+        assertThat(second.items()).extracting(IndividualRowDto::displayName).containsExactly("Marsh Family Trust");
+
+        StringBuilder csv = new StringBuilder();
+        assertThat(individuals.export(filter(null), csv)).isEqualTo(3);
+        List<String> lines = csv.toString().lines().toList();
+        assertThat(lines.get(0)).isEqualTo("Name,Type,Verified,Property,Version,Party");
+        assertThat(lines.get(2)).startsWith("\"Marsh Family Trust\",\"Trust\"").endsWith("\"v1\",\"Vendor\"");
+        assertThat(lines.get(3)).startsWith("\"Tom Marsh\"").endsWith("\"\",\"Vendor\"");
+    }
+
+    @Test
+    void aPastExceptionIsSeenOnlyByThoseWhoCanReadTheDeal() {
+        exception(tom, "Passport expired");
+        verifyAndReopen();
+        ownership.deleteNode(deal, tom.id(), true);
+        Long otherBranch = newBranch(firm);
+
+        signInAs(Role.ADMIN, branch);
+        assertThat(register(null)).hasSize(1);
+        signInAs(Role.ADMIN, otherBranch);
+        assertThat(register(null)).isEmpty();
+        signInAs(Role.AGENT, branch);
+        assertThat(register(null)).isEmpty();
+
+        Long otherFirm = newFirm();
+        signInOfficer(otherFirm);
+        assertThat(register(null)).isEmpty();
+    }
+
+    /** Firm-wide reads trust the firm stored on each past exception, so it has to follow the deal. */
+    @Test
+    void pastExceptionsFollowADealMovedToAnotherFirm() {
+        exception(tom, "Passport expired");
+        verifyAndReopen();
+        ownership.deleteNode(deal, tom.id(), true);
+        Long otherFirm = newFirm();
+        Long otherBranch = newBranch(otherFirm);
+
+        jdbc.update("UPDATE deal SET firm_branch_id = :b WHERE id = :d", Map.of("b", otherBranch, "d", deal));
+        assertThat(register(null)).isEmpty();
+        signInOfficer(otherFirm);
+        assertThat(register(null)).hasSize(1);
+
+        // The same when the branch itself changes hands.
+        jdbc.update("UPDATE firm_branch SET real_estate_firm_id = :f WHERE id = :b", Map.of("f", firm, "b", otherBranch));
+        assertThat(register(null)).isEmpty();
+        signInOfficer(firm);
+        assertThat(register(null)).hasSize(1);
+    }
+
+    /* ---------- helpers ---------- */
+
+    private IndividualQuery.Filter filter(String q) {
+        return new IndividualQuery.Filter(null, null, true, q, null, "VERIFIED_WITH_EXCEPTION");
+    }
+
+    private List<IndividualRowDto> register(String q) {
+        return individuals.list(filter(q), PageRequests.of(0, 25)).items();
+    }
+
+    private void exception(NodeDto owner, String reason) {
+        ownership.verifyNode(deal, owner.id(),
+                new VerifyNodeRequest(NodeVerificationStatus.VERIFIED_WITH_EXCEPTION, reason));
+    }
+
+    /** Freezes the deal as verifying it does, leaving its owners editable as a reopen would. */
+    private void verifyAndReopen() {
+        Deal d = dealRows.findById(deal).orElseThrow();
+        d.setStatus(DealStatus.VERIFIED);   // detached: the row itself stays in REVIEW
+        versions.snapshotIfVerified(d, (UserPrincipal) SecurityContextHolder.getContext()
+                .getAuthentication().getPrincipal(), "Verified", DealStatus.REVIEW);
+    }
+
+    private void signInAs(Role role, Long branchId) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                new UserPrincipal(-1L, "someone@test.invalid", null, role, firm, branchId, true), null, List.of()));
+    }
+
+    private Long newFirm() {
+        Long id = jdbc.queryForObject("INSERT INTO real_estate_firm (name, country, public_id) VALUES (:n, 'NZ', :p) RETURNING id",
+                Map.of("n", "CDD exceptions " + UUID.randomUUID(), "p", FirmPublicIds.newId()), Long.class);
+        firms.add(id);
+        return id;
+    }
+
+    private Long newBranch(Long firmId) {
+        return jdbc.queryForObject("INSERT INTO firm_branch (real_estate_firm_id, name, public_id) VALUES (:f, :n, :p) RETURNING id",
+                Map.of("f", firmId, "n", "Branch " + UUID.randomUUID(), "p", FirmPublicIds.newId()), Long.class);
+    }
+
+    private final Map<Long, Long> officerOf = new HashMap<>();
+
+    private Long signInOfficer(Long firmId) {
+        String email = "cdd-exceptions-" + UUID.randomUUID() + "@test.invalid";
+        Long id = jdbc.queryForObject("INSERT INTO app_user (email, full_name, role, real_estate_firm_id)"
+                + " VALUES (:e, 'Owner copy', 'AML_COMPLIANCE_OFFICER', :f) RETURNING id",
+                Map.of("e", email, "f", firmId), Long.class);
+        jdbc.update("INSERT INTO firm_membership (app_user_id, real_estate_firm_id, role, is_active)"
+                + " VALUES (:u, :f, 'AML_COMPLIANCE_OFFICER', true)", Map.of("u", id, "f", firmId));
+        officerOf.put(firmId, id);
+        signIn(id, firmId);
+        return id;
+    }
+
+    private void signIn(Long userId, Long firmId) {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                new UserPrincipal(userId, "officer@test.invalid", null, Role.AML_COMPLIANCE_OFFICER, firmId, null, true),
+                null, List.of()));
+    }
+
+    private Long newDeal() {
+        return newDeal(firm);
+    }
+
+    /** A deal on the firm's first branch, moved into review so its structure can be written. */
+    private Long newDeal(Long firmId) {
+        Long branchId = jdbc.queryForObject("SELECT id FROM firm_branch WHERE real_estate_firm_id = :f LIMIT 1",
+                Map.of("f", firmId), Long.class);
+        Long id = deals.create(new CreateDealRequest(
+                branchId, TransactionType.SALE, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null,
+                new PropertyInput("12 Queen St", null, null, null, null, null, null, null, null, null, null),
+                new ClientInput("Jane Marsh", null, null, null), null, null, null)).getId();
+        jdbc.update("UPDATE deal SET status = 'REVIEW' WHERE id = :d", Map.of("d", id));
+        return id;
+    }
+
+    private static CreateNodeRequest node(NodeType type, String name, Map<String, Object> extra) {
+        Map<String, Object> body = new HashMap<>(extra);
+        body.put("nodeType", type);
+        body.put("displayName", name);
+        return JSON.convertValue(body, CreateNodeRequest.class);
+    }
+}

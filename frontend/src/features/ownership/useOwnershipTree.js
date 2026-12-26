@@ -94,7 +94,7 @@ export function useOwnershipTree(dealId, side = null) {
   };
 
   const createNodeMut = useMutation({ mutationFn: (payload) => createNode(dealId, payload, side), onSuccess: invalidate });
-  const copyOwnerMut = useMutation({ mutationFn: (sourceNodeId) => copyOwner(dealId, sourceNodeId, side), onSuccess: invalidate });
+  const copyOwnerMut = useMutation({ mutationFn: (source) => copyOwner(dealId, source, side), onSuccess: invalidate });
   const updateNodeMut = useMutation({
     mutationFn: ({ nodeId, payload }) => updateNode(dealId, nodeId, payload),
     onSuccess: invalidate,

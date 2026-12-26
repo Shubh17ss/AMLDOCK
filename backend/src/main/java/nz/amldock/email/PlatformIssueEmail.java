@@ -56,7 +56,7 @@ public class PlatformIssueEmail {
                 + EmailLayout.paragraph(EmailLayout.escape(issue.getDescription()).replace("\n", "<br>"))
                 + EmailLayout.button(issuesUrl, "Open Issues")
                 + EmailLayout.finePrint("Reply to this email to answer the reporter directly.");
-        String html = EmailLayout.page(EmailLayout.logoUrl(appBaseUrl), "Issue reported", body);
+        String html = EmailLayout.page("Issue reported", body);
 
         return EmailMessage.of(recipientEmail, subject, html, text)
                 .withSender(null, issue.getRaisedByEmail());
@@ -85,7 +85,7 @@ public class PlatformIssueEmail {
                         + issue.getId() + ") and the AMLDOCK team will look into it and follow up with you.")
                 + EmailLayout.paragraph("<strong>What you reported:</strong><br>"
                         + EmailLayout.escape(issue.getDescription()).replace("\n", "<br>"));
-        String html = EmailLayout.page(EmailLayout.logoUrl(appBaseUrl), "Issue received", body);
+        String html = EmailLayout.page("Issue received", body);
 
         return EmailMessage.of(issue.getRaisedByEmail(), subject, html, text);
     }

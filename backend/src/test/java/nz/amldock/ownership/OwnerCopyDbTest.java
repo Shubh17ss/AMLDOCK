@@ -3,14 +3,19 @@ package nz.amldock.ownership;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import nz.amldock.client.dto.ClientInput;
 import nz.amldock.common.exception.ApiException;
+import nz.amldock.deal.Deal;
+import nz.amldock.deal.DealRepository;
 import nz.amldock.deal.DealService;
+import nz.amldock.deal.DealStatus;
 import nz.amldock.deal.TransactionType;
 import nz.amldock.deal.dto.CreateDealRequest;
+import nz.amldock.deal.version.DealVersionService;
 import nz.amldock.document.storage.FileStorageService;
 import nz.amldock.email.EmailService;
 import nz.amldock.firm.FirmPublicIds;
 import nz.amldock.individual.IndividualDetailDto;
 import nz.amldock.individual.IndividualQuery;
+import nz.amldock.individual.IndividualRowDto;
 import nz.amldock.individual.IndividualService;
 import nz.amldock.common.web.PageRequests;
 import nz.amldock.ownership.dto.CreateEdgeRequest;
@@ -38,6 +43,10 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 /**
  * Copying an owner, and everyone beneath it, from one of the firm's deals onto another, against
@@ -55,6 +64,9 @@ class OwnerCopyDbTest {
     @Autowired DealService deals;
     @Autowired OwnershipService ownership;
     @Autowired IndividualService individuals;
+    @Autowired VerificationTrailService trails;
+    @Autowired DealRepository dealRows;
+    @Autowired DealVersionService versions;
     @Autowired NamedParameterJdbcTemplate jdbc;
     @MockBean FileStorageService storage;
     @MockBean EmailService email;
@@ -227,7 +239,330 @@ class OwnerCopyDbTest {
         assertThat(detail.documentsBeneath()).isEqualTo(1);    // the trust deed
     }
 
+    /* ---------- owners only an older verified version still has ---------- */
+
+    @Test
+    void anOwnerRemovedAfterAReopenIsFoundInTheVersionThatHadThem() {
+        verifyAndReopen(sourceDeal);
+        ownership.deleteNode(sourceDeal, tom.id(), true);
+
+        // The Beneficial Owners register keeps them too, in its own order (BeneficialOwnersRegisterDbTest).
+        assertThat(registerNames(NodeType.INDIVIDUAL, "Marsh")).containsExactlyInAnyOrder("Jane Marsh", "Tom Marsh");
+        List<IndividualRowDto> found = pick(NodeType.INDIVIDUAL, "Marsh");
+        assertThat(found).extracting(IndividualRowDto::displayName).containsExactly("Jane Marsh", "Tom Marsh");
+        assertThat(found.get(0).versionNodeId()).isNull();
+        assertThat(found.get(1).versionNodeId()).isNotNull();
+        assertThat(found.get(1).versionNo()).isEqualTo(1);
+        assertThat(found.get(1).propertyAddress()).contains("12 Queen St");
+        assertThat(pick(NodeType.TRUST, "Tom")).isEmpty();
+    }
+
+    @Test
+    void anUnchangedOwnerIsListedOnceHoweverManyVersionsHoldThem() {
+        verifyAndReopen(sourceDeal);
+        verifyAndReopen(sourceDeal);
+
+        List<IndividualRowDto> found = pick(NodeType.INDIVIDUAL, "Marsh");
+        assertThat(found).extracting(IndividualRowDto::displayName)
+                .containsExactlyInAnyOrder("Jane Marsh", "Tom Marsh");
+        assertThat(found).allSatisfy(r -> assertThat(r.versionNodeId()).isNull());
+    }
+
+    @Test
+    void aRemovedOwnerComesOnceFromTheNewestVersionThatHadThem() {
+        verifyAndReopen(sourceDeal);
+        verifyAndReopen(sourceDeal);
+        ownership.deleteNode(sourceDeal, tom.id(), true);
+        verifyAndReopen(sourceDeal);
+
+        assertThat(pick(NodeType.INDIVIDUAL, "Tom Marsh")).singleElement()
+                .satisfies(r -> assertThat(r.versionNo()).isEqualTo(2));
+    }
+
+    @Test
+    void aRenamedOwnerIsFoundByEitherName() {
+        verifyAndReopen(sourceDeal);
+        jdbc.update("UPDATE ownership_node SET display_name = 'Jane Whitcombe' WHERE id = :n", Map.of("n", jane.id()));
+
+        assertThat(pick(NodeType.INDIVIDUAL, "Whitcombe")).singleElement()
+                .satisfies(r -> assertThat(r.versionNodeId()).isNull());
+        assertThat(pick(NodeType.INDIVIDUAL, "jane marsh")).singleElement()
+                .satisfies(r -> assertThat(r.versionNo()).isEqualTo(1));
+    }
+
+    @Test
+    void anOwnerRemovedAndAddedBackIsListedOnce() {
+        verifyAndReopen(sourceDeal);
+        ownership.deleteNode(sourceDeal, tom.id(), true);
+        ownership.createNode(sourceDeal, null, node(NodeType.INDIVIDUAL, "tom marsh", Map.of()));
+
+        assertThat(pick(NodeType.INDIVIDUAL, "Tom Marsh")).singleElement()
+                .satisfies(r -> assertThat(r.versionNodeId()).isNull());
+    }
+
+    @Test
+    void theDealBeingAddedToDoesNotOfferItsOwnOwners() {
+        ownership.createNode(targetDeal, null, node(NodeType.INDIVIDUAL, "Tom Marsh", Map.of()));
+        // The other party's side of the same deal counts as on it too.
+        Long otherSide = jdbc.queryForObject("INSERT INTO ownership_structure (deal_id, side)"
+                + " VALUES (:d, 'PURCHASER') RETURNING id", Map.of("d", sourceDeal), Long.class);
+        jdbc.update("INSERT INTO ownership_node (ownership_structure_id, node_type, display_name)"
+                + " VALUES (:s, 'INDIVIDUAL', 'Pat Marsh')", Map.of("s", otherSide));
+
+        assertThat(pick(NodeType.INDIVIDUAL, "Marsh")).hasSize(4);
+        assertThat(pickFor(sourceDeal, "Marsh")).singleElement()
+                .satisfies(r -> assertThat(r.nodeId()).isNotEqualTo(tom.id()));
+        assertThat(pickFor(targetDeal, "Marsh")).extracting(IndividualRowDto::displayName)
+                .containsExactlyInAnyOrder("Jane Marsh", "Tom Marsh", "Pat Marsh");
+    }
+
+    @Test
+    void someoneRemovedFromTheDealIsOfferedUntilTheyAreAddedBack() {
+        verifyAndReopen(sourceDeal);
+        ownership.deleteNode(sourceDeal, tom.id(), true);
+
+        List<IndividualRowDto> found = pickFor(sourceDeal, "Marsh");
+        assertThat(found).singleElement().satisfies(r -> {
+            assertThat(r.displayName()).isEqualTo("Tom Marsh");
+            assertThat(r.versionNo()).isEqualTo(1);
+        });
+
+        NodeDto back = ownership.copyPastOwner(sourceDeal, null, found.get(0).versionNodeId()).node();
+        assertThat(pickFor(sourceDeal, "Marsh")).isEmpty();
+        // Still them once renamed: the copy carries their identity.
+        jdbc.update("UPDATE ownership_node SET display_name = 'Thomas Whitcombe' WHERE id = :n", Map.of("n", back.id()));
+        assertThat(pickFor(sourceDeal, "Marsh")).isEmpty();
+    }
+
+    @Test
+    void someoneRenamedOnTheDealIsOfferedUnderNeitherName() {
+        verifyAndReopen(sourceDeal);
+        jdbc.update("UPDATE ownership_node SET display_name = 'Jane Whitcombe' WHERE id = :n", Map.of("n", jane.id()));
+
+        assertThat(pickFor(sourceDeal, "Whitcombe")).isEmpty();
+        assertThat(pickFor(sourceDeal, "Jane Marsh")).isEmpty();
+        assertThat(pickFor(targetDeal, "Jane Marsh")).hasSize(1);
+    }
+
+    @Test
+    void anOwnerOnTheDealIsNotOfferedFromAnyOtherDealTheyAreOn() {
+        Long thirdDeal = newDeal();
+        assertThat(pickFor(targetDeal, "Jane Marsh")).hasSize(1);
+
+        NodeDto copy = ownership.copyOwner(targetDeal, null, jane.id()).node();
+        assertThat(pickFor(targetDeal, "Jane Marsh")).isEmpty();
+        assertThat(pickFor(sourceDeal, "Jane Marsh")).isEmpty();
+        assertThat(pickFor(thirdDeal, "Jane Marsh")).hasSize(2);
+
+        ownership.deleteNode(targetDeal, copy.id(), true);
+        assertThat(pickFor(targetDeal, "Jane Marsh")).singleElement()
+                .satisfies(r -> assertThat(r.nodeId()).isEqualTo(jane.id()));
+    }
+
+    @Test
+    void theOwnersCopiedBeneathAnEntityAreNotOfferedEither() {
+        ownership.copyOwner(targetDeal, null, company.id());
+        assertThat(pickFor(targetDeal, "Marsh")).isEmpty();
+    }
+
+    @Test
+    void anOwnerOnTheDealIsNotOfferedFromAnotherDealsOldVersion() {
+        Long thirdDeal = newDeal();
+        verifyAndReopen(sourceDeal);
+        ownership.deleteNode(sourceDeal, tom.id(), true);
+        Long past = pickFor(targetDeal, "Tom Marsh").get(0).versionNodeId();
+
+        ownership.copyPastOwner(targetDeal, null, past);
+        assertThat(pickFor(targetDeal, "Tom Marsh")).isEmpty();
+        assertThat(pickFor(thirdDeal, "Tom Marsh")).hasSize(2);
+    }
+
+    @Test
+    void someoneTypedInDoesNotHideTheirNamesakes() {
+        ownership.createNode(targetDeal, null, node(NodeType.INDIVIDUAL, "Jane Marsh", Map.of()));
+        assertThat(pickFor(targetDeal, "Jane Marsh")).singleElement()
+                .satisfies(r -> assertThat(r.nodeId()).isEqualTo(jane.id()));
+    }
+
+    @Test
+    void aCopyKeepsWhoVerifiedTheOwnerWhenAndWhy() {
+        jdbc.update("UPDATE ownership_node SET verification_status = 'VERIFIED_WITH_EXCEPTION',"
+                        + " verification_notes = 'Passport expired, licence sighted', verified_by_user_id = :u,"
+                        + " verified_at = '2026-03-04T05:06:07Z' WHERE id = :n",
+                Map.of("u", officer, "n", jane.id()));
+        // Copied by somebody else: the verification stays the officer's.
+        signInOfficer(firm);
+
+        // On her own, beneath the company, and out of a past version: the same verification each time.
+        assertVerifiedByTheOfficer(ownership.copyOwner(targetDeal, null, jane.id()).node());
+        Long second = newDeal();
+        ownership.copyOwner(second, null, company.id());
+        assertThat(nodesOn(second)).filteredOn(r -> "Jane Marsh".equals(r.get("display_name"))).singleElement()
+                .satisfies(r -> {
+                    assertThat(r.get("verified_by_user_id")).isEqualTo(officer);
+                    assertThat(r.get("verification_notes")).isEqualTo("Passport expired, licence sighted");
+                });
+        verifyAndReopen(sourceDeal);
+        ownership.deleteNode(sourceDeal, jane.id(), true);
+        Long past = jdbc.queryForObject("SELECT vn.id FROM deal_version_node vn WHERE vn.source_node_id = :n",
+                Map.of("n", jane.id()), Long.class);
+        assertVerifiedByTheOfficer(ownership.copyPastOwner(newDeal(), null, past).node());
+
+        // Nobody verified Tom, so his copy names nobody.
+        NodeDto tomCopy = ownership.copyOwner(newDeal(), null, tom.id()).node();
+        assertThat(tomCopy.verifiedAt()).isNull();
+        assertThat(tomCopy.verifiedByName()).isNull();
+    }
+
+    private void assertVerifiedByTheOfficer(NodeDto copy) {
+        assertThat(copy.verificationStatus()).isEqualTo(NodeVerificationStatus.VERIFIED_WITH_EXCEPTION);
+        assertThat(copy.verificationNotes()).isEqualTo("Passport expired, licence sighted");
+        assertThat(copy.verifiedAt()).isEqualTo(java.time.Instant.parse("2026-03-04T05:06:07Z"));
+        assertThat(copy.verifiedByName()).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT verified_by_user_id FROM ownership_node WHERE id = :n",
+                Map.of("n", copy.id()), Long.class)).isEqualTo(officer);
+    }
+
+    @Test
+    void theTrailOfAnOwnerCopiedFromAnOldVersionNamesTheDealTheyLeft() {
+        jdbc.update("UPDATE ownership_node SET verified_at = now(), verified_by_user_id = :u WHERE id = :n",
+                Map.of("u", officer, "n", jane.id()));
+        verifyAndReopen(sourceDeal);
+        ownership.deleteNode(sourceDeal, jane.id(), true);
+        NodeDto copy = ownership.copyPastOwner(targetDeal, null,
+                pickFor(targetDeal, "Jane Marsh").get(0).versionNodeId()).node();
+
+        assertThat(trails.trail(targetDeal, copy.id())).filteredOn(e -> !e.currentDeal()).singleElement()
+                .satisfies(e -> {
+                    assertThat(e.dealId()).isEqualTo(dealRows.findById(sourceDeal).orElseThrow().getPublicId());
+                    assertThat(e.versionNo()).isEqualTo(1);
+                    assertThat(e.verificationStatus()).isEqualTo(NodeVerificationStatus.VERIFIED);
+                    assertThat(e.verifiedAt()).isNotNull();
+                    assertThat(e.verifiedByName()).isNotNull();
+                });
+    }
+
+    @Test
+    void pagesRunOnFromTheLiveOwnersIntoThePastOnes() {
+        verifyAndReopen(sourceDeal);
+        ownership.deleteNode(sourceDeal, tom.id(), true);
+        var filter = new IndividualQuery.Filter(firm, null, false, "Marsh", null, null, NodeType.INDIVIDUAL);
+
+        var first = individuals.search(filter, PageRequests.of(0, 1));
+        var second = individuals.search(filter, PageRequests.of(1, 1));
+        assertThat(first.totalElements()).isEqualTo(2);
+        assertThat(second.totalElements()).isEqualTo(2);
+        assertThat(first.items()).extracting(IndividualRowDto::displayName).containsExactly("Jane Marsh");
+        assertThat(second.items()).extracting(IndividualRowDto::displayName).containsExactly("Tom Marsh");
+    }
+
+    @Test
+    void aRemovedEntityIsCopiedAsTheVersionHadItWithEveryoneAndTheirEvidence() {
+        Object companyIdentity = identityOf(company.id());
+        verifyAndReopen(sourceDeal);
+        // Takes the owners beneath, their people and the deed with it.
+        ownership.deleteNode(sourceDeal, company.id(), true);
+        assertThat(nodesOn(sourceDeal)).isEmpty();
+
+        Long past = pick(NodeType.PRIVATE_COMPANY, "Marsh").get(0).versionNodeId();
+        IndividualDetailDto detail = individuals.pastDetail(past);
+        assertThat(detail.versionNodeId()).isEqualTo(past);
+        assertThat(detail.versionNo()).isEqualTo(1);
+        assertThat(detail.entity().companyNumber()).isEqualTo("1234567");
+        assertThat(detail.beneath()).extracting(OwnershipSubtree.Line::displayName)
+                .containsExactly("Jane Marsh", "Marsh Family Trust", "Tom Marsh");
+        assertThat(detail.documentsBeneath()).isEqualTo(1);
+
+        OwnershipService.CopiedOwner copied = ownership.copyPastOwner(targetDeal, null, past);
+
+        assertThat(copied.ownersBeneath()).isEqualTo(3);
+        assertThat(copied.sourceVersionNo()).isEqualTo(1);
+        assertThat(identityOf(copied.node().id())).isEqualTo(companyIdentity);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ownership_edge e JOIN ownership_node p ON p.id = e.parent_node_id"
+                + " JOIN ownership_structure s ON s.id = p.ownership_structure_id WHERE s.deal_id = :d",
+                Map.of("d", targetDeal), Long.class)).isEqualTo(3);
+        Map<String, Object> janeCopy = jdbc.queryForMap("SELECT n.verification_status, bo.email, bo.occupation"
+                + " FROM ownership_node n JOIN ownership_structure s ON s.id = n.ownership_structure_id"
+                + " JOIN beneficial_owner bo ON bo.id = n.beneficial_owner_id"
+                + " WHERE s.deal_id = :d AND n.display_name = 'Jane Marsh'", Map.of("d", targetDeal));
+        assertThat(janeCopy.get("email")).isEqualTo("jane@example.invalid");
+        assertThat(janeCopy.get("occupation")).isEqualTo("Architect");
+        assertThat(janeCopy.get("verification_status")).isEqualTo("VERIFIED");
+        Map<String, Object> deedCopy = jdbc.queryForMap("SELECT doc.deal_id, doc.original_filename FROM ownership_node n"
+                + " JOIN ownership_structure s ON s.id = n.ownership_structure_id"
+                + " JOIN document doc ON doc.id = n.trust_deed_document_id WHERE s.deal_id = :d", Map.of("d", targetDeal));
+        assertThat(deedCopy.get("deal_id")).isEqualTo(targetDeal);
+        assertThat(deedCopy.get("original_filename")).isEqualTo("deed.pdf");
+        // The bytes a version names outlive the live document, and are what was copied.
+        verify(storage, never()).delete("deals/x/deed.pdf");
+        verify(storage).copy(eq("deals/x/deed.pdf"), anyString());
+    }
+
+    @Test
+    void aPastIndividualIsCopiedWithTheirPersonRecord() {
+        verifyAndReopen(sourceDeal);
+        ownership.deleteNode(sourceDeal, jane.id(), true);
+
+        Long past = pick(NodeType.INDIVIDUAL, "Jane").get(0).versionNodeId();
+        assertThat(individuals.pastDetail(past).person().email()).isEqualTo("jane@example.invalid");
+        NodeDto copy = ownership.copyPastOwner(targetDeal, null, past).node();
+        assertThat(copy.displayName()).isEqualTo("Jane Marsh");
+        assertThat(copy.person().occupation()).isEqualTo("Architect");
+    }
+
+    @Test
+    void aPastOwnerIsOutOfReachForAnotherFirmAndForAnAgentNotOnTheDeal() {
+        verifyAndReopen(sourceDeal);
+        ownership.deleteNode(sourceDeal, tom.id(), true);
+        Long past = pick(NodeType.INDIVIDUAL, "Tom Marsh").get(0).versionNodeId();
+
+        Long agent = jdbc.queryForObject("INSERT INTO app_user (email, full_name, role, real_estate_firm_id, firm_branch_id)"
+                + " VALUES (:e, 'Other agent', 'AGENT', :f, :b) RETURNING id",
+                Map.of("e", "owner-copy-agent-" + UUID.randomUUID() + "@test.invalid", "f", firm, "b", branch), Long.class);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                new UserPrincipal(agent, "agent@test.invalid", null, Role.AGENT, firm, branch, true), null, List.of()));
+        assertThat(pick(NodeType.INDIVIDUAL, "Tom Marsh")).isEmpty();
+        assertThatThrownBy(() -> individuals.pastDetail(past)).isInstanceOf(ApiException.class);
+
+        Long otherFirm = newFirm();
+        newBranch(otherFirm);
+        signInOfficer(otherFirm);
+        Long theirDeal = newDeal(otherFirm);
+        assertThat(pick(NodeType.INDIVIDUAL, "Tom Marsh")).isEmpty();
+        assertThatThrownBy(() -> individuals.pastDetail(past)).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> ownership.copyPastOwner(theirDeal, null, past)).isInstanceOf(ApiException.class);
+        assertThat(nodesOn(theirDeal)).isEmpty();
+    }
+
     /* ---------- helpers ---------- */
+
+    /** What the picker is offered. */
+    private List<IndividualRowDto> pick(NodeType type, String q) {
+        return individuals.search(new IndividualQuery.Filter(firm, null, false, q, null, null, type),
+                PageRequests.of(0, 8)).items();
+    }
+
+    /** What the picker is offered while adding an owner to {@code dealId}. */
+    private List<IndividualRowDto> pickFor(Long dealId, String q) {
+        var page = individuals.search(new IndividualQuery.Filter(firm, null, false, q, null, null,
+                NodeType.INDIVIDUAL, false, dealId), PageRequests.of(0, 8));
+        assertThat(page.totalElements()).isEqualTo(page.items().size());
+        return page.items();
+    }
+
+    /** What the registers list for the same search: live owners only. */
+    private List<String> registerNames(NodeType type, String q) {
+        return individuals.list(new IndividualQuery.Filter(firm, null, false, q, null, null, type),
+                PageRequests.of(0, 8)).items().stream().map(IndividualRowDto::displayName).toList();
+    }
+
+    /** Freezes the deal as verifying it does, then puts it back in review with its owners editable. */
+    private void verifyAndReopen(Long dealId) {
+        Deal deal = dealRows.findById(dealId).orElseThrow();
+        deal.setStatus(DealStatus.VERIFIED);   // detached: the row itself stays in REVIEW
+        versions.snapshotIfVerified(deal, (UserPrincipal) SecurityContextHolder.getContext()
+                .getAuthentication().getPrincipal(), "Verified", DealStatus.REVIEW);
+    }
 
     private List<Map<String, Object>> nodesOn(Long dealId) {
         return jdbc.queryForList("SELECT n.* FROM ownership_node n"

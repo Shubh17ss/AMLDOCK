@@ -40,7 +40,8 @@ export async function exportIndividualsCsv({
 }
 
 /**
- * Every owner behind the scoped branch's deals — people and entities alike.
+ * Every owner behind the scoped branch's deals — people and entities alike, including those since
+ * removed from a deal but kept by a verified version of it. Their row opens that version.
  *
  * <p>The server decides who "every" means: an agent sees the owners on their own deals, a branch
  * admin their branch's, a compliance officer their firm's. This page passes the scope and renders
@@ -102,7 +103,7 @@ export function BeneficialOwnersPage() {
             showDateOfBirth={false}
             emptyMessage={query.trim()
               ? 'Nobody matches that search.'
-              : 'No individuals yet — they appear here as owners are added to this branch’s deals.'}
+              : 'No owners yet — they appear here as they are added to this branch’s deals.'}
           />
         )}
       <ListPagination data={q.data} paged={paged} />

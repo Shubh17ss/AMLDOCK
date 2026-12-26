@@ -14,16 +14,11 @@ public class ContactEnquiryEmail {
 
     private final String from;
     private final String to;
-    private final String appBaseUrl;
 
     public ContactEnquiryEmail(@Value("${amldock.contact.from:enquiry@amldock.com}") String from,
-                               @Value("${amldock.contact.to:contact@amldock.com}") String to,
-                               @Value("${APP_BASE_URL:http://localhost:5173}") String appBaseUrl) {
+                               @Value("${amldock.contact.to:contact@amldock.com}") String to) {
         this.from = from;
         this.to = to;
-        this.appBaseUrl = appBaseUrl.endsWith("/")
-                ? appBaseUrl.substring(0, appBaseUrl.length() - 1)
-                : appBaseUrl;
     }
 
     /**
@@ -56,7 +51,7 @@ public class ContactEnquiryEmail {
                         + "<br><strong>Trading name:</strong> " + EmailLayout.escape(trading))
                 + EmailLayout.paragraph(EmailLayout.escape(message).replace("\n", "<br>"))
                 + EmailLayout.finePrint("Reply to this email to answer " + EmailLayout.escape(name) + " directly.");
-        String html = EmailLayout.page(EmailLayout.logoUrl(appBaseUrl), "New website enquiry", body);
+        String html = EmailLayout.page("New website enquiry", body);
 
         return EmailMessage.of(to, subject, html, text).withSender(from, email);
     }

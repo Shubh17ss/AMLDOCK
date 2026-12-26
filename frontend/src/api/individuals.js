@@ -14,14 +14,23 @@ import { compact } from './deals.js';
  * - `nodeType`: only owners of this one type (outranks `allTypes`); the owner picker uses it.
  * - `q`: the owner's name contains the text (3+ characters; shorter is ignored).
  * - `residence`: 'OVERSEAS' (lives outside the deal's reporting-entity country) or 'UNANSWERED'.
- * - `verification`: e.g. 'VERIFIED_WITH_EXCEPTION'.
+ * - `verification`: e.g. 'VERIFIED_WITH_EXCEPTION'. That one also returns exceptions held only by an
+ *   older verified version of a deal; those rows carry `versionNodeId` and `versionNo`.
  * - `pepFlagged`: only people whose latest completed PEP check failed, overridden or not; each row
  *   then carries that check as `pep`. The PEPs register.
+ * - `includeVersions`: with `q`, also the owners found only in an older verified version of a deal,
+ *   after the live ones. Those rows carry `versionNodeId` and `versionNo`. The owner picker.
+ * - `excludeDealId`: leaves out the owners now on this deal (its public id) and their copies on
+ *   other deals. The owner picker.
  * - `page` (0-based), `size` (max 100).
  */
-export async function listIndividuals({ allTypes, ...rest } = {}) {
+export async function listIndividuals({ allTypes, includeVersions, ...rest } = {}) {
   const { data } = await apiClient.get('/individuals', {
-    params: compact({ ...rest, allTypes: allTypes ? true : undefined }),
+    params: compact({
+      ...rest,
+      allTypes: allTypes ? true : undefined,
+      includeVersions: includeVersions ? true : undefined,
+    }),
   });
   return data;
 }
@@ -53,5 +62,11 @@ export async function downloadIndividualsCsv({ allTypes, filename = 'owners.csv'
  */
 export async function getIndividual(nodeId) {
   const { data } = await apiClient.get(`/individuals/${nodeId}`);
+  return data;
+}
+
+/** The same record as an older verified version of the deal holds it, by a row's `versionNodeId`. */
+export async function getVersionIndividual(versionNodeId) {
+  const { data } = await apiClient.get(`/individuals/versions/${versionNodeId}`);
   return data;
 }

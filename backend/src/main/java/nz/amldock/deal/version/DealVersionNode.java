@@ -10,6 +10,8 @@ import nz.amldock.ownership.OwnershipNode;
 import nz.amldock.ownership.OwnershipNodeFields;
 import org.springframework.beans.BeanUtils;
 
+import java.util.UUID;
+
 /**
  * One node of the ownership structure as it stood at verification.
  *
@@ -39,6 +41,13 @@ public class DealVersionNode extends OwnershipNodeFields {
     @Column(name = "source_node_id", nullable = false, updatable = false)
     private Long sourceNodeId;
 
+    /**
+     * The live node's {@code identity_key} (who this is across deals), so an owner copied from this
+     * version stays linked to their other records. Null when the live node was already gone at V81.
+     */
+    @Column(name = "identity_key", updatable = false)
+    private UUID identityKey;
+
     @Override
     protected boolean stampsOwnTimestamps() { return false; }
 
@@ -55,4 +64,6 @@ public class DealVersionNode extends OwnershipNodeFields {
     public Long getId() { return id; }
     public Long getDealVersionId() { return dealVersionId; }
     public Long getNodeId() { return sourceNodeId; }
+    public UUID getIdentityKey() { return identityKey; }
+    public void setIdentityKey(UUID identityKey) { this.identityKey = identityKey; }
 }

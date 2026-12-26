@@ -4,8 +4,8 @@
  * <p>Verification used to be a one-way door: a deal could leave VERIFIED only for CLOSED, and no
  * role could edit it there, because editing the evidence under a sign-off would make the sign-off
  * untrue. This package is the alternative to unlocking that door. Verifying a deal copies it —
- * the deal row, its property and client, its ownership structure, its documents and the people on
- * it — into the tables here. The live deal can then be reopened into REVIEW and corrected freely,
+ * the deal row, its property and client, its ownership structure and each owner's PEP result, its
+ * documents and the people on it — into the tables here. The live deal can then be reopened into REVIEW and corrected freely,
  * because a copy is not reachable from the thing it copied.
  *
  * <p>These are not an audit trail. {@code audit_log} records what happened and {@code deal_note}

@@ -1,6 +1,7 @@
 package nz.amldock.ownership;
 
 import nz.amldock.beneficialowner.BeneficialOwner;
+import nz.amldock.beneficialowner.BeneficialOwnerFields;
 import nz.amldock.beneficialowner.BeneficialOwnerRepository;
 import nz.amldock.beneficialowner.DealBeneficialOwner;
 import nz.amldock.beneficialowner.DealBeneficialOwnerRepository;
@@ -11,9 +12,12 @@ import nz.amldock.deal.Deal;
 import nz.amldock.deal.DealLifecycleService;
 import nz.amldock.deal.DealRepository;
 import nz.amldock.deal.DealRiskService;
+import nz.amldock.deal.version.DealVersionNode;
+import nz.amldock.deal.version.DealVersionOwnerReader;
 import nz.amldock.audit.AuditAction;
 import nz.amldock.audit.AuditService;
 import nz.amldock.document.Document;
+import nz.amldock.document.DocumentFields;
 import nz.amldock.document.DocumentRepository;
 import nz.amldock.document.DocumentStatus;
 import nz.amldock.document.DocumentType;
@@ -55,6 +59,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
 @Service
 public class OwnershipService {
@@ -86,6 +91,8 @@ public class OwnershipService {
     private final nz.amldock.deal.version.DealVersionDocumentRepository versionDocuments;
     private final VerificationReset verificationReset;
     private final OwnershipSubtree subtree;
+    // Reads an owner back out of a past version, for a copy. Repositories only, so no cycle.
+    private final DealVersionOwnerReader pastOwners;
     private final PepCheckService pepChecks;
 
     public OwnershipService(OwnershipStructureRepository structures,
@@ -104,6 +111,7 @@ public class OwnershipService {
                             nz.amldock.deal.version.DealVersionDocumentRepository versionDocuments,
                             VerificationReset verificationReset,
                             OwnershipSubtree subtree,
+                            DealVersionOwnerReader pastOwners,
                             PepCheckService pepChecks) {
         this.structures = structures;
         this.nodes = nodes;
@@ -121,6 +129,7 @@ public class OwnershipService {
         this.versionDocuments = versionDocuments;
         this.verificationReset = verificationReset;
         this.subtree = subtree;
+        this.pastOwners = pastOwners;
         this.pepChecks = pepChecks;
     }
 
@@ -189,8 +198,8 @@ public class OwnershipService {
         n.setReference(req.reference());
         n.setNotes(req.notes());
         n.setPropertyPercentage(normalisePercentage(req.propertyPercentage()));
-        // Null leaves the entity default in place; only the owner picker, copying a person this
-        // firm has already cleared elsewhere, ever sends one.
+        // Null leaves the entity default in place. Never a byline with it: who verified an owner is
+        // set by verifying them, or read off the source by copyOwner, not claimed by a caller.
         if (req.verificationStatus() != null) n.setVerificationStatus(req.verificationStatus());
         applyNodeFields(n, req.dateOfBirth(), req.idDocumentType(), req.idDocumentNumber(), req.idDocumentCountry(),
                 req.businessNumber(), req.companyNumber(), req.incorporationDate(), req.registeredOffice(),
@@ -235,8 +244,15 @@ public class OwnershipService {
      *
      * @param ownersBeneath the owners copied beneath it
      * @param sourceDealId  the deal they were copied from, for the audit trail
+     * @param sourceVersionNo the version of that deal they were read from; null for the live deal
      */
-    public record CopiedOwner(NodeDto node, int ownersBeneath, Long sourceDealId) {}
+    public record CopiedOwner(NodeDto node, int ownersBeneath, Long sourceDealId, Integer sourceVersionNo) {}
+
+    /** An owner to copy and what hangs off it, read from a live deal or from a past version of one. */
+    private record CopySource(Deal deal, Integer versionNo, OwnershipSubtree.Walk walk,
+                              Function<OwnershipNodeFields, BeneficialOwnerFields> person,
+                              Function<OwnershipNodeFields, List<? extends DocumentFields>> documents,
+                              Function<OwnershipNodeFields, UUID> identity) {}
 
     /**
      * Copies an owner from another of the firm's deals onto this one, with everyone beneath it: a
@@ -247,11 +263,12 @@ public class OwnershipService {
      * can reach back into the other. What links them is {@code identity_key}, which each copy takes
      * from its source: that is how the firm can still tell it is the same company.
      *
-     * <p>What travels is who the owners are: their details, their roles, their verification status
-     * and the evidence behind it, and how they hold one another (each share and role). What stays
-     * behind is where the owner stood on the other deal: its share of that property, its notes and
-     * reference. The verification byline stays too, as it does when an individual is copied: the
-     * status says what was concluded, and the documents travel so it can be checked again here.
+     * <p>What travels is who the owners are: their details, their roles, their verification and
+     * the evidence behind it, and how they hold one another (each share and role). What stays behind
+     * is where the owner stood on the other deal: its share of that property, its notes and
+     * reference. The verification keeps who granted it, when, and the reason for an exception: it is
+     * still that decision, and the owner's verification trail shows the deal it was taken on. It is
+     * read off the source here, never taken from the caller.
      *
      * <p>Within one reporting entity only. Owner records never cross entities.
      */
@@ -265,36 +282,65 @@ public class OwnershipService {
                 .orElseThrow(() -> new NotFoundException("Structure for node " + sourceNodeId + " not found"));
         // Refuses a deal this caller cannot read, so ids from elsewhere cannot be fished for.
         Deal sourceDeal = assertReadable(sourceStructure.getDealId());
+        assertSameEntity(sourceDeal, deal);
+        return copyFrom(new CopySource(sourceDeal, null, subtree.below(sourceRoot),
+                this::personFor, this::documentsOn, n -> ((OwnershipNode) n).getIdentityKey()), deal, side);
+    }
+
+    /**
+     * {@link #copyOwner}, for an owner as a past verified version of a deal recorded them: someone
+     * since removed from that deal, or renamed on it. Everything is read from the version, so the
+     * copy is what was signed off rather than whatever the live deal says now.
+     */
+    @Transactional
+    public CopiedOwner copyPastOwner(Long dealId, StructureSide requestedSide, Long versionNodeId) {
+        Deal deal = assertWritable(dealId, requestedSide);
+        StructureSide side = sideOrSubject(deal, requestedSide);
+        DealVersionOwnerReader.PastOwner past = pastOwners.read(versionNodeId);
+        // A version is as readable as its deal; the reader itself checks nothing.
+        Deal sourceDeal = assertReadable(past.dealId());
+        assertSameEntity(sourceDeal, deal);
+        return copyFrom(new CopySource(sourceDeal, past.version().getVersionNo(), past.walk(),
+                past::personOf, past::documentsOf, n -> ((DealVersionNode) n).getIdentityKey()), deal, side);
+    }
+
+    private void assertSameEntity(Deal sourceDeal, Deal deal) {
         if (!Objects.equals(firmIdFor(sourceDeal), firmIdFor(deal))) {
             throw new BadRequestException("Owners can only be copied from deals of the same reporting entity");
         }
+    }
+
+    private CopiedOwner copyFrom(CopySource source, Deal deal, StructureSide side) {
         OwnershipStructure structure = structures.findByDealIdAndSide(deal.getId(), side)
                 .orElseGet(() -> createEmptyStructure(deal.getId(), side));
 
-        OwnershipSubtree.Walk walk = subtree.below(sourceRoot);
+        OwnershipSubtree.Walk walk = source.walk();
+        Long rootId = walk.root().getNodeId();
 
         // Owners first, so every edge has both of its ends to point at.
         Map<Long, OwnershipNode> copies = new LinkedHashMap<>();
         BeneficialOwner rootPerson = null;
-        for (OwnershipNode src : walk.nodes()) {
+        for (OwnershipNodeFields src : walk.nodes()) {
             OwnershipNode n = new OwnershipNode();
             n.setOwnershipStructureId(structure.getId());
             copyDetails(src, n);
-            n.setIdentityKey(src.getIdentityKey());
+            // None on a version taken before identities were kept there: the copy then has its own.
+            UUID identity = source.identity().apply(src);
+            if (identity != null) n.setIdentityKey(identity);
             BeneficialOwner person = null;
             if (src.getNodeType() == NodeType.INDIVIDUAL) {
                 person = createPersonFor(deal, src.getDisplayName());
-                copyPerson(personFor(src), person);
+                copyPerson(source.person().apply(src), person);
                 n.setBeneficialOwnerId(person.getId());
-                if (src == sourceRoot) rootPerson = person;
+                if (src.getNodeId().equals(rootId)) rootPerson = person;
             }
             OwnershipNode saved = nodes.save(n);
-            copies.put(src.getId(), saved);
+            copies.put(src.getNodeId(), saved);
             // A copy is screened on its own deal like any new owner. Its details are its source's,
             // so inside the cache window this costs no query.
             pepChecks.onDetailsSaved(saved, person);
         }
-        for (OwnershipEdge e : walk.edges()) {
+        for (OwnershipEdgeFields e : walk.edges()) {
             OwnershipEdge c = new OwnershipEdge();
             c.setParentNodeId(copies.get(e.getParentNodeId()).getId());
             c.setChildNodeId(copies.get(e.getChildNodeId()).getId());
@@ -305,26 +351,31 @@ public class OwnershipService {
         }
         // Then the evidence. A trust's deed is one of its own documents; the copy points at its own
         // copy of the deed, never at the file on the other deal.
-        for (OwnershipNode src : walk.nodes()) {
-            OwnershipNode copy = copies.get(src.getId());
-            Map<Long, Long> copiedDocuments = copyDocumentsOnto(deal, copy, src.getId());
+        for (OwnershipNodeFields src : walk.nodes()) {
+            OwnershipNode copy = copies.get(src.getNodeId());
+            Map<Long, Long> copiedDocuments = copyDocuments(
+                    source.documents().apply(src), source.deal(), source.versionNo(), deal, copy);
             if (src.getTrustDeedDocumentId() != null) {
                 copy.setTrustDeedDocumentId(copiedDocuments.get(src.getTrustDeedDocumentId()));
             }
         }
 
         recomputeRiskFor(deal, side);
-        OwnershipNode root = copies.get(sourceRoot.getId());
-        return new CopiedOwner(NodeDto.from(root, rootPerson == null ? null : PersonDto.from(rootPerson)),
-                copies.size() - 1, sourceDeal.getId());
+        OwnershipNode root = copies.get(rootId);
+        return new CopiedOwner(NodeDto.from(root, rootPerson == null ? null : PersonDto.from(rootPerson),
+                nameOf(root.getVerifiedByUserId())),
+                copies.size() - 1, source.deal().getId(), source.versionNo());
     }
 
     /** Who the owner is, read straight off the source. Not where it sat: share, notes, reference. */
-    private static void copyDetails(OwnershipNode src, OwnershipNode n) {
+    private static void copyDetails(OwnershipNodeFields src, OwnershipNode n) {
         n.setNodeType(src.getNodeType());
         n.setDisplayName(src.getDisplayName());
         n.setPersonRoles(src.getPersonRoles() == null ? java.util.Set.of() : java.util.Set.copyOf(src.getPersonRoles()));
         n.setVerificationStatus(src.getVerificationStatus());
+        n.setVerificationNotes(src.getVerificationNotes());
+        n.setVerifiedByUserId(src.getVerifiedByUserId());
+        n.setVerifiedAt(src.getVerifiedAt());
         n.setDateOfBirth(src.getDateOfBirth());
         n.setIdDocumentType(src.getIdDocumentType());
         n.setIdDocumentNumber(src.getIdDocumentNumber());
@@ -349,7 +400,7 @@ public class OwnershipService {
     }
 
     /** The contact and background fields of a person record, onto a new one. */
-    private static void copyPerson(BeneficialOwner from, BeneficialOwner to) {
+    private static void copyPerson(BeneficialOwnerFields from, BeneficialOwner to) {
         if (from == null) return;
         to.setFullName(from.getFullName());
         to.setDateOfBirth(from.getDateOfBirth());
@@ -1113,7 +1164,7 @@ public class OwnershipService {
         return person;
     }
 
-    private BeneficialOwner personFor(OwnershipNode n) {
+    private BeneficialOwner personFor(OwnershipNodeFields n) {
         return n.getBeneficialOwnerId() == null
                 ? null
                 : owners.findById(n.getBeneficialOwnerId()).orElse(null);
@@ -1213,7 +1264,6 @@ public class OwnershipService {
      * {@code BeneficialOwnerService}, which reaches this one — the same constructor cycle that put
      * {@link #stripDocuments} in this class.
      */
-    /** @return each source document's id against its copy's, so a reference to one can follow */
     private Map<Long, Long> copyDocumentsOnto(Deal deal, OwnershipNode target, Long sourceNodeId) {
         OwnershipNode source = nodes.findById(sourceNodeId)
                 .orElseThrow(() -> new NotFoundException("Node " + sourceNodeId + " not found"));
@@ -1223,7 +1273,18 @@ public class OwnershipService {
         // read from. Without this a caller could lift documents off any deal by guessing node ids.
         Deal sourceDeal = assertReadable(sourceStructure.getDealId());
 
-        List<Document> sources = documentsOn(source);
+        return copyDocuments(documentsOn(source), sourceDeal, null, deal, target);
+    }
+
+    /**
+     * Copies already-authorised documents, live or as a past version listed them. A version's files
+     * are still in the bucket after the live document is deleted: every delete keeps an object a
+     * version refers to.
+     *
+     * @return each source document's id against its copy's, so a reference to one can follow
+     */
+    private Map<Long, Long> copyDocuments(List<? extends DocumentFields> sources, Deal sourceDeal,
+                                          Integer sourceVersionNo, Deal deal, OwnershipNode target) {
         Map<Long, Long> copied = new HashMap<>();
         if (sources.isEmpty()) return copied;
 
@@ -1231,15 +1292,16 @@ public class OwnershipService {
         // can undo the objects.
         List<String> written = new ArrayList<>();
         try {
-            for (Document src : sources) {
+            for (DocumentFields src : sources) {
                 String key = buildDocumentKey(deal.getId(), target.getId(), src.getOriginalFilename());
                 // Object first, row second — the same order confirmUpload guarantees, so an ACTIVE
                 // row never promises bytes that are not there.
                 storage.copy(src.getS3Key(), key);
                 written.add(key);
-                copied.put(src.getId(), documents.save(copyOf(src, deal, target, key)).getId());
-                audit.record(AuditAction.DOCUMENT_UPLOADED, "Document", src.getId(),
+                copied.put(src.getDocumentId(), documents.save(copyOf(src, deal, target, key)).getId());
+                audit.record(AuditAction.DOCUMENT_UPLOADED, "Document", src.getDocumentId(),
                         "Copied " + src.getOriginalFilename() + " from deal " + sourceDeal.getId()
+                                + (sourceVersionNo == null ? "" : " version " + sourceVersionNo)
                                 + " onto node " + target.getId());
             }
         } catch (RuntimeException e) {
@@ -1260,10 +1322,10 @@ public class OwnershipService {
      * justifies the verification status travelling with it. Mirrors
      * {@code DocumentService.listForNode}.
      */
-    private List<Document> documentsOn(OwnershipNode node) {
+    private List<Document> documentsOn(OwnershipNodeFields node) {
         Map<Long, Document> byId = new LinkedHashMap<>();
         for (Document d : documents.findAllByOwnershipNodeIdAndStatusOrderByCreatedAtDesc(
-                node.getId(), DocumentStatus.ACTIVE)) {
+                node.getNodeId(), DocumentStatus.ACTIVE)) {
             byId.put(d.getId(), d);
         }
         if (node.getBeneficialOwnerId() != null) {
@@ -1295,7 +1357,7 @@ public class OwnershipService {
      * is billed by the page; the OCR queue only claims PENDING rows, so a DONE copy is invisible to
      * it, as is anything filed against a node.
      */
-    private Document copyOf(Document src, Deal deal, OwnershipNode target, String key) {
+    private Document copyOf(DocumentFields src, Deal deal, OwnershipNode target, String key) {
         Document d = new Document();
         d.setS3Key(key);
         d.setOriginalFilename(src.getOriginalFilename());

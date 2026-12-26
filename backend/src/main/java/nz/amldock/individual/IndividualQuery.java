@@ -30,42 +30,92 @@ public class IndividualQuery {
     /**
      * @param allTypes     every kind of owner, not only natural persons
      * @param q            contains-match on the owner's name (3+ characters)
-     * @param verification only owners with this verification outcome, e.g. VERIFIED_WITH_EXCEPTION
+     * @param verification only owners whose live status is this verification outcome; exceptions
+     *                     are listed through {@link #registerPage}, which adds past versions
      * @param nodeType     only owners of this one type; outranks {@code allTypes}. The owner picker
      *                     uses it: adding a trust offers the firm's trusts, nothing else
      * @param pepFlagged   only owners whose latest completed PEP check failed, whether it still
      *                     stands as failed or a reviewer has since overridden it to passed. The
-     *                     PEPs register.
+     *                     PEPs register, also listed through {@link #registerPage}.
+     * @param excludeDealId leave out every record of an owner now on this deal, either side: the
+     *                     deal's own, and the copies of them on other deals, which share an
+     *                     {@code identity_key}. The owner picker names the deal being added to, so
+     *                     nobody is offered twice; null for none
      */
     public record Filter(Long firmId, Long branchId, boolean allTypes, String q,
-                         Residence residence, String verification, NodeType nodeType, boolean pepFlagged) {
+                         Residence residence, String verification, NodeType nodeType, boolean pepFlagged,
+                         Long excludeDealId) {
+
+        /**
+         * Beneficial Owners and Overseas Residents: who is on the deals, rather than what was decided
+         * about them. Their past half is the owners since removed, marked as they go (V86, V87).
+         */
+        boolean removedOwners() {
+            return verification == null && !pepFlagged && residence != Residence.UNANSWERED;
+        }
+
+        /**
+         * The registers that read past versions as well as the live owners: Beneficial Owners,
+         * Overseas Residents, CDD Exceptions and PEPs. "Residence unanswered" does not: it counts what
+         * is still to be asked, and nobody will be asking someone no longer on the deal.
+         */
+        boolean keepsPast() {
+            return removedOwners()
+                    || (residence == null && (pepFlagged ? verification == null : EXCEPTION.equals(verification)));
+        }
 
         public Filter(Long firmId, Long branchId, boolean allTypes, String q,
                       Residence residence, String verification, NodeType nodeType) {
-            this(firmId, branchId, allTypes, q, residence, verification, nodeType, false);
+            this(firmId, branchId, allTypes, q, residence, verification, nodeType, false, null);
+        }
+
+        public Filter(Long firmId, Long branchId, boolean allTypes, String q,
+                      Residence residence, String verification, NodeType nodeType, boolean pepFlagged) {
+            this(firmId, branchId, allTypes, q, residence, verification, nodeType, pepFlagged, null);
         }
 
         /** The registers' form, which never narrows to one type. */
         public Filter(Long firmId, Long branchId, boolean allTypes, String q,
                       Residence residence, String verification) {
-            this(firmId, branchId, allTypes, q, residence, verification, null, false);
+            this(firmId, branchId, allTypes, q, residence, verification, null, false, null);
         }
     }
+
+    /** A flagged run {@code f} that no later answer has replaced. */
+    private static final String STANDING_FLAG = "f.status IN ('FAILED', 'OVERRIDDEN')"
+            + " AND NOT EXISTS (SELECT 1 FROM pep_check p"
+            + " WHERE p.ownership_node_id = f.ownership_node_id"
+            + " AND p.status IN ('PASSED', 'FAILED', 'OVERRIDDEN')"
+            + " AND p.id > f.id)";
 
     /**
      * Owners whose latest completed PEP check failed: a FAILED or OVERRIDDEN run with no later run
      * that answered (PASSED, FAILED or OVERRIDDEN) after it. A run still queued or in flight, one
      * that errored, or one superseded before it started answered nothing, so it neither adds an
      * owner nor takes one off. Driven from the flagged runs (idx_pep_check_flagged, V80), which are
-     * few, rather than from every owner in scope.
+     * few, rather than from every owner in scope. Left open for {@link #firmSql}; the caller
+     * closes the bracket.
      */
     static final String PEP_FLAGGED_SQL = " AND n.id IN ("
-            + "SELECT f.ownership_node_id FROM pep_check f"
-            + " WHERE f.status IN ('FAILED', 'OVERRIDDEN')"
-            + " AND NOT EXISTS (SELECT 1 FROM pep_check p"
-            + " WHERE p.ownership_node_id = f.ownership_node_id"
-            + " AND p.status IN ('PASSED', 'FAILED', 'OVERRIDDEN')"
-            + " AND p.id > f.id))";
+            + "SELECT f.ownership_node_id FROM pep_check f WHERE " + STANDING_FLAG;
+
+    /** Inlined as a literal so the partial indexes on it (V57, V82) apply. */
+    private static final String EXCEPTION =
+            nz.amldock.ownership.NodeVerificationStatus.VERIFIED_WITH_EXCEPTION.name();
+
+    /** See {@link #versionPage}. */
+    private static final String NOT_STILL_LIVE_SQL = " AND NOT EXISTS (SELECT 1 FROM ownership_node n"
+            + " JOIN ownership_structure s ON s.id = n.ownership_structure_id"
+            + " WHERE s.deal_id = v.deal_id AND n.node_type = vn.node_type"
+            + " AND lower(n.display_name) = lower(vn.display_name)"
+            + " AND (n.id = vn.source_node_id OR n.date_of_birth IS NOT DISTINCT FROM vn.date_of_birth))";
+
+    /** See {@link #versionPage}. */
+    private static final String NOT_NOW_ON_EXCLUDED_DEAL_SQL =
+            " AND NOT EXISTS (SELECT 1 FROM ownership_node xn"
+            + " JOIN ownership_structure xs ON xs.id = xn.ownership_structure_id"
+            + " WHERE xs.deal_id = :excludeDeal"
+            + " AND (xn.id = vn.source_node_id OR xn.identity_key = vn.identity_key))";
 
     private static final String NAME_MATCH = " ILIKE :q" + PageRequests.LIKE_ESCAPE;
 
@@ -79,6 +129,19 @@ public class IndividualQuery {
 
     public IdPage page(DealScope scope, Filter f, int limit, long offset) {
         MapSqlParameterSource params = new MapSqlParameterSource();
+        String live = liveFromWhere(scope, f, params);
+
+        long total = jdbc.queryForObject(PageRequests.cappedCountSql(live), params, Long.class);
+        boolean exact = total <= PageRequests.COUNT_CAP;
+        if (total == 0 || (exact && offset >= total)) return new IdPage(List.of(), total, exact);
+        params.addValue("limit", limit).addValue("offset", offset);
+        List<Long> ids = jdbc.queryForList("SELECT n.id" + live
+                + " ORDER BY n.id DESC LIMIT :limit OFFSET :offset", params, Long.class);
+        return new IdPage(ids, total, exact);
+    }
+
+    /** {@code FROM ... WHERE ...} over the live owners ({@code n}) in scope that match the filter. */
+    private String liveFromWhere(DealScope scope, Filter f, MapSqlParameterSource params) {
         String pattern = PageRequests.containsPattern(f.q());
         // A firm-only scope (compliance staff, or ROOT filtering by firm) is answered from the
         // owner's own firm column (V56, kept exact by triggers), so the owner table alone is
@@ -120,18 +183,226 @@ public class IndividualQuery {
         } else if (f.residence() == Residence.UNANSWERED) {
             where.append(" AND n.residence_country IS NULL");
         }
-        if (f.pepFlagged()) where.append(PEP_FLAGGED_SQL);
+        if (f.pepFlagged()) {
+            where.append(PEP_FLAGGED_SQL).append(firmSql(scope, params, "f.real_estate_firm_id")).append(")");
+        }
+        if (f.excludeDealId() != null) {
+            // By identity, which every live owner has, so it covers the deal's own records too. Read
+            // from that one deal's structures: the searched owners need no join to theirs.
+            where.append(" AND n.identity_key NOT IN (SELECT xn.identity_key FROM ownership_node xn"
+                    + " JOIN ownership_structure xs ON xs.id = xn.ownership_structure_id"
+                    + " WHERE xs.deal_id = :excludeDeal)");
+            params.addValue("excludeDeal", f.excludeDealId());
+        }
         if (pattern != null) {
-            where.append(searchSql(scope, pattern));
+            where.append(nameSql(scope, pattern, "ownership_node", "n"));
             params.addValue("q", pattern);
         }
+        return from.toString() + where;
+    }
 
-        long total = jdbc.queryForObject(PageRequests.cappedCountSql(from.toString() + where), params, Long.class);
+    /**
+     * One row of a register that keeps past versions.
+     *
+     * @param nodeId        the owner; when {@code versionNodeId} is set, possibly no longer live
+     * @param versionNodeId the {@code deal_version_node} the row is read from, or null when the
+     *                      owner qualifies as they stand on the live deal
+     */
+    public record RegisterRef(Long nodeId, Long versionNodeId) {}
+
+    /** One page of {@link RegisterRef}s; {@code total} and {@code exact} as in {@link IdPage}. */
+    public record RegisterPage(List<RegisterRef> refs, long total, boolean exact) {}
+
+    /**
+     * A register that keeps past versions: Beneficial Owners, Overseas Residents, CDD Exceptions and
+     * PEPs ({@link Filter#keepsPast}). Every owner who qualifies as they stand now, plus every owner who
+     * does not but did in a past verified version: removed from the deal, re-verified, re-screened.
+     * Each once, as the live owner if they qualify, else from the newest version in which they did.
+     * Newest owner first.
+     *
+     * <p>Neither half looks for its owners by comparing versions with deals. Exceptions and PEPs
+     * start from the qualifying rows, which are few and each have a partial index (V57 and V87, V80
+     * and V85). Nearly every owner qualifies for Beneficial Owners, so there it is the removed ones
+     * that are few, and they are marked as they go (V86), with whether they were overseas (V87).
+     *
+     * <p>One statement over both sources rather than one after the other: the total and the paging
+     * then hold at any size, where stopping at the count cap would silently drop records.
+     *
+     * <p>Takes the filter's firm, branch, type and name. Versions are scoped on the live deal, like
+     * the live rows.
+     */
+    public RegisterPage registerPage(DealScope scope, Filter f, int limit, long offset) {
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        String live = liveFromWhere(scope, f, params);
+        String past = pastFromWhere(scope, f, params);
+
+        long total = jdbc.queryForObject(PageRequests.cappedCountSql(" FROM (SELECT n.id, CAST(NULL AS BIGINT)" + live
+                + " UNION ALL (" + pastSelect(f) + past + pastOrder(f) + ")) ex"), params, Long.class);
         boolean exact = total <= PageRequests.COUNT_CAP;
-        if (total == 0 || (exact && offset >= total)) return new IdPage(List.of(), total, exact);
+        if (total == 0 || (exact && offset >= total)) return new RegisterPage(List.of(), total, exact);
+        return new RegisterPage(registerRefs(f, live, past, params, limit, offset), total, exact);
+    }
+
+    /**
+     * The next owners of the same register after {@code beforeNodeId} (null for the first), without
+     * the total. For the export, which reads all of it: continuing from the last row costs the same
+     * at the end as at the start, where an offset reads everything before it again each time.
+     */
+    public List<RegisterRef> registerAfter(DealScope scope, Filter f, int limit, Long beforeNodeId) {
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        String live = liveFromWhere(scope, f, params);
+        String past = pastFromWhere(scope, f, params);
+        if (beforeNodeId != null) {
+            live += " AND n.id < :before";
+            past += " AND vn.source_node_id < :before";
+            params.addValue("before", beforeNodeId);
+        }
+        return registerRefs(f, live, past, params, limit, 0);
+    }
+
+    /**
+     * Both halves in order and cut to what the page can need before they are merged. Without the cut
+     * each was read whole: 112 ms a page rather than 0.1 for a firm of 25k deals.
+     */
+    private List<RegisterRef> registerRefs(Filter f, String live, String past, MapSqlParameterSource params,
+                                           int limit, long offset) {
+        params.addValue("limit", limit).addValue("offset", offset).addValue("reach", offset + limit);
+        return jdbc.query("SELECT ex.node_id, ex.version_node_id FROM ("
+                        + "(SELECT n.id AS node_id, CAST(NULL AS BIGINT) AS version_node_id" + live
+                        + " ORDER BY n.id DESC LIMIT :reach) UNION ALL (" + pastSelect(f) + past
+                        + " ORDER BY vn.source_node_id DESC" + (f.removedOwners() ? "" : ", vn.id DESC") + " LIMIT :reach)) ex"
+                        + " ORDER BY ex.node_id DESC LIMIT :limit OFFSET :offset", params,
+                (rs, i) -> new RegisterRef(rs.getLong("node_id"), rs.getObject("version_node_id", Long.class)));
+    }
+
+    /** One row an owner: their newest qualifying copy, except that a removed owner has only one marked. */
+    private static String pastSelect(Filter f) {
+        return f.removedOwners() ? "SELECT vn.source_node_id, vn.id"
+                : "SELECT DISTINCT ON (vn.source_node_id) vn.source_node_id, vn.id";
+    }
+
+    /** What {@code DISTINCT ON} needs to pick by. */
+    private static String pastOrder(Filter f) {
+        return f.removedOwners() ? "" : " ORDER BY vn.source_node_id DESC, vn.id DESC";
+    }
+
+    /** The version half of {@link #registerPage}: owners the live half does not list. */
+    private String pastFromWhere(DealScope scope, Filter f, MapSqlParameterSource params) {
+        if (f.pepFlagged()) {
+            return firmKeyedFromWhere(scope, f, params, " FROM deal_version_pep_check pc"
+                            + " JOIN deal_version_node vn ON vn.deal_version_id = pc.deal_version_id"
+                            + " AND vn.source_node_id = pc.source_node_id",
+                    "pc.status IN ('FAILED', 'OVERRIDDEN')", "pc.real_estate_firm_id")
+                    // Of the type the live half lists: one re-typed since is not listed there.
+                    + " AND NOT EXISTS (SELECT 1 FROM ownership_node ln"
+                    + " JOIN pep_check f ON f.ownership_node_id = ln.id"
+                    + " WHERE ln.id = vn.source_node_id AND ln.node_type = vn.node_type AND " + STANDING_FLAG + ")";
+        }
+        if (f.removedOwners()) {
+            // Marked only while the owner is off the deal: one added back is unmarked (V87).
+            return firmKeyedFromWhere(scope, f, params, " FROM deal_version_node vn",
+                    f.residence() == Residence.OVERSEAS ? "vn.removed_overseas" : "vn.removed_firm_id IS NOT NULL",
+                    "vn.removed_firm_id");
+        }
+        return firmKeyedFromWhere(scope, f, params, " FROM deal_version_node vn",
+                "vn.verification_status = '" + EXCEPTION + "'", "vn.exception_firm_id")
+                + " AND NOT EXISTS (SELECT 1 FROM ownership_node ln WHERE ln.id = vn.source_node_id"
+                + " AND ln.verification_status = '" + EXCEPTION + "')";
+    }
+
+    /**
+     * {@code from} and {@code where} over a register's past rows, narrowed to the scope by the firm
+     * those rows carry themselves (V85 to V87), as the live half is by the owner's (V56). A firm-wide
+     * scope then needs no deal at all, and asking for the firm on the deal as well made the planner
+     * start from every deal the firm has. The deal is joined only for a branch or an agent.
+     */
+    private String firmKeyedFromWhere(DealScope scope, Filter f, MapSqlParameterSource params,
+                                      String from, String where, String firmColumn) {
+        StringBuilder sql = new StringBuilder(from);
+        boolean joinDeal = scope.branchId() != null || scope.creatorId() != null;
+        if (joinDeal) {
+            sql.append(" JOIN deal_version v ON v.id = vn.deal_version_id JOIN deal d ON d.id = v.deal_id");
+        }
+        sql.append(" WHERE ").append(where).append(firmSql(scope, params, firmColumn));
+        if (joinDeal) scope.appendWhere(sql, params, "d");
+        appendVersionOwner(sql, scope, f, params);
+        return sql.toString();
+    }
+
+    /**
+     * {@code FROM ... WHERE ...} over the owners past versions hold ({@code vn}), in scope and
+     * matching the filter's type and name.
+     */
+    private String versionFromWhere(DealScope scope, Filter f, MapSqlParameterSource params) {
+        StringBuilder sql = new StringBuilder(" FROM deal_version_node vn"
+                + " JOIN deal_version v ON v.id = vn.deal_version_id"
+                + " JOIN deal d ON d.id = v.deal_id WHERE 1 = 1");
+        scope.appendWhere(sql, params, "d");
+        appendVersionOwner(sql, scope, f, params);
+        return sql.toString();
+    }
+
+    /** Narrows a row's own firm column to the scope's firm, so other firms' rows are never read. */
+    private static String firmSql(DealScope scope, MapSqlParameterSource params, String column) {
+        if (scope.firmId() != null) {
+            params.addValue("ownerFirm", scope.firmId());
+            return " AND " + column + " = :ownerFirm";
+        }
+        if (scope.branchId() != null) {
+            params.addValue("scopeBranch", scope.branchId());
+            return " AND " + column + " ="
+                    + " (SELECT sb.real_estate_firm_id FROM firm_branch sb WHERE sb.id = :scopeBranch)";
+        }
+        return "";
+    }
+
+    /** The filter's type and name, on a version's owners ({@code vn}). */
+    private void appendVersionOwner(StringBuilder sql, DealScope scope, Filter f, MapSqlParameterSource params) {
+        if (f.nodeType() != null) {
+            sql.append(" AND vn.node_type = '").append(f.nodeType().name()).append("'");
+        } else if (!f.allTypes()) {
+            sql.append(" AND vn.node_type = 'INDIVIDUAL'");
+        }
+        String pattern = PageRequests.containsPattern(f.q());
+        if (pattern != null) {
+            sql.append(nameSql(scope, pattern, "deal_version_node", "vn"));
+            params.addValue("q", pattern);
+        }
+    }
+
+    /**
+     * Owners found only in a past verified version of a deal: removed from it, renamed on it or
+     * changed type since. Matches name and type only, and needs a real search term. Returns
+     * {@code deal_version_node} ids.
+     *
+     * <p>Each owner once, from the newest version in which they match. Left out while the deal still
+     * has a live owner of that type and name who is the same node, or another entered with the same
+     * date of birth (removed and added back): the live search already offers that one.
+     *
+     * <p>Whoever is now on the excluded deal is left out of every deal's versions, whatever name a
+     * version has them under. Those gone from it are still offered. A version copy without an
+     * identity (its owner was deleted before V81) can only be matched by the node it came from.
+     *
+     * <p>Scoped on the live deal, because a version is exactly as readable as its deal.
+     */
+    public IdPage versionPage(DealScope scope, Filter f, int limit, long offset) {
+        if (PageRequests.containsPattern(f.q()) == null) return IdPage.empty();
+        MapSqlParameterSource params = new MapSqlParameterSource();
+        String matching = versionFromWhere(scope, f, params) + NOT_STILL_LIVE_SQL;
+        if (f.excludeDealId() != null) {
+            matching += NOT_NOW_ON_EXCLUDED_DEAL_SQL;
+            params.addValue("excludeDeal", f.excludeDealId());
+        }
+
+        long total = jdbc.queryForObject(PageRequests.cappedCountSql(
+                " FROM (SELECT DISTINCT vn.source_node_id" + matching + ") past"), params, Long.class);
+        boolean exact = total <= PageRequests.COUNT_CAP;
+        if (limit <= 0 || total == 0 || (exact && offset >= total)) return new IdPage(List.of(), total, exact);
         params.addValue("limit", limit).addValue("offset", offset);
-        List<Long> ids = jdbc.queryForList("SELECT n.id" + from + where
-                + " ORDER BY n.id DESC LIMIT :limit OFFSET :offset", params, Long.class);
+        // Version copies are only ever appended, so the highest id is the newest version.
+        List<Long> ids = jdbc.queryForList("SELECT past.id FROM (SELECT DISTINCT ON (vn.source_node_id)"
+                + " vn.source_node_id, vn.id" + matching + " ORDER BY vn.source_node_id, vn.id DESC) past"
+                + " ORDER BY past.source_node_id DESC LIMIT :limit OFFSET :offset", params, Long.class);
         return new IdPage(ids, total, exact);
     }
 
@@ -149,12 +420,12 @@ public class IndividualQuery {
      *       fills the page and the count cap within a few rows.</li>
      * </ul>
      */
-    private String searchSql(DealScope scope, String pattern) {
-        String onRow = " AND n.display_name" + NAME_MATCH;
+    private String nameSql(DealScope scope, String pattern, String table, String alias) {
+        String onRow = " AND " + alias + ".display_name" + NAME_MATCH;
         if (scope.creatorId() != null) return onRow;
-        String matches = "FROM ownership_node nn WHERE nn.display_name" + NAME_MATCH;
+        String matches = "FROM " + table + " nn WHERE nn.display_name" + NAME_MATCH;
         return probe.fewerThan(matches, pattern, SearchProbe.CAP)
-                ? " AND n.id IN (SELECT nn.id " + matches + ")"
+                ? " AND " + alias + ".id IN (SELECT nn.id " + matches + ")"
                 : onRow;
     }
 }

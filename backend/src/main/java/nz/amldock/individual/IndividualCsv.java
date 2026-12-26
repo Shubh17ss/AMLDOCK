@@ -16,10 +16,11 @@ import java.util.stream.Stream;
 final class IndividualCsv {
 
     // No deal reference column: deals are named by their property address, which is already here.
-    static final String REGISTER_HEADERS = "Name,Type,Date of birth,Country of residence / incorporation,Property,Party";
-    static final String EXCEPTION_HEADERS = "Name,Type,Verified,Property,Party";
+    static final String REGISTER_HEADERS =
+            "Name,Type,Date of birth,Country of residence / incorporation,Property,Version,Party";
+    static final String EXCEPTION_HEADERS = "Name,Type,Verified,Property,Version,Party";
     static final String PEP_HEADERS =
-            "Name,Date of birth,Country of residence,PEP result,Matches,Screened,Override note,Overridden by,Property,Party";
+            "Name,Date of birth,Country of residence,PEP result,Matches,Screened,Override note,Overridden by,Property,Version,Party";
 
     private IndividualCsv() {}
 
@@ -27,13 +28,19 @@ final class IndividualCsv {
         return line(r.displayName(), typeLabel(r.nodeType()),
                 r.dateOfBirth() == null ? "" : r.dateOfBirth().toString(),
                 countryName(r.countryOfResidence()),
-                r.propertyAddress(), sideLabel(r.side()));
+                r.propertyAddress(), versionLabel(r), sideLabel(r.side()));
     }
 
     static String exceptionRow(IndividualRowDto r) {
         return line(r.displayName(), typeLabel(r.nodeType()),
                 r.verifiedAt() == null ? "" : r.verifiedAt().toString(),
-                r.propertyAddress(), sideLabel(r.side()));
+                r.propertyAddress(),
+                versionLabel(r), sideLabel(r.side()));
+    }
+
+    /** The verified version a row is read from; blank when it is the live owner's. */
+    private static String versionLabel(IndividualRowDto r) {
+        return r.versionNo() == null ? "" : "v" + r.versionNo();
     }
 
     static String pepRow(IndividualRowDto r) {
@@ -46,7 +53,7 @@ final class IndividualCsv {
                 p == null || p.completedAt() == null ? "" : p.completedAt().toString(),
                 p == null ? "" : p.overrideNote(),
                 p == null ? "" : p.overrideBy(),
-                r.propertyAddress(), sideLabel(r.side()));
+                r.propertyAddress(), versionLabel(r), sideLabel(r.side()));
     }
 
     /** Same words as the PEP tab (frontend/src/features/ownership/pepDisplay.js). */

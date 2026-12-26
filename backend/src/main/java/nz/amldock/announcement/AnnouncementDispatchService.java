@@ -169,6 +169,7 @@ public class AnnouncementDispatchService {
         put(data, "message", a.getMessage());
         data.put("message", data.get("message").replace("\r\n", "\n").replace("\n", "<br>"));
         data.put("appUrl", appBaseUrl + "/dashboard");
+        // Not in the template any more; still supplied for SES's older copy. See EmailLayout.logoUrl.
         data.put("logoUrl", EmailLayout.logoUrl(appBaseUrl));
         return data;
     }
