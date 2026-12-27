@@ -241,6 +241,16 @@ class OwnerCopyDbTest {
 
     /* ---------- owners only an older verified version still has ---------- */
 
+    /** The registers are read by branch; the picker is not: an owner is on file for the firm. */
+    @Test
+    void anOfficerFindsAnOwnerOnAnotherBranchsDeal() {
+        ownership.createNode(sourceDeal, null, node(NodeType.INDIVIDUAL, "Wiremu Tahi", Map.of()));
+        jdbc.update("UPDATE firm_branch SET name = 'Newmarket' WHERE id = :b", Map.of("b", branch));   // names are unique in a firm
+        jdbc.update("UPDATE deal SET firm_branch_id = :b WHERE id = :d", Map.of("b", newBranch(firm), "d", sourceDeal));
+
+        assertThat(pick(NodeType.INDIVIDUAL, "wiremu")).hasSize(1);
+    }
+
     @Test
     void anOwnerRemovedAfterAReopenIsFoundInTheVersionThatHadThem() {
         verifyAndReopen(sourceDeal);

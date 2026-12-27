@@ -46,6 +46,11 @@ public class IndividualQuery {
                          Residence residence, String verification, NodeType nodeType, boolean pepFlagged,
                          Long excludeDealId) {
 
+        /** Asks for a state few owners are in, each with a partial index by branch (V88). */
+        boolean sparse() {
+            return residence != null || verification != null || pepFlagged;
+        }
+
         /**
          * Beneficial Owners and Overseas Residents: who is on the deals, rather than what was decided
          * about them. Their past half is the owners since removed, marked as they go (V86, V87).
@@ -93,7 +98,7 @@ public class IndividualQuery {
      * that answered (PASSED, FAILED or OVERRIDDEN) after it. A run still queued or in flight, one
      * that errored, or one superseded before it started answered nothing, so it neither adds an
      * owner nor takes one off. Driven from the flagged runs (idx_pep_check_flagged, V80), which are
-     * few, rather than from every owner in scope. Left open for {@link #firmSql}; the caller
+     * few, rather than from every owner in scope. Left open for {@link #branchSql}; the caller
      * closes the bracket.
      */
     static final String PEP_FLAGGED_SQL = " AND n.id IN ("
@@ -143,13 +148,11 @@ public class IndividualQuery {
     /** {@code FROM ... WHERE ...} over the live owners ({@code n}) in scope that match the filter. */
     private String liveFromWhere(DealScope scope, Filter f, MapSqlParameterSource params) {
         String pattern = PageRequests.containsPattern(f.q());
-        // A firm-only scope (compliance staff, or ROOT filtering by firm) is answered from the
-        // owner's own firm column (V56, kept exact by triggers), so the owner table alone is
-        // enough: no join through structure and deal, and the register walks the (firm, id DESC)
-        // indexes and stops after the page. The deal is joined only when it narrows further (an
-        // agent, a branch); search reads the owner's own name, so it never needs the deal.
-        boolean firmOnly = scope.firmId() != null && scope.branchId() == null && scope.creatorId() == null;
-        boolean joinDeal = !firmOnly;
+        // The owner carries its own branch and firm (V88, V56, kept exact by triggers), so this table
+        // alone answers for either: no join through structure and deal, and a register walks the
+        // (branch, id DESC) indexes and stops after the page. Only an agent's scope needs the deal,
+        // to ask whether it is theirs. Search reads the owner's own name, so it never does.
+        boolean joinDeal = scope.creatorId() != null;
         StringBuilder from = new StringBuilder(" FROM ownership_node n");
         if (joinDeal) {
             from.append(" JOIN ownership_structure s ON s.id = n.ownership_structure_id")
@@ -157,10 +160,13 @@ public class IndividualQuery {
         }
         StringBuilder where = new StringBuilder(" WHERE 1 = 1");
         if (joinDeal) scope.appendWhere(where, params, "d");
-        // With a firm in scope the owner's firm column is the index-friendly form of it.
-        if (scope.firmId() != null) {
+        // A whole firm by its own column, for the owner picker. A sparse state is indexed by branch
+        // only (V88), so there the firm is its branches.
+        if (scope.branchId() == null && scope.firmId() != null && !f.sparse()) {
             where.append(" AND n.real_estate_firm_id = :ownerFirm");
             params.addValue("ownerFirm", scope.firmId());
+        } else {
+            where.append(branchSql(scope, params, "n.firm_branch_id"));
         }
         if (f.nodeType() != null) {
             // Inlined like the verification status below; safe for the same reason (an enum name).
@@ -184,7 +190,7 @@ public class IndividualQuery {
             where.append(" AND n.residence_country IS NULL");
         }
         if (f.pepFlagged()) {
-            where.append(PEP_FLAGGED_SQL).append(firmSql(scope, params, "f.real_estate_firm_id")).append(")");
+            where.append(PEP_FLAGGED_SQL).append(branchSql(scope, params, "f.firm_branch_id")).append(")");
         }
         if (f.excludeDealId() != null) {
             // By identity, which every live owner has, so it covers the deal's own records too. Read
@@ -195,7 +201,7 @@ public class IndividualQuery {
             params.addValue("excludeDeal", f.excludeDealId());
         }
         if (pattern != null) {
-            where.append(nameSql(scope, pattern, "ownership_node", "n"));
+            where.append(nameSql(scope, true, pattern, "ownership_node", "n"));
             params.addValue("q", pattern);
         }
         return from.toString() + where;
@@ -224,6 +230,8 @@ public class IndividualQuery {
      * start from the qualifying rows, which are few and each have a partial index (V57 and V87, V80
      * and V85). Nearly every owner qualifies for Beneficial Owners, so there it is the removed ones
      * that are few, and they are marked as they go (V86), with whether they were overseas (V87).
+     * Each of those rows carries its branch, first in its index (V88), so a register reads one
+     * branch's and no others.
      *
      * <p>One statement over both sources rather than one after the other: the total and the paging
      * then hold at any size, where stopping at the count cap would silently drop records.
@@ -289,10 +297,10 @@ public class IndividualQuery {
     /** The version half of {@link #registerPage}: owners the live half does not list. */
     private String pastFromWhere(DealScope scope, Filter f, MapSqlParameterSource params) {
         if (f.pepFlagged()) {
-            return firmKeyedFromWhere(scope, f, params, " FROM deal_version_pep_check pc"
+            return branchKeyedFromWhere(scope, f, params, " FROM deal_version_pep_check pc"
                             + " JOIN deal_version_node vn ON vn.deal_version_id = pc.deal_version_id"
                             + " AND vn.source_node_id = pc.source_node_id",
-                    "pc.status IN ('FAILED', 'OVERRIDDEN')", "pc.real_estate_firm_id")
+                    "pc.status IN ('FAILED', 'OVERRIDDEN')", "pc.firm_branch_id")
                     // Of the type the live half lists: one re-typed since is not listed there.
                     + " AND NOT EXISTS (SELECT 1 FROM ownership_node ln"
                     + " JOIN pep_check f ON f.ownership_node_id = ln.id"
@@ -300,33 +308,51 @@ public class IndividualQuery {
         }
         if (f.removedOwners()) {
             // Marked only while the owner is off the deal: one added back is unmarked (V87).
-            return firmKeyedFromWhere(scope, f, params, " FROM deal_version_node vn",
-                    f.residence() == Residence.OVERSEAS ? "vn.removed_overseas" : "vn.removed_firm_id IS NOT NULL",
-                    "vn.removed_firm_id");
+            return branchKeyedFromWhere(scope, f, params, " FROM deal_version_node vn",
+                    f.residence() == Residence.OVERSEAS ? "vn.removed_overseas" : "vn.removed_branch_id IS NOT NULL",
+                    "vn.removed_branch_id");
         }
-        return firmKeyedFromWhere(scope, f, params, " FROM deal_version_node vn",
-                "vn.verification_status = '" + EXCEPTION + "'", "vn.exception_firm_id")
+        return branchKeyedFromWhere(scope, f, params, " FROM deal_version_node vn",
+                "vn.verification_status = '" + EXCEPTION + "'", "vn.exception_branch_id")
                 + " AND NOT EXISTS (SELECT 1 FROM ownership_node ln WHERE ln.id = vn.source_node_id"
                 + " AND ln.verification_status = '" + EXCEPTION + "')";
     }
 
     /**
-     * {@code from} and {@code where} over a register's past rows, narrowed to the scope by the firm
-     * those rows carry themselves (V85 to V87), as the live half is by the owner's (V56). A firm-wide
-     * scope then needs no deal at all, and asking for the firm on the deal as well made the planner
-     * start from every deal the firm has. The deal is joined only for a branch or an agent.
+     * {@code from} and {@code where} over a register's past rows, narrowed to the scope by the branch
+     * those rows carry themselves (V88), as the live half is by the owner's. The deal is joined only
+     * for an agent: asking it for the branch as well made the planner start from every deal there.
      */
-    private String firmKeyedFromWhere(DealScope scope, Filter f, MapSqlParameterSource params,
-                                      String from, String where, String firmColumn) {
+    private String branchKeyedFromWhere(DealScope scope, Filter f, MapSqlParameterSource params,
+                                        String from, String where, String branchColumn) {
         StringBuilder sql = new StringBuilder(from);
-        boolean joinDeal = scope.branchId() != null || scope.creatorId() != null;
+        boolean joinDeal = scope.creatorId() != null;
         if (joinDeal) {
             sql.append(" JOIN deal_version v ON v.id = vn.deal_version_id JOIN deal d ON d.id = v.deal_id");
         }
-        sql.append(" WHERE ").append(where).append(firmSql(scope, params, firmColumn));
+        sql.append(" WHERE ").append(where).append(branchSql(scope, params, branchColumn));
         if (joinDeal) scope.appendWhere(sql, params, "d");
-        appendVersionOwner(sql, scope, f, params);
+        appendVersionOwner(sql, scope, true, f, params);
         return sql.toString();
+    }
+
+    /**
+     * Narrows a row's own branch column to the scope, so other branches' rows are never read.
+     *
+     * <p>With a firm in scope as well, the branch must be one of its own. The firm is the actor's and
+     * the branch is only what they asked for ({@link DealScope#forActor}), so without this an officer
+     * could name another firm's branch and be shown it.
+     */
+    private static String branchSql(DealScope scope, MapSqlParameterSource params, String column) {
+        if (scope.firmId() != null) params.addValue("ownerFirm", scope.firmId());
+        if (scope.branchId() != null) {
+            params.addValue("scopeBranch", scope.branchId());
+            return " AND " + column + (scope.firmId() == null ? " = :scopeBranch"
+                    : " = (SELECT sb.id FROM firm_branch sb"
+                    + " WHERE sb.id = :scopeBranch AND sb.real_estate_firm_id = :ownerFirm)");
+        }
+        return scope.firmId() == null ? "" : " AND " + column
+                + " IN (SELECT sb.id FROM firm_branch sb WHERE sb.real_estate_firm_id = :ownerFirm)";
     }
 
     /**
@@ -338,26 +364,13 @@ public class IndividualQuery {
                 + " JOIN deal_version v ON v.id = vn.deal_version_id"
                 + " JOIN deal d ON d.id = v.deal_id WHERE 1 = 1");
         scope.appendWhere(sql, params, "d");
-        appendVersionOwner(sql, scope, f, params);
+        appendVersionOwner(sql, scope, false, f, params);
         return sql.toString();
     }
 
-    /** Narrows a row's own firm column to the scope's firm, so other firms' rows are never read. */
-    private static String firmSql(DealScope scope, MapSqlParameterSource params, String column) {
-        if (scope.firmId() != null) {
-            params.addValue("ownerFirm", scope.firmId());
-            return " AND " + column + " = :ownerFirm";
-        }
-        if (scope.branchId() != null) {
-            params.addValue("scopeBranch", scope.branchId());
-            return " AND " + column + " ="
-                    + " (SELECT sb.real_estate_firm_id FROM firm_branch sb WHERE sb.id = :scopeBranch)";
-        }
-        return "";
-    }
-
     /** The filter's type and name, on a version's owners ({@code vn}). */
-    private void appendVersionOwner(StringBuilder sql, DealScope scope, Filter f, MapSqlParameterSource params) {
+    private void appendVersionOwner(StringBuilder sql, DealScope scope, boolean branchOnRow, Filter f,
+                                    MapSqlParameterSource params) {
         if (f.nodeType() != null) {
             sql.append(" AND vn.node_type = '").append(f.nodeType().name()).append("'");
         } else if (!f.allTypes()) {
@@ -365,7 +378,7 @@ public class IndividualQuery {
         }
         String pattern = PageRequests.containsPattern(f.q());
         if (pattern != null) {
-            sql.append(nameSql(scope, pattern, "deal_version_node", "vn"));
+            sql.append(nameSql(scope, branchOnRow, pattern, "deal_version_node", "vn"));
             params.addValue("q", pattern);
         }
     }
@@ -414,15 +427,19 @@ public class IndividualQuery {
      *
      * <ul>
      *   <li><b>Agent</b>: their deals are few, so the name is tested on the scoped rows.</li>
+     *   <li><b>A branch</b>, when the rows carry theirs ({@code branchOnRow}, V88): the same. Asking
+     *       how common the term is took longer than testing the branch's rows.</li>
      *   <li><b>Everyone else</b>: ask the name's trigram index how common the term is
      *       ({@link SearchProbe}). Rare: the matches through the index, intersected with the
      *       scope, costing the matches. Common: tested on the scope's owners newest first, which
      *       fills the page and the count cap within a few rows.</li>
      * </ul>
      */
-    private String nameSql(DealScope scope, String pattern, String table, String alias) {
-        String onRow = " AND " + alias + ".display_name" + NAME_MATCH;
-        if (scope.creatorId() != null) return onRow;
+    private String nameSql(DealScope scope, boolean branchOnRow, String pattern, String table, String alias) {
+        // "|| ''" keeps the name's index out of it. Left to choose, the planner also read every match
+        // on the platform from that index (200k for a common name) to test a list of 200.
+        String onRow = " AND " + alias + ".display_name || ''" + NAME_MATCH;
+        if (scope.creatorId() != null || (scope.branchId() != null && branchOnRow)) return onRow;
         String matches = "FROM " + table + " nn WHERE nn.display_name" + NAME_MATCH;
         return probe.fewerThan(matches, pattern, SearchProbe.CAP)
                 ? " AND " + alias + ".id IN (SELECT nn.id " + matches + ")"

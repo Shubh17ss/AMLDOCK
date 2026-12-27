@@ -61,15 +61,22 @@ class IndividualQuerySearchTest {
     void aCommonNameIsTestedOnTheOwnerRowWithoutJoiningTheDeal() {
         when(probe.fewerThan(anyString(), anyString(), anyLong())).thenReturn(false);
         assertThat(countSql(FIRM, "Smith"))
-                .contains("n.display_name ILIKE")
+                .contains("n.display_name || '' ILIKE")
                 .doesNotContain("JOIN deal", "n.id IN (SELECT nn.id");
     }
 
     @Test
-    void aBranchScopeJoinsTheDealForTheScopeOnly() {
-        when(probe.fewerThan(anyString(), anyString(), anyLong())).thenReturn(false);
-        assertThat(countSql(BRANCH, "Smith")).contains("JOIN deal d ON", "d.firm_branch_id = :scopeBranch",
-                "n.display_name ILIKE");
+    void aBranchIsReadOffTheOwnersOwnColumnAndTestedRowByRow() {
+        assertThat(countSql(BRANCH, "Smith")).contains("n.firm_branch_id = (SELECT", "n.display_name || '' ILIKE")
+                .doesNotContain("JOIN deal");
+        verify(probe, never()).fewerThan(anyString(), anyString(), anyLong());
+    }
+
+    /** The branch is only what the caller asked for; the firm is theirs. */
+    @Test
+    void aBranchAskedForWithinAFirmMustBeOneOfItsOwn() {
+        assertThat(countSql(BRANCH, null))
+                .contains("sb.id = :scopeBranch AND sb.real_estate_firm_id = :ownerFirm");
     }
 
     @Test
@@ -80,7 +87,7 @@ class IndividualQuerySearchTest {
 
     @Test
     void agentsAreNotProbedTheirFewDealsAreTestedRowByRow() {
-        assertThat(countSql(AGENT, "Smith")).contains("JOIN deal d ON", "n.display_name ILIKE");
+        assertThat(countSql(AGENT, "Smith")).contains("JOIN deal d ON", "n.display_name || '' ILIKE");
         verify(probe, never()).fewerThan(anyString(), anyString(), anyLong());
     }
 
@@ -107,7 +114,7 @@ class IndividualQuerySearchTest {
 
     @Test
     void anAgentsPastVersionsAreTheirOwnDealsOnly() {
-        assertThat(versionCountSql(AGENT, "Smith")).contains(":scopeCreator", "vn.display_name ILIKE");
+        assertThat(versionCountSql(AGENT, "Smith")).contains(":scopeCreator", "vn.display_name || '' ILIKE");
         verify(probe, never()).fewerThan(anyString(), anyString(), anyLong());
     }
 
@@ -126,19 +133,22 @@ class IndividualQuerySearchTest {
         verify(jdbc).queryForObject(sql.capture(), any(SqlParameterSource.class), eq(Long.class));
         String[] halves = sql.getValue().split("UNION ALL");
         assertThat(halves).hasSize(2);
-        assertThat(halves[0]).contains("FROM ownership_node n", "d.firm_branch_id = :scopeBranch",
+        assertThat(halves[0]).contains("FROM ownership_node n", "n.firm_branch_id = (SELECT",
                 "n.verification_status = 'VERIFIED_WITH_EXCEPTION'");
-        assertThat(halves[1]).contains("FROM deal_version_node vn", "d.firm_branch_id = :scopeBranch",
+        assertThat(halves[1]).contains("FROM deal_version_node vn", "vn.exception_branch_id = (SELECT",
                 "vn.verification_status = 'VERIFIED_WITH_EXCEPTION'");
+        assertThat(sql.getValue()).doesNotContain("JOIN deal");
     }
 
     @Test
-    void pepsStartFromTheFirmsOwnFlaggedResultsInBothHalves() {
-        assertThat(pepHalves(FIRM)[0]).contains("FROM pep_check f", "f.real_estate_firm_id = :ownerFirm");
-        assertThat(pepHalves(FIRM)[1]).contains("FROM deal_version_pep_check pc", "pc.real_estate_firm_id = :ownerFirm")
+    void pepsStartFromTheBranchsOwnFlaggedResultsInBothHalves() {
+        assertThat(pepHalves(BRANCH)[0]).contains("FROM pep_check f", "f.firm_branch_id = (SELECT")
+                .doesNotContain("JOIN deal");
+        assertThat(pepHalves(BRANCH)[1]).contains("FROM deal_version_pep_check pc", "pc.firm_branch_id = (SELECT")
                 .doesNotContain("JOIN deal d");
-        // Narrower than a firm still has to ask the deal.
-        assertThat(pepHalves(BRANCH)[1]).contains("d.firm_branch_id = :scopeBranch", "pc.real_estate_firm_id =");
+        // A whole firm is its branches.
+        assertThat(pepHalves(FIRM)[1]).contains("pc.firm_branch_id IN (SELECT").doesNotContain("JOIN deal d");
+        // An agent still has to ask the deal whether it is theirs.
         assertThat(pepHalves(AGENT)[1]).contains(":scopeCreator");
     }
 

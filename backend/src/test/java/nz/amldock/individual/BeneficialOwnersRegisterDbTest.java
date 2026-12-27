@@ -310,7 +310,64 @@ class BeneficialOwnersRegisterDbTest {
         assertThat(register(null)).hasSize(1);
     }
 
+    /** The app always asks for one branch, and a branch is read off the rows' own column (V88). */
+    @Test
+    void aBranchListsItsOwnRowsAndADealMovedBetweenBranchesTakesThemAlong() {
+        NodeDto ann = ownership.createNode(deal, null, node(NodeType.INDIVIDUAL, "Ann Marsh", Map.of()));
+        verifyAndReopen();
+        ownership.deleteNode(deal, ann.id(), true);
+        Long otherBranch = newBranch(firm);
+        assertThat(onBranch(branch)).hasSize(2);
+        assertThat(onBranch(otherBranch)).isEmpty();
+
+        jdbc.update("UPDATE deal SET firm_branch_id = :b WHERE id = :d", Map.of("b", otherBranch, "d", deal));
+        assertThat(onBranch(branch)).isEmpty();
+        assertThat(onBranch(otherBranch)).hasSize(2);
+        assertThat(register(null)).hasSize(2);
+
+        // Naming another firm's branch opens nothing.
+        signInOfficer(newFirm());
+        assertThat(onBranch(otherBranch)).isEmpty();
+    }
+
+    @Test
+    void overseasOwnersAreReadByBranchAndJudgedByTheFirmTheBranchIsWith() {
+        NodeDto ann = ownership.createNode(deal, null, node(NodeType.INDIVIDUAL, "Ann Marsh", Map.of()));
+        livesIn(tom, "AU");
+        livesIn(ann, "AU");
+        verifyAndReopen();
+        ownership.deleteNode(deal, ann.id(), true);
+        Long otherBranch = newBranch(firm);
+        assertThat(overseasOn(branch)).hasSize(2);
+        assertThat(overseasOn(otherBranch)).isEmpty();
+
+        jdbc.update("UPDATE deal SET firm_branch_id = :b WHERE id = :d", Map.of("b", otherBranch, "d", deal));
+        assertThat(overseasOn(branch)).isEmpty();
+        assertThat(overseasOn(otherBranch)).hasSize(2);
+
+        // To an Australian firm, someone in Australia is not overseas.
+        Long australian = newFirm();
+        jdbc.update("UPDATE real_estate_firm SET country = 'AU' WHERE id = :f", Map.of("f", australian));
+        jdbc.update("UPDATE firm_branch SET real_estate_firm_id = :f WHERE id = :b", Map.of("f", australian, "b", otherBranch));
+        signInOfficer(australian);
+        List<IndividualRowDto> all = onBranch(otherBranch);
+        List<IndividualRowDto> overseas = overseasOn(otherBranch);
+        // Back to its own firm before anything can fail: the clean-up goes firm by firm.
+        jdbc.update("UPDATE firm_branch SET real_estate_firm_id = :f WHERE id = :b", Map.of("f", firm, "b", otherBranch));
+        assertThat(all).hasSize(2);
+        assertThat(overseas).isEmpty();
+    }
+
     /* ---------- helpers ---------- */
+
+    private List<IndividualRowDto> onBranch(Long branchId) {
+        return individuals.list(new IndividualQuery.Filter(null, branchId, true, null, null, null), PageRequests.of(0, 25)).items();
+    }
+
+    private List<IndividualRowDto> overseasOn(Long branchId) {
+        return individuals.list(new IndividualQuery.Filter(null, branchId, true, null,
+                IndividualQuery.Residence.OVERSEAS, null), PageRequests.of(0, 25)).items();
+    }
 
     private IndividualQuery.Filter filter(String q) {
         return new IndividualQuery.Filter(null, null, true, q, null, null);
