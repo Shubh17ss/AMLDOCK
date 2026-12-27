@@ -1,11 +1,12 @@
 import {
-  Box, Chip, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography,
+  Box, Chip, Paper, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography,
 } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import { countryName, flagClass } from '../../data/countries.js';
 import { nodeTypeLabel } from '../../api/ownership.js';
 import { tokens, fonts } from '../../theme/theme.js';
 import { dealName } from '../../utils/dealName.js';
+import { VersionChip } from '../../features/deal/assurance/AssuranceDialog.jsx';
 
 const dateFmt = new Intl.DateTimeFormat('en-NZ', { day: '2-digit', month: 'short', year: 'numeric' });
 
@@ -36,12 +37,12 @@ export function CountryCell({ code }) {
  * A row's way through to its deal: the property address as a blue link, cut short with the full
  * address on hover. Every CDD register uses it so they read alike.
  */
-export function PropertyLink({ dealId, address }) {
+export function PropertyLink({ dealId, address, versionNo = null }) {
   return (
     <Tooltip title={address ?? ''}>
       <Box
         component={RouterLink}
-        to={`/deals/${dealId}`}
+        to={versionNo != null ? `/deals/${dealId}?version=${versionNo}&tab=structure` : `/deals/${dealId}`}
         sx={{
           display: 'block', maxWidth: 320, color: tokens.blue,
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
@@ -79,7 +80,7 @@ export function IndividualsTable({ rows, loading, emptyMessage, showDateOfBirth 
         </TableHead>
         <TableBody>
           {rows.map((r) => (
-            <TableRow key={r.nodeId} hover>
+            <TableRow key={r.versionNodeId != null ? `v${r.versionNodeId}` : `n${r.nodeId}`} hover>
               <TableCell>{r.displayName}</TableCell>
               {/* A trust and the person behind it are two rows that otherwise look alike and read
                   very differently. The columns after this one are person-shaped and show a dash
@@ -94,8 +95,11 @@ export function IndividualsTable({ rows, loading, emptyMessage, showDateOfBirth 
               <TableCell><CountryCell code={r.countryOfResidence} /></TableCell>
               <TableCell>
                 {/* Straight to the deal the person stands on — the register is a way in, not a
-                    dead end. */}
-                <PropertyLink dealId={r.dealId} address={r.propertyAddress} />
+                    dead end. Someone no longer on the deal opens the version they were last in. */}
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <PropertyLink dealId={r.dealId} address={r.propertyAddress} versionNo={r.versionNo} />
+                  {r.versionNo != null && <VersionChip no={r.versionNo} />}
+                </Stack>
               </TableCell>
               <TableCell>
                 {/* Which side of the deal they stand on. A purchaser is recorded after the deal

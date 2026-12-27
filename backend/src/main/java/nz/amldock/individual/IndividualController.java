@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RestController;
 import jakarta.servlet.http.HttpServletResponse;
 import nz.amldock.common.web.PageRequests;
 import nz.amldock.common.web.PageResponse;
+import nz.amldock.deal.DealRefResolver;
 import nz.amldock.ownership.NodeType;
 import nz.amldock.ownership.NodeVerificationStatus;
 
@@ -28,9 +29,11 @@ import java.io.IOException;
 public class IndividualController {
 
     private final IndividualService individuals;
+    private final DealRefResolver dealRefs;
 
-    public IndividualController(IndividualService individuals) {
+    public IndividualController(IndividualService individuals, DealRefResolver dealRefs) {
         this.individuals = individuals;
+        this.dealRefs = dealRefs;
     }
 
     /**
@@ -46,7 +49,16 @@ public class IndividualController {
      * asks for trusts when a trust is being added, companies for a company.
      *
      * <p>{@code pepFlagged} narrows to owners whose latest completed PEP check failed, overridden or
-     * not, and adds that check to each row. The PEPs register.
+     * not, now or in a past verified version, and adds that check to each row. The PEPs register.
+     *
+     * <p>{@code includeVersions} adds, after the live matches, owners a name search finds only in a
+     * past verified version of a deal. Opt-in for the owner picker: the registers list who is on
+     * the deals now. The exceptions register ({@code verification=VERIFIED_WITH_EXCEPTION}) is the
+     * one that needs no asking: an exception stays listed from the version that recorded it.
+     *
+     * <p>{@code excludeDealId}, a deal's public id, leaves out the owners now on that deal,
+     * and their copies on other deals: the picker names the deal being added to, so an owner already
+     * there is not offered again.
      */
     @GetMapping
     public PageResponse<IndividualRowDto> list(@RequestParam(required = false) Long firmId,
@@ -57,12 +69,16 @@ public class IndividualController {
                                                @RequestParam(required = false) NodeVerificationStatus verification,
                                                @RequestParam(required = false) NodeType nodeType,
                                                @RequestParam(defaultValue = "false") boolean pepFlagged,
+                                               @RequestParam(defaultValue = "false") boolean includeVersions,
+                                               @RequestParam(required = false) String excludeDealId,
                                                @RequestParam(required = false) Integer page,
                                                @RequestParam(required = false) Integer size) {
         IndividualQuery.Filter f = filter(firmId, branchId, allTypes, q, residence, verification, pepFlagged);
-        return individuals.list(new IndividualQuery.Filter(f.firmId(), f.branchId(), f.allTypes(), f.q(),
-                        f.residence(), f.verification(), nodeType, f.pepFlagged()),
-                PageRequests.of(page, size));
+        IndividualQuery.Filter typed = new IndividualQuery.Filter(f.firmId(), f.branchId(), f.allTypes(), f.q(),
+                f.residence(), f.verification(), nodeType, f.pepFlagged(),
+                dealRefs.resolveNullable(excludeDealId));
+        PageRequests paging = PageRequests.of(page, size);
+        return includeVersions ? individuals.search(typed, paging) : individuals.list(typed, paging);
     }
 
     /**
@@ -88,7 +104,7 @@ public class IndividualController {
                                                  IndividualQuery.Residence residence,
                                                  NodeVerificationStatus verification, boolean pepFlagged) {
         return new IndividualQuery.Filter(firmId, branchId, allTypes, q, residence,
-                verification == null ? null : verification.name(), null, pepFlagged);
+                verification == null ? null : verification.name(), null, pepFlagged, null);
     }
 
     /**
@@ -102,5 +118,14 @@ public class IndividualController {
     @GetMapping("/{nodeId}")
     public IndividualDetailDto detail(@PathVariable Long nodeId) {
         return individuals.detail(nodeId);
+    }
+
+    /**
+     * One owner as a past verified version of their deal recorded them, addressed by the
+     * {@code versionNodeId} of an {@code includeVersions} row. Readable by whoever can read the deal.
+     */
+    @GetMapping("/versions/{versionNodeId}")
+    public IndividualDetailDto pastDetail(@PathVariable Long versionNodeId) {
+        return individuals.pastDetail(versionNodeId);
     }
 }

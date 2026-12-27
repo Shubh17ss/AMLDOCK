@@ -33,24 +33,27 @@ const panelSx = (active) => (active
  *
  * <p><strong>Choosing an existing owner copies it, it never links to it.</strong> A correction made
  * here stays off the deal it was copied from:
- *   - an individual is copied by this dialog, from field values only — never a person id — so
- *     {@code OwnershipService.createNode} mints a fresh person record;
- *   - an entity is copied by the server with everyone beneath it — shareholders, trustees, and
- *     theirs — their documents and how they hold one another ({@code OwnershipService.copyOwner}).
+ *   - the server makes the copy ({@code OwnershipService.copyOwner}): their details, documents, and
+ *     their verification with who granted it and when. Only an id is sent, so nobody can put a
+ *     verifier's name to details they edited;
+ *   - an entity comes with everyone beneath it — shareholders, trustees, and theirs — and how they
+ *     hold one another;
+ *   - an owner found in an older verified version of a deal is copied from that version.
  *
  * <p>On submit:
- *   1) POST /ownership/nodes (new, or a copied individual) or /ownership/nodes/copy (an entity)
+ *   1) POST /ownership/nodes (new) or /ownership/nodes/copy (an existing owner)
  *   2) (if parentNodeId) POST /ownership/edges — no percentage; the drawer sets that
  *
  * Props:
  *   open, onClose
+ *   dealId: the deal being added to — its own owners are left out of the search
  *   parentNodeId: number | null — if set, the new owner is linked under that parent
  *   parentLabel: string — the parent's name, named in the subtitle
  *   useTree: result of useOwnershipTree(dealId)
  *   onCreated: (nodeId) => void — the review screen opens the drawer on it
  */
 export function AddNodeDialog({
-  open, onClose, parentNodeId, parentLabel, useTree, onCreated,
+  open, onClose, dealId, parentNodeId, parentLabel, useTree, onCreated,
 }) {
   const [step, setStep] = useState('type');       // 'type' | 'person'
   const [nodeType, setNodeType] = useState(null);
@@ -84,51 +87,21 @@ export function AddNodeDialog({
     setDisplayName(detail.displayName ?? '');
   };
 
-  /**
-   * Field values, never `beneficialOwnerId`. The server creates this node its own person record;
-   * passing an id would make two deals share one, and an edit on either would rewrite both.
-   */
-  const buildPayload = () => {
-    const base = { nodeType, displayName: displayName.trim() };
-    if (!isIndividual || !person) return base;
-
-    const p = person.person ?? {};
-    return {
-      ...base,
-      dateOfBirth: person.dateOfBirth ?? null,
-      idDocumentType: person.idDocumentType ?? null,
-      idDocumentNumber: person.idDocumentNumber ?? null,
-      idDocumentCountry: person.idDocumentCountry ?? null,
-      personRoles: person.personRoles ?? [],
-      // Carried across, and now so is the evidence behind it — see below.
-      verificationStatus: person.verificationStatus ?? null,
-      // The node to copy documents from. Each becomes a new object under a new key on this deal,
-      // so neither deal can delete the other's evidence. The server checks the caller may read
-      // that deal before it copies anything.
-      copyDocumentsFromNodeId: person.nodeId,
-      person: {
-        fullName: displayName.trim(),
-        email: p.email ?? null,
-        phoneCountry: p.phoneCountry ?? null,
-        phoneNumber: p.phoneNumber ?? null,
-        occupation: p.occupation ?? null,
-        sourceOfFunds: p.sourceOfFunds ?? null,
-        countryOfResidence: p.countryOfResidence ?? null,
-        physicalAddress: p.physicalAddress ?? null,
-      },
-    };
-  };
-
   const submit = async (e) => {
     e.preventDefault();
     if (!nodeType || !displayName.trim()) return;
     setError(null);
     setSubmitting(true);
     try {
-      // An entity is copied whole on the server; an individual and a new owner go through create.
-      const created = person && !isIndividual
-        ? await useTree.copyOwner.mutateAsync(person.nodeId)
-        : await useTree.createNode.mutateAsync(buildPayload());
+      // An existing owner is copied whole on the server; only a new one goes through create.
+      let created;
+      if (person?.versionNodeId != null) {
+        created = await useTree.copyOwner.mutateAsync({ sourceVersionNodeId: person.versionNodeId });
+      } else if (person) {
+        created = await useTree.copyOwner.mutateAsync({ sourceNodeId: person.nodeId });
+      } else {
+        created = await useTree.createNode.mutateAsync({ nodeType, displayName: displayName.trim() });
+      }
       if (parentNodeId != null) {
         await useTree.createEdge.mutateAsync({
           parentNodeId,
@@ -162,8 +135,8 @@ export function AddNodeDialog({
             <Typography variant="body2" sx={{ color: tokens.muted }}>
               {onPerson
                 ? (isIndividual
-                  ? 'Search the people on your firm’s deals, or type a name to add someone new.'
-                  : `Search the ${typeLabel} owners on your firm’s deals, or type a name to add a new one.`)
+                  ? 'Search the people on your firm’s other deals, or type a name to add someone new.'
+                  : `Search the ${typeLabel} owners on your firm’s other deals, or type a name to add a new one.`)
                 : (parentNodeId != null
                   ? <>What sits under <strong>{parentLabel}</strong>?</>
                   : 'What type of owner do you want to add?')}
@@ -198,6 +171,7 @@ export function AddNodeDialog({
             <Slide direction="left" in={onPerson} appear={false} container={slideRef.current}>
               <Box sx={panelSx(onPerson)}>
                 <OwnerPicker
+                  dealId={dealId}
                   nodeType={nodeType}
                   name={displayName}
                   onNameChange={setDisplayName}

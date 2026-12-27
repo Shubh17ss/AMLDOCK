@@ -4,6 +4,10 @@ import nz.amldock.common.exception.ForbiddenException;
 import nz.amldock.deal.Deal;
 import nz.amldock.deal.DealLifecycleService;
 import nz.amldock.deal.DealRepository;
+import nz.amldock.deal.version.DealVersion;
+import nz.amldock.deal.version.DealVersionNode;
+import nz.amldock.deal.version.DealVersionNodeRepository;
+import nz.amldock.deal.version.DealVersionRepository;
 import nz.amldock.firm.FirmBranch;
 import nz.amldock.firm.FirmBranchRepository;
 import nz.amldock.ownership.dto.VerificationTrailEntryDto;
@@ -33,7 +37,10 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
-/** The verification trail: same identity, same firm, verified, and who may open each deal. */
+/**
+ * The verification trail: same identity, same firm, verified, and who may open each deal. A deal the
+ * owner has left answers from its newest version that has them.
+ */
 @ExtendWith(MockitoExtension.class)
 class VerificationTrailServiceTest {
 
@@ -42,6 +49,8 @@ class VerificationTrailServiceTest {
 
     @Mock OwnershipNodeRepository nodes;
     @Mock OwnershipStructureRepository structures;
+    @Mock DealVersionNodeRepository versionNodes;
+    @Mock DealVersionRepository versions;
     @Mock DealRepository deals;
     @Mock FirmBranchRepository branches;
     @Mock PropertyRepository properties;
@@ -51,6 +60,8 @@ class VerificationTrailServiceTest {
     VerificationTrailService service;
     final UUID identity = UUID.randomUUID();
     final List<OwnershipStructure> allStructures = new java.util.ArrayList<>();
+    final List<DealVersion> allVersions = new java.util.ArrayList<>();
+    final List<DealVersionNode> pastNodes = new java.util.ArrayList<>();
     final List<FirmBranch> allBranches = new java.util.ArrayList<>();
 
     Deal here;
@@ -62,7 +73,7 @@ class VerificationTrailServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new VerificationTrailService(nodes, structures, deals, branches, properties, users, lifecycle);
+        service = new VerificationTrailService(nodes, structures, versionNodes, versions, deals, branches, properties, users, lifecycle);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
                 new UserPrincipal(7L, "manager@firm.nz", "Manager", Role.SALES_MANAGER, FIRM, 10L, true),
                 null, List.of()));
@@ -80,8 +91,10 @@ class VerificationTrailServiceTest {
         nodeOtherFirm = node(103L, structure(22L, 3L), Instant.parse("2026-08-01T10:00:00Z"));
 
         lenient().when(nodes.findById(101L)).thenReturn(Optional.of(nodeHere));
-        lenient().when(nodes.findAllByIdentityKeyAndVerificationStatusIn(eq(identity), any()))
+        lenient().when(nodes.findAllByIdentityKey(identity))
                 .thenReturn(List.of(nodeOtherFirm, nodeElsewhere, nodeHere));
+        lenient().when(versionNodes.findAllByIdentityKey(identity)).thenReturn(pastNodes);
+        lenient().when(versions.findAllById(any())).thenReturn(allVersions);
         lenient().when(structures.findAllById(any())).thenReturn(allStructures);
         lenient().when(deals.findAllById(any())).thenReturn(List.of(here, elsewhere, otherFirm));
         lenient().when(properties.findAllById(any())).thenReturn(List.of());
@@ -113,7 +126,76 @@ class VerificationTrailServiceTest {
         assertThat(trail).extracting(VerificationTrailEntryDto::canOpen).containsExactly(true, false);
     }
 
+    @Test
+    void aDealTheyHaveLeftIsListedFromTheNewestVersionThatHasThem() {
+        leave(nodeElsewhere);
+        past(2L, 1, 102L, NodeVerificationStatus.VERIFIED, "2026-07-01T10:00:00Z");
+        past(2L, 2, 102L, NodeVerificationStatus.VERIFIED_WITH_EXCEPTION, "2026-09-05T10:00:00Z");
+
+        List<VerificationTrailEntryDto> trail = service.trail(1L, 101L);
+
+        assertThat(trail).extracting(VerificationTrailEntryDto::dealId).containsExactly("deal1", "deal2");
+        assertThat(trail.get(0).versionNo()).isNull();
+        assertThat(trail.get(1).versionNo()).isEqualTo(2);
+        assertThat(trail.get(1).verificationStatus()).isEqualTo(NodeVerificationStatus.VERIFIED_WITH_EXCEPTION);
+        assertThat(trail.get(1).verifiedAt()).isEqualTo(Instant.parse("2026-09-05T10:00:00Z"));
+        assertThat(trail.get(1).canOpen()).isTrue();
+    }
+
+    @Test
+    void theCurrentRecordSpeaksForADealTheyAreStillOn() {
+        past(2L, 1, 102L, NodeVerificationStatus.VERIFIED, "2026-07-01T10:00:00Z");
+
+        assertThat(service.trail(1L, 101L)).filteredOn(e -> e.dealId().equals("deal2")).singleElement()
+                .satisfies(e -> {
+                    assertThat(e.versionNo()).isNull();
+                    assertThat(e.verifiedAt()).isEqualTo(nodeElsewhere.getVerifiedAt());
+                });
+
+        // Unverified there since: an old version does not answer for them while they are on it.
+        nodeElsewhere.setVerificationStatus(NodeVerificationStatus.NOT_STARTED);
+        assertThat(service.trail(1L, 101L)).extracting(VerificationTrailEntryDto::dealId).containsExactly("deal1");
+    }
+
+    @Test
+    void aVersionKeepsTheFirmBoundaryAndTheDealsOwnReadRule() {
+        leave(nodeElsewhere, nodeOtherFirm);
+        past(2L, 1, 102L, NodeVerificationStatus.VERIFIED, "2026-07-01T10:00:00Z");
+        past(3L, 1, 103L, NodeVerificationStatus.VERIFIED, "2026-07-02T10:00:00Z");
+        lenient().doThrow(new ForbiddenException("other branch"))
+                .when(lifecycle).assertCanRead(eq(elsewhere), any(), any());
+
+        List<VerificationTrailEntryDto> trail = service.trail(1L, 101L);
+
+        assertThat(trail).extracting(VerificationTrailEntryDto::dealId).containsExactly("deal1", "deal2");
+        assertThat(trail.get(1).canOpen()).isFalse();
+    }
+
     /* ---------- fixtures ---------- */
+
+    /** Off their deals: only the rest are still live. */
+    private void leave(OwnershipNode... gone) {
+        List<OwnershipNode> live = new java.util.ArrayList<>(List.of(nodeOtherFirm, nodeElsewhere, nodeHere));
+        live.removeAll(List.of(gone));
+        when(nodes.findAllByIdentityKey(identity)).thenReturn(live);
+        allStructures.removeIf(s -> java.util.Arrays.stream(gone)
+                .anyMatch(n -> n.getOwnershipStructureId().equals(s.getId())));
+    }
+
+    private void past(Long dealId, int versionNo, Long nodeId, NodeVerificationStatus status, String verifiedAt) {
+        DealVersion v = org.springframework.beans.BeanUtils.instantiateClass(DealVersion.class);
+        Long versionId = dealId * 100 + versionNo;
+        ReflectionTestUtils.setField(v, "id", versionId);
+        ReflectionTestUtils.setField(v, "dealId", dealId);
+        ReflectionTestUtils.setField(v, "versionNo", versionNo);
+        allVersions.add(v);
+        OwnershipNode n = new OwnershipNode();
+        ReflectionTestUtils.setField(n, "id", nodeId);
+        n.setIdentityKey(identity);
+        n.setVerificationStatus(status);
+        n.setVerifiedAt(Instant.parse(verifiedAt));
+        pastNodes.add(DealVersionNode.copyOf(n, versionId));
+    }
 
     private void branch(Long id, Long firmId, String name) {
         FirmBranch b = new FirmBranch();

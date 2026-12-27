@@ -219,9 +219,12 @@ export async function createNode(dealId, payload, side) {
  * Copies an owner from another of the firm's deals onto this one, with everyone beneath it: their
  * details, verification, documents and how they hold one another. Returns the new owner at the top.
  * Only the source id is sent; the server reads every value off the source itself.
+ *
+ * `source` is `{ sourceNodeId }` for an owner on a live deal, or `{ sourceVersionNodeId }` for one
+ * found in an older verified version of a deal.
  */
-export async function copyOwner(dealId, sourceNodeId, side) {
-  const { data } = await apiClient.post(`/deals/${dealId}/ownership/nodes/copy`, { sourceNodeId }, sideParams(side));
+export async function copyOwner(dealId, source, side) {
+  const { data } = await apiClient.post(`/deals/${dealId}/ownership/nodes/copy`, source, sideParams(side));
   return data;
 }
 
@@ -284,10 +287,12 @@ export async function reorder(dealId, { parentNodeId = null, childNodeIds }, sid
 
 /**
  * Every deal this owner has been verified on, one row each, newest first. "The same owner" is a
- * copy made from the owner picker, which carries its source's identity.
+ * copy made from the owner picker, which carries its source's identity. `versionNo` is set when they
+ * are no longer on that deal: the row is from the newest verified version that has them.
  *
  * @returns {Promise<Array<{ nodeId, dealId, dealReference, propertyAddress, branchId, branchName,
- *   verificationStatus, verifiedAt, verifiedByName, currentDeal, canOpen }>>}
+ *   verificationStatus, verifiedAt, verifiedByName, currentDeal, canOpen,
+ *   versionNo }>>}
  */
 export async function getVerificationTrail(dealId, nodeId) {
   const { data } = await apiClient.get(`/deals/${dealId}/ownership/nodes/${nodeId}/verification-trail`);

@@ -67,6 +67,10 @@ class PepCheckServiceTest {
     @Mock FirmBranchRepository branches;
     @Mock DealLifecycleService lifecycle;
     @Mock UserRepository users;
+    @Mock nz.amldock.deal.version.DealVersionRepository versions;
+    @Mock nz.amldock.deal.version.DealVersionNodeRepository versionNodes;
+    @Mock nz.amldock.deal.version.DealVersionPepCheckRepository versionPepChecks;
+    @Mock nz.amldock.audit.AuditLogRepository auditLog;
 
     final ObjectMapper json = new ObjectMapper();
     OwnershipNode node;
@@ -76,7 +80,7 @@ class PepCheckServiceTest {
         return new PepCheckService(checks, entityCache, client, settings(enabled), nodes, structures, owners,
                 deals, branches, lifecycle, users, json,
                 // Real, but switched off: no catalog to fetch, so dataset codes stand as they are.
-                new PepReferenceData(client, settings(false)));
+                new PepReferenceData(client, settings(false)), versions, versionNodes, versionPepChecks, auditLog);
     }
 
     @BeforeEach

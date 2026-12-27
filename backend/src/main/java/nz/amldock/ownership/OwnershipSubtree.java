@@ -36,7 +36,8 @@ public class OwnershipSubtree {
      * @param nodes the root first, then everyone beneath it, nearest first
      * @param edges every edge whose parent is in {@code nodes} (so its child is too)
      */
-    public record Walk(OwnershipNode root, List<OwnershipNode> nodes, List<OwnershipEdge> edges) {}
+    public record Walk(OwnershipNodeFields root, List<? extends OwnershipNodeFields> nodes,
+                       List<? extends OwnershipEdgeFields> edges) {}
 
     /** One owner beneath the root, as the picker lists them: indented by depth, in tree order. */
     public record Line(Long nodeId, String displayName, NodeType nodeType, int depth,
@@ -50,15 +51,28 @@ public class OwnershipSubtree {
         this.edges = edges;
     }
 
-    /** Breadth-first, one query per level. Throws past {@link #MAX_NODES}. */
+    /** The live structure beneath an owner, one query per level. Throws past {@link #MAX_NODES}. */
     public Walk below(OwnershipNode root) {
-        List<Long> order = new ArrayList<>(List.of(root.getId()));
+        return walk(root, edges::findAllByParentNodeIdIn, nodes::findAllById);
+    }
+
+    /**
+     * Breadth-first from {@code root}, over the live structure or a deal version's copy of one.
+     * Both name owners by {@link OwnershipNodeFields#getNodeId()}, which is what edges point at.
+     *
+     * @param edgesFrom the edges whose parent is one of the given owners
+     * @param load      the owners with the given ids, in any order
+     */
+    public static Walk walk(OwnershipNodeFields root,
+                            Function<List<Long>, List<? extends OwnershipEdgeFields>> edgesFrom,
+                            Function<List<Long>, List<? extends OwnershipNodeFields>> load) {
+        List<Long> order = new ArrayList<>(List.of(root.getNodeId()));
         Set<Long> collected = new HashSet<>(order);
-        List<OwnershipEdge> found = new ArrayList<>();
-        List<Long> frontier = List.of(root.getId());
+        List<OwnershipEdgeFields> found = new ArrayList<>();
+        List<Long> frontier = List.of(root.getNodeId());
         while (!frontier.isEmpty()) {
             List<Long> next = new ArrayList<>();
-            for (OwnershipEdge e : edges.findAllByParentNodeIdIn(frontier)) {
+            for (OwnershipEdgeFields e : edgesFrom.apply(frontier)) {
                 found.add(e);
                 if (collected.add(e.getChildNodeId())) {
                     order.add(e.getChildNodeId());
@@ -71,9 +85,8 @@ public class OwnershipSubtree {
             }
             frontier = next;
         }
-        Map<Long, OwnershipNode> byId = nodes.findAllById(order).stream()
-                .collect(Collectors.toMap(OwnershipNode::getId, Function.identity()));
-        List<OwnershipNode> ordered = order.stream().map(byId::get).filter(java.util.Objects::nonNull).toList();
+        Map<Long, OwnershipNodeFields> byId = byNodeId(load.apply(order));
+        List<OwnershipNodeFields> ordered = order.stream().map(byId::get).filter(java.util.Objects::nonNull).toList();
         return new Walk(root, ordered, found);
     }
 
@@ -82,30 +95,33 @@ public class OwnershipSubtree {
      * the first place it is reached, with the share and role it is held by there.
      */
     public List<Line> outline(Walk walk) {
-        Map<Long, OwnershipNode> byId = walk.nodes().stream()
-                .collect(Collectors.toMap(OwnershipNode::getId, Function.identity()));
-        Map<Long, List<OwnershipEdge>> byParent = new HashMap<>();
-        for (OwnershipEdge e : walk.edges()) {
+        Map<Long, OwnershipNodeFields> byId = byNodeId(walk.nodes());
+        Map<Long, List<OwnershipEdgeFields>> byParent = new HashMap<>();
+        for (OwnershipEdgeFields e : walk.edges()) {
             byParent.computeIfAbsent(e.getParentNodeId(), k -> new ArrayList<>()).add(e);
         }
         byParent.values().forEach(list -> list.sort(Comparator
-                .comparing(OwnershipEdge::getSortOrder, Comparator.nullsLast(Comparator.naturalOrder()))
-                .thenComparing(OwnershipEdge::getId)));
+                .comparing(OwnershipEdgeFields::getSortOrder, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(OwnershipEdgeFields::getEdgeId)));
 
         List<Line> out = new ArrayList<>();
-        Set<Long> placed = new HashSet<>(Set.of(walk.root().getId()));
-        visit(walk.root().getId(), 1, byParent, byId, placed, out);
+        Set<Long> placed = new HashSet<>(Set.of(walk.root().getNodeId()));
+        visit(walk.root().getNodeId(), 1, byParent, byId, placed, out);
         return out;
     }
 
-    private static void visit(Long parentId, int depth, Map<Long, List<OwnershipEdge>> byParent,
-                              Map<Long, OwnershipNode> byId, Set<Long> placed, List<Line> out) {
-        for (OwnershipEdge e : byParent.getOrDefault(parentId, List.of())) {
-            OwnershipNode child = byId.get(e.getChildNodeId());
-            if (child == null || !placed.add(child.getId())) continue;
-            out.add(new Line(child.getId(), child.getDisplayName(), child.getNodeType(), depth,
+    private static Map<Long, OwnershipNodeFields> byNodeId(List<? extends OwnershipNodeFields> nodes) {
+        return nodes.stream().collect(Collectors.toMap(OwnershipNodeFields::getNodeId, Function.identity()));
+    }
+
+    private static void visit(Long parentId, int depth, Map<Long, List<OwnershipEdgeFields>> byParent,
+                              Map<Long, OwnershipNodeFields> byId, Set<Long> placed, List<Line> out) {
+        for (OwnershipEdgeFields e : byParent.getOrDefault(parentId, List.of())) {
+            OwnershipNodeFields child = byId.get(e.getChildNodeId());
+            if (child == null || !placed.add(child.getNodeId())) continue;
+            out.add(new Line(child.getNodeId(), child.getDisplayName(), child.getNodeType(), depth,
                     e.getPercentage(), e.getRole()));
-            visit(child.getId(), depth + 1, byParent, byId, placed, out);
+            visit(child.getNodeId(), depth + 1, byParent, byId, placed, out);
         }
     }
 }

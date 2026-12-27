@@ -73,14 +73,35 @@ class IndividualServiceTest {
     @Mock DocumentService documentService;
     @Mock OwnershipSubtree subtree;
     @Mock nz.amldock.pep.PepCheckRepository pepChecks;
+    @Mock nz.amldock.deal.version.DealVersionPepCheckRepository versionPepChecks;
     @Mock nz.amldock.user.UserRepository users;
+    @Mock nz.amldock.deal.version.DealVersionRepository versions;
+    @Mock nz.amldock.deal.version.DealVersionNodeRepository versionNodes;
+    @Mock nz.amldock.deal.version.DealVersionPersonRepository versionPeople;
+    @Mock nz.amldock.deal.version.DealVersionOwnerReader pastOwners;
 
     IndividualService service;
 
     @BeforeEach
     void setUp() {
         service = new IndividualService(dealService, dealList, query, deals, structures, nodes, owners, properties,
-                documentService, subtree, pepChecks, users);
+                documentService, subtree, pepChecks, versionPepChecks, users, versions, versionNodes, versionPeople, pastOwners);
+    }
+
+    /* ---------- the picker's search ---------- */
+
+    @Test
+    void aSearchPastTheCountCapDoesNotLookInOlderVersions() {
+        when(query.page(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyLong()))
+                .thenReturn(new nz.amldock.common.web.IdPage(List.of(), 1001, false));
+
+        var page = service.search(new IndividualQuery.Filter(null, null, false, "Smith", null, null),
+                nz.amldock.common.web.PageRequests.of(0, 8));
+
+        assertThat(page.totalExact()).isFalse();
+        verify(query, never()).versionPage(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyLong());
     }
 
     /* ---------- the register page ---------- */
@@ -98,9 +119,10 @@ class IndividualServiceTest {
         deal.setPublicId("abcdefghjkmn");
 
         when(dealList.scopeForCurrentUser(null, null)).thenReturn(new nz.amldock.deal.DealScope(null, 1L, null));
-        when(query.page(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+        when(query.registerPage(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.eq(25), org.mockito.ArgumentMatchers.eq(0L)))
-                .thenReturn(new nz.amldock.common.web.IdPage(List.of(6L, NODE_ID), 40));
+                .thenReturn(new IndividualQuery.RegisterPage(List.of(new IndividualQuery.RegisterRef(6L, null),
+                        new IndividualQuery.RegisterRef(NODE_ID, null)), 40, true));
         // findAllById hands rows back in any order; the page must keep the query's.
         when(nodes.findAllById(List.of(6L, NODE_ID))).thenReturn(List.of(first, second));
         when(structures.findAllById(List.of(STRUCTURE_ID))).thenReturn(List.of(structure()));

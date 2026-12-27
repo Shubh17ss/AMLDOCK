@@ -24,7 +24,8 @@ public class OwnershipNode extends OwnershipNodeFields {
     /**
      * Shared by every node that stands for the same person or entity across deals. A fresh node
      * gets its own; a copy made from the owner picker inherits its source's. Here rather than on
-     * {@link OwnershipNodeFields}, which also maps the per-version copy table.
+     * {@link OwnershipNodeFields} because it is required here and optional on the per-version copy:
+     * versions taken before V81 may have none.
      */
     @Column(name = "identity_key", nullable = false, updatable = false)
     private UUID identityKey = UUID.randomUUID();

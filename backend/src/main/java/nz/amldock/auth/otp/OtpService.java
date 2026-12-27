@@ -37,10 +37,6 @@ public class OtpService {
     private final PasswordEncoder encoder;
     private final EmailService email;
     private final Duration ttl;
-    // Where the emails' logo is served from. A field rather than a constructor argument so the
-    // tests that build this service by hand keep working; they get the local default.
-    @Value("${APP_BASE_URL:http://localhost:5173}")
-    private String appBaseUrl = "http://localhost:5173";
     private final int maxAttempts;
     private final int maxIssuesPerWindow;
     private final Duration issueWindow;
@@ -192,7 +188,7 @@ public class OtpService {
                 + EmailLayout.code(code)
                 + EmailLayout.finePrint("It expires in " + ttl.toMinutes()
                         + " minutes. If you didn't request this, you can ignore this email.");
-        String html = EmailLayout.page(EmailLayout.logoUrl(appBaseUrl), "Your sign-in code", body);
+        String html = EmailLayout.page("Your sign-in code", body);
         return EmailMessage.of(to, subject, html, text);
     }
 
@@ -221,7 +217,7 @@ public class OtpService {
                 + EmailLayout.code(code)
                 + EmailLayout.finePrint("It expires in " + ttl.toMinutes() + " minutes. If this wasn't you,"
                         + " ignore this email &mdash; nothing changes until the code is entered.");
-        String html = EmailLayout.page(EmailLayout.logoUrl(appBaseUrl), "Confirm your email address", body);
+        String html = EmailLayout.page("Confirm your email address", body);
         return EmailMessage.of(to, subject, html, text);
     }
 }

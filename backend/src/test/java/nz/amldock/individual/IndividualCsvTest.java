@@ -75,7 +75,7 @@ class IndividualCsvTest {
     void registerRowSpellsOutTheCountry() {
         IndividualRowDto r = row("NZ", null);
         assertThat(IndividualCsv.registerRow(r))
-                .isEqualTo("\"Mei Chen\",\"Individual\",\"1980-02-01\",\"New Zealand\",\"1 Queen St, Auckland\",\"Vendor\"");
+                .isEqualTo("\"Mei Chen\",\"Individual\",\"1980-02-01\",\"New Zealand\",\"1 Queen St, Auckland\",\"\",\"Vendor\"");
     }
 
     @Test
@@ -88,7 +88,18 @@ class IndividualCsvTest {
     void exceptionRowIsDatedByVerification() {
         IndividualRowDto r = row("NZ", Instant.parse("2026-09-01T10:00:00Z"));
         assertThat(IndividualCsv.exceptionRow(r))
-                .isEqualTo("\"Mei Chen\",\"Individual\",\"2026-09-01T10:00:00Z\",\"1 Queen St, Auckland\",\"Vendor\"");
+                .isEqualTo("\"Mei Chen\",\"Individual\",\"2026-09-01T10:00:00Z\",\"1 Queen St, Auckland\",\"\",\"Vendor\"");
+    }
+
+    @Test
+    void exceptionRowNamesTheVersionThatHoldsIt() {
+        IndividualRowDto b = row("NZ", Instant.parse("2026-09-01T10:00:00Z"));
+        IndividualRowDto r = new IndividualRowDto(b.nodeId(), b.nodeType(), b.side(), b.dealId(), b.dealReference(),
+                b.propertyAddress(), b.displayName(), b.dateOfBirth(), b.countryOfResidence(), b.personRoles(),
+                b.verificationStatus(), b.verifiedAt(), null, null, 9L, 2);
+        assertThat(IndividualCsv.exceptionRow(r)).endsWith("\"1 Queen St, Auckland\",\"v2\",\"Vendor\"");
+        assertThat(IndividualCsv.EXCEPTION_HEADERS.split(",")).hasSameSizeAs(IndividualCsv.exceptionRow(b)
+                .split("\",\""));
     }
 
     @Test
@@ -102,7 +113,7 @@ class IndividualCsvTest {
                         Instant.parse("2026-11-02T09:00:00Z")));
         assertThat(IndividualCsv.pepRow(r)).isEqualTo("\"Mei Chen\",\"1980-02-01\",\"New Zealand\","
                 + "\"Passed (manual override)\",\"2\",\"2026-11-01T09:00:00Z\",\"Different person, DOB differs\","
-                + "\"Ana Reviewer\",\"1 Queen St, Auckland\",\"Vendor\"");
+                + "\"Ana Reviewer\",\"1 Queen St, Auckland\",\"\",\"Vendor\"");
     }
 
     private static IndividualRowDto row(String country, Instant verifiedAt) {

@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -34,9 +35,11 @@ public class PepCheckController {
         this.audit = audit;
     }
 
+    /** {@code version} asks for the result that version of the deal was verified with. */
     @GetMapping
-    public PepViewDto view(@DealRef Long dealId, @PathVariable Long nodeId) {
-        return pep.view(dealId, nodeId);
+    public PepViewDto view(@DealRef Long dealId, @PathVariable Long nodeId,
+                           @RequestParam(required = false) Integer version) {
+        return version == null ? pep.view(dealId, nodeId) : pep.viewInVersion(dealId, version, nodeId);
     }
 
     @PostMapping("/run")

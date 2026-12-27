@@ -16,17 +16,19 @@ import { pepDisplay } from '../../features/ownership/pepDisplay.js';
 import { tokens, fonts } from '../../theme/theme.js';
 import { CountryCell, PropertyLink, formatListDate } from './IndividualsTable.jsx';
 import { exportIndividualsCsv } from './BeneficialOwnersPage.jsx';
+import { VersionChip } from '../../features/deal/assurance/AssuranceDialog.jsx';
 
 /**
- * Every individual on the scoped deals whose PEP check failed.
+ * Every individual whose PEP check failed, on the scoped deals or in a verified version of one.
  *
  * <p>That includes failures a reviewer has since overridden to passed. An override is a decision
  * taken over a match, so it stays on the register beside the failures still standing rather than
  * disappearing from view once cleared.
  *
- * <p>What counts is each owner's latest completed check (`pepFlagged`, decided on the server): if
- * a later re-check passes, say after a typo in the name was fixed, the owner drops off. A
- * re-check still in flight does not hide a standing failure. Scope and role narrowing are the same
+ * <p>What counts is each owner's latest completed check (`pepFlagged`, decided on the server). A
+ * re-check still in flight does not hide a standing failure. An owner who no longer has one, because
+ * they left the deal or a later check passed, is listed from the newest verified version that does,
+ * and their row opens that version. Scope and role narrowing are the same
  * as the other CDD registers, through `listIndividuals`.
  */
 export function PepsPage() {
@@ -82,7 +84,7 @@ export function PepsPage() {
             rows={rows}
             emptyMessage={query.trim()
               ? 'Nobody matches that search.'
-              : 'Nobody on this branch’s deals has a failed PEP check.'}
+              : 'No PEP check has failed on these deals or their verified versions.'}
           />
         )}
       <ListPagination data={q.data} paged={paged} />
@@ -128,7 +130,7 @@ function PepTable({ rows, emptyMessage }) {
         </TableHead>
         <TableBody>
           {rows.map((r) => (
-            <TableRow key={r.nodeId} hover>
+            <TableRow key={r.versionNodeId != null ? `v${r.versionNodeId}` : `n${r.nodeId}`} hover>
               <TableCell sx={{ minWidth: 220 }}>{r.displayName}</TableCell>
               <TableCell sx={{ fontFamily: fonts.mono, fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
                 {formatListDate(r.dateOfBirth)}
@@ -139,8 +141,12 @@ function PepTable({ rows, emptyMessage }) {
                 {formatListDate(r.pep?.completedAt)}
               </TableCell>
               <TableCell>
-                {/* The way through to the file, where the owner's PEP tab holds the matches. */}
-                <PropertyLink dealId={r.dealId} address={r.propertyAddress} />
+                {/* The way through to the file, where the owner's PEP tab holds the matches. A result
+                    only an older version holds opens that version. */}
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <PropertyLink dealId={r.dealId} address={r.propertyAddress} versionNo={r.versionNo} />
+                  {r.versionNo != null && <VersionChip no={r.versionNo} />}
+                </Stack>
               </TableCell>
             </TableRow>
           ))}

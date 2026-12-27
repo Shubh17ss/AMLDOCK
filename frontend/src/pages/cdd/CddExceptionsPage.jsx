@@ -18,6 +18,7 @@ import { tokens, fonts } from '../../theme/theme.js';
 import { formatListDate } from './IndividualsTable.jsx';
 import { exportIndividualsCsv } from './BeneficialOwnersPage.jsx';
 import { dealName } from '../../utils/dealName.js';
+import { VersionChip } from '../../features/deal/assurance/AssuranceDialog.jsx';
 
 /**
  * Every owner cleared on an exception, across the deals in scope.
@@ -26,6 +27,12 @@ import { dealName } from '../../utils/dealName.js';
  * owner, it is only visible to somebody who already thought to open that owner on that deal —
  * which is no use to the person who has to answer what the branch has accepted and why. This is
  * that list.
+ *
+ * <p>Once a deal has been verified with an exception on it, the exception stays on this list, because
+ * the law requires a record of it. If it is no longer the owner's status — they were removed,
+ * verified outright, or edited since — the row comes from the latest verified version that holds
+ * it, and links to that version. One withdrawn before the deal was ever verified is in no version,
+ * so it is not listed here; the audit log has it.
  *
  * <p>The filter runs on the server (`verification=VERIFIED_WITH_EXCEPTION`), as does the scope —
  * `listIndividuals` returns only owners behind deals the caller may read, so an agent sees their
@@ -90,7 +97,7 @@ export function CddExceptionsPage() {
             rows={rows}
             emptyMessage={query.trim()
               ? 'No exception matches that search.'
-              : 'No owner on this branch’s deals has been cleared by exception.'}
+              : 'No owner on this branch’s deals has been cleared by exception, now or in an earlier version.'}
           />
         )}
       <ListPagination data={q.data} paged={paged} />
@@ -121,7 +128,7 @@ function ExceptionsTable({ rows, emptyMessage }) {
         </TableHead>
         <TableBody>
           {rows.map((r) => (
-            <TableRow key={r.nodeId} hover>
+            <TableRow key={r.versionNodeId != null ? `v${r.versionNodeId}` : `n${r.nodeId}`} hover>
               <TableCell>{r.displayName}</TableCell>
               <TableCell sx={{ color: tokens.muted }}>{nodeTypeLabel(r.nodeType)}</TableCell>
               <TableCell sx={{ fontFamily: fonts.mono, fontSize: '0.8rem' }}>
@@ -129,19 +136,25 @@ function ExceptionsTable({ rows, emptyMessage }) {
               </TableCell>
               <TableCell>
                 {/* The address is the way through to the file. The register is where a reviewer
-                    notices an exception; the deal is where they can do anything about it. */}
-                <Tooltip title={r.propertyAddress ?? ''}>
-                  <Box
-                    component={RouterLink}
-                    to={`/deals/${r.dealId}`}
-                    sx={{
-                      display: 'block', maxWidth: 420, color: tokens.blue,
-                      overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {dealName(r.propertyAddress)}
-                  </Box>
-                </Tooltip>
+                    notices an exception; the deal is where they can do anything about it. An
+                    exception only an older version holds opens that version, where it can be seen. */}
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <Tooltip title={r.propertyAddress ?? ''}>
+                    <Box
+                      component={RouterLink}
+                      to={r.versionNo != null
+                        ? `/deals/${r.dealId}?version=${r.versionNo}&tab=structure`
+                        : `/deals/${r.dealId}`}
+                      sx={{
+                        display: 'block', maxWidth: 420, color: tokens.blue,
+                        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {dealName(r.propertyAddress)}
+                    </Box>
+                  </Tooltip>
+                  {r.versionNo != null && <VersionChip no={r.versionNo} />}
+                </Stack>
               </TableCell>
               <TableCell>
                 {/* Fixed box so a long note scrolls in place rather than stretching the row. */}

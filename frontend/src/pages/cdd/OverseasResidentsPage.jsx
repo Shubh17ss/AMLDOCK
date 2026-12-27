@@ -19,7 +19,9 @@ import { exportIndividualsCsv } from './BeneficialOwnersPage.jsx';
  *
  * <p>The overseas test runs on the server (`residence=OVERSEAS`): the deciding country recorded and
  * different from the deal's reporting-entity country — residence for a person, jurisdiction for an
- * entity (V71). It used to run here over the whole register, which a paged list cannot do.
+ * entity (V71). Someone since removed from the deal is judged by what the verified version that
+ * still has them recorded, and their row opens it. The test used to run here over the whole
+ * register, which a paged list cannot do.
  *
  * <p><strong>Someone with no residence recorded is not listed.</strong> Not being asked is not
  * evidence of living abroad, and a register that treated it as such would accuse people of an

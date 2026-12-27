@@ -72,9 +72,9 @@ public record CreateNodeRequest(
          * Where verification stands the moment the node is created. Null leaves the column at its
          * default, which is what every caller but one wants.
          *
-         * <p>The exception is the owner picker copying an individual the firm has already cleared
-         * on another deal: the status is part of what it copies, and setting it here keeps that one
-         * owner one request instead of a create followed by a patch that could half-fail. No new
+         * <p>The owner picker used to send it when copying an individual already cleared on another
+         * deal. It now copies them through {@code /nodes/copy}, which also carries who verified them
+         * and when; a status given here has neither. No new
          * privilege — {@code UpdateNodeRequest} has always carried this field, and the roles allowed
          * to create a node are exactly the roles allowed to patch it.
          */
@@ -83,8 +83,8 @@ public record CreateNodeRequest(
         /**
          * Copy the documents of this existing individual onto the new node.
          *
-         * <p>Set by the owner picker when a reviewer chooses somebody the firm has met on another
-         * deal. The caller must be able to read that deal; the service checks, because the URL this
+         * <p>For a caller that sends the details itself; the owner picker uses {@code /nodes/copy},
+         * which brings the documents too. The caller must be able to read that deal; the service checks, because the URL this
          * arrives on only speaks for the deal being added to.
          *
          * <p>Each document is copied to a new object under a new key. Sharing the source key would

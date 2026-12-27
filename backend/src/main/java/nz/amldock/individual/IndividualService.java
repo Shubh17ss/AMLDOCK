@@ -1,6 +1,7 @@
 package nz.amldock.individual;
 
 import nz.amldock.beneficialowner.BeneficialOwner;
+import nz.amldock.beneficialowner.BeneficialOwnerFields;
 import nz.amldock.beneficialowner.BeneficialOwnerRepository;
 import nz.amldock.common.exception.NotFoundException;
 import nz.amldock.deal.Deal;
@@ -12,16 +13,28 @@ import nz.amldock.deal.DealRepository;
 import nz.amldock.deal.DealScope;
 import nz.amldock.deal.DealService;
 import nz.amldock.deal.dto.DealDto;
+import nz.amldock.deal.version.DealVersion;
+import nz.amldock.deal.version.DealVersionNode;
+import nz.amldock.deal.version.DealVersionNodeRepository;
+import nz.amldock.deal.version.DealVersionPepCheck;
+import nz.amldock.deal.version.DealVersionPepCheckRepository;
+import nz.amldock.deal.version.DealVersionOwnerReader;
+import nz.amldock.deal.version.DealVersionPerson;
+import nz.amldock.deal.version.DealVersionPersonRepository;
+import nz.amldock.deal.version.DealVersionRepository;
 import nz.amldock.document.DocumentService;
 import nz.amldock.document.dto.DocumentDto;
 import nz.amldock.ownership.NodeType;
 import nz.amldock.ownership.OwnershipNode;
+import nz.amldock.ownership.OwnershipNodeFields;
 import nz.amldock.ownership.OwnershipNodeRepository;
 import nz.amldock.ownership.OwnershipStructure;
 import nz.amldock.ownership.OwnershipStructureRepository;
 import nz.amldock.ownership.OwnershipSubtree;
+import nz.amldock.ownership.StructureSide;
 import nz.amldock.ownership.dto.PersonDto;
 import nz.amldock.pep.PepCheck;
+import nz.amldock.pep.PepCheckFields;
 import nz.amldock.pep.PepCheckRepository;
 import nz.amldock.property.Property;
 import nz.amldock.property.PropertyRepository;
@@ -65,7 +78,12 @@ public class IndividualService {
     private final DocumentService documentService;
     private final OwnershipSubtree subtree;
     private final PepCheckRepository pepChecks;
+    private final DealVersionPepCheckRepository versionPepChecks;
     private final UserRepository users;
+    private final DealVersionRepository versions;
+    private final DealVersionNodeRepository versionNodes;
+    private final DealVersionPersonRepository versionPeople;
+    private final DealVersionOwnerReader pastOwners;
 
     public IndividualService(DealService dealService,
                              DealListService dealList,
@@ -78,7 +96,12 @@ public class IndividualService {
                              DocumentService documentService,
                              OwnershipSubtree subtree,
                              PepCheckRepository pepChecks,
-                             UserRepository users) {
+                             DealVersionPepCheckRepository versionPepChecks,
+                             UserRepository users,
+                             DealVersionRepository versions,
+                             DealVersionNodeRepository versionNodes,
+                             DealVersionPersonRepository versionPeople,
+                             DealVersionOwnerReader pastOwners) {
         this.dealService = dealService;
         this.dealList = dealList;
         this.query = query;
@@ -90,18 +113,120 @@ public class IndividualService {
         this.documentService = documentService;
         this.subtree = subtree;
         this.pepChecks = pepChecks;
+        this.versionPepChecks = versionPepChecks;
         this.users = users;
+        this.versions = versions;
+        this.versionNodes = versionNodes;
+        this.versionPeople = versionPeople;
+        this.pastOwners = pastOwners;
     }
 
     /**
      * One page of the register. {@link IndividualQuery} filters, searches, scopes and orders in
      * SQL and returns the page's node ids; only those rows are then loaded and mapped.
+     *
+     * <p>The registers also return owners only a past verified version still has
+     * ({@link IndividualQuery#registerPage}). Part of the filter
+     * rather than an option, so nobody can be handed an incomplete register by accident.
      */
     @Transactional(readOnly = true)
     public PageResponse<IndividualRowDto> list(IndividualQuery.Filter filter, PageRequests paging) {
         DealScope scope = dealList.scopeForCurrentUser(filter.firmId(), filter.branchId());
+        if (filter.keepsPast()) {
+            IndividualQuery.RegisterPage found = query.registerPage(scope, filter, paging.size(), paging.offset());
+            return PageResponse.of(registerRows(found.refs(), filter.pepFlagged()), paging, found.total(), found.exact());
+        }
         IdPage ids = query.page(scope, filter, paging.size(), paging.offset());
         return PageResponse.of(rows(ids.ids(), filter.pepFlagged()), paging, ids.total(), ids.exact());
+    }
+
+    /**
+     * The owner picker's search: live owners first, then those found only in a past verified version
+     * of a deal (removed from it or renamed on it since), as one paged list.
+     *
+     * <p>Not {@link #list}: a search also offers an owner still on the deal under a name only an older
+     * version has, and leaves out whoever is already on the deal being added to. The past owners match
+     * on name and type alone, so any other filter leaves them out.
+     */
+    @Transactional(readOnly = true)
+    public PageResponse<IndividualRowDto> search(IndividualQuery.Filter filter, PageRequests paging) {
+        DealScope scope = dealList.scopeForCurrentUser(filter.firmId(), filter.branchId());
+        IdPage live = query.page(scope, filter, paging.size(), paging.offset());
+        List<IndividualRowDto> items = rows(live.ids(), filter.pepFlagged());
+        // Past the count cap the live total is only a floor, so there is no telling where the past
+        // owners would start; the term is far too broad to be picking from anyway.
+        boolean livesOnly = !live.exact() || filter.residence() != null || filter.verification() != null
+                || filter.pepFlagged();
+        if (livesOnly) return PageResponse.of(items, paging, live.total(), live.exact());
+
+        IdPage past = query.versionPage(scope, filter, paging.size() - live.ids().size(),
+                Math.max(0, paging.offset() - live.total()));
+        List<IndividualRowDto> all = new java.util.ArrayList<>(items);
+        all.addAll(pastRows(past.ids(), false));
+        return PageResponse.of(all, paging, live.total() + past.total(), past.exact());
+    }
+
+    /** Rows for a register that keeps past versions, in the order given, each from its live or version source. */
+    private List<IndividualRowDto> registerRows(List<IndividualQuery.RegisterRef> refs, boolean withPep) {
+        Map<Long, IndividualRowDto> live = byId(rows(refs.stream().filter(r -> r.versionNodeId() == null)
+                .map(IndividualQuery.RegisterRef::nodeId).toList(), withPep), IndividualRowDto::nodeId);
+        Map<Long, IndividualRowDto> past = byId(pastRows(
+                distinct(refs, IndividualQuery.RegisterRef::versionNodeId), withPep), IndividualRowDto::versionNodeId);
+        return refs.stream()
+                .map(r -> r.versionNodeId() == null ? live.get(r.nodeId()) : past.get(r.versionNodeId()))
+                .filter(java.util.Objects::nonNull).toList();
+    }
+
+    /**
+     * Rows for the given version copies, in that order; {@link #rows} for owners no longer live.
+     *
+     * @param withPep also load the PEP result each version kept for its owner
+     */
+    private List<IndividualRowDto> pastRows(List<Long> versionNodeIds, boolean withPep) {
+        if (versionNodeIds.isEmpty()) return List.of();
+        Map<Long, DealVersionNode> nodeById = byId(versionNodes.findAllById(versionNodeIds), DealVersionNode::getId);
+        List<DealVersionNode> page = versionNodeIds.stream().map(nodeById::get)
+                .filter(java.util.Objects::nonNull).toList();
+        List<Long> versionIds = distinct(page, DealVersionNode::getDealVersionId);
+        Map<Long, DealVersion> versionById = byId(versions.findAllById(versionIds), DealVersion::getId);
+        Map<Long, Deal> dealById = byId(
+                deals.findAllById(distinct(List.copyOf(versionById.values()), DealVersion::getDealId)), Deal::getId);
+        Map<Long, Property> propertyById = byId(
+                properties.findAllById(distinct(List.copyOf(dealById.values()), Deal::getPropertyId)), Property::getId);
+        Map<Long, Map<Long, DealVersionPerson>> peopleByVersion = versionPeople.findAllByDealVersionIdIn(versionIds)
+                .stream().collect(Collectors.groupingBy(DealVersionPerson::getDealVersionId,
+                        Collectors.toMap(DealVersionPerson::getBeneficialOwnerId, p -> p, (a, b) -> a)));
+        Map<PastOwner, IndividualRowDto.PepSummary> pepByOwner = withPep ? pastPepSummaries(page) : Map.of();
+
+        return page.stream().map(n -> {
+            DealVersion version = versionById.get(n.getDealVersionId());
+            Deal deal = version == null ? null : dealById.get(version.getDealId());
+            if (deal == null) return null;   // removed between the id query and this load
+            Property property = propertyById.get(deal.getPropertyId());
+            DealVersionPerson person = n.getBeneficialOwnerId() == null ? null
+                    : peopleByVersion.getOrDefault(version.getId(), Map.of()).get(n.getBeneficialOwnerId());
+            return new IndividualRowDto(
+                    n.getNodeId(),
+                    n.getNodeType(),
+                    // A version holds the client's side only (DealVersionService.snapshot).
+                    StructureSide.subjectOf(deal.getTransactionType()),
+                    deal.getPublicId(),
+                    deal.getReference() != null ? deal.getReference() : "#" + deal.getPublicId(),
+                    property == null ? null : DealService.formatAddress(property),
+                    n.getDisplayName(),
+                    n.getDateOfBirth() != null ? n.getDateOfBirth()
+                            : (person == null ? null : person.getDateOfBirth()),
+                    n.getNodeType() == NodeType.INDIVIDUAL
+                            ? (person == null ? null : person.getCountryOfResidence())
+                            : n.getJurisdictionCountry(),
+                    n.getPersonRoles(),
+                    n.getVerificationStatus(),
+                    n.getVerifiedAt(),
+                    n.getVerificationNotes(),
+                    pepByOwner.get(new PastOwner(n.getDealVersionId(), n.getNodeId())),
+                    n.getId(),
+                    version.getVersionNo());
+        }).filter(java.util.Objects::nonNull).toList();
     }
 
     /**
@@ -170,14 +295,33 @@ public class IndividualService {
     /** Each owner's latest completed PEP check, with the overriding reviewer named. */
     private Map<Long, IndividualRowDto.PepSummary> pepSummaries(List<Long> nodeIds) {
         List<PepCheck> latest = pepChecks.findLatestAnsweredByNodeIds(nodeIds);
-        // Named as the PEP tab names them: full name, else email.
-        Map<Long, String> names = byId(users.findAllById(distinct(latest, PepCheck::getOverrideByUserId)), User::getId)
-                .entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey,
-                        e -> e.getValue().getFullName() != null ? e.getValue().getFullName() : e.getValue().getEmail()));
-        return latest.stream().collect(Collectors.toMap(PepCheck::getOwnershipNodeId, c ->
-                new IndividualRowDto.PepSummary(c.getId(), c.getStatus(), c.getCompletedAt(), c.getMatchCount(),
-                        c.getOverrideByUserId() == null ? null : names.get(c.getOverrideByUserId()),
-                        c.getOverrideNote(), c.getOverrideAt()), (a, b) -> a));
+        Map<Long, String> names = reviewerNames(latest);
+        return latest.stream().collect(Collectors.toMap(PepCheck::getOwnershipNodeId,
+                c -> pepSummary(c.getId(), c, names), (a, b) -> a));
+    }
+
+    /** An owner within one version. The same owner id appears in every version they were part of. */
+    private record PastOwner(Long versionId, Long nodeId) {}
+
+    /** The PEP result each version kept for its owner, with the overriding reviewer named. */
+    private Map<PastOwner, IndividualRowDto.PepSummary> pastPepSummaries(List<DealVersionNode> page) {
+        List<DealVersionPepCheck> kept = versionPepChecks.findAllByDealVersionIdInAndSourceNodeIdIn(
+                distinct(page, DealVersionNode::getDealVersionId), distinct(page, DealVersionNode::getNodeId));
+        Map<Long, String> names = reviewerNames(kept);
+        return kept.stream().collect(Collectors.toMap(c -> new PastOwner(c.getDealVersionId(), c.getNodeId()),
+                c -> pepSummary(c.getId(), c, names)));
+    }
+
+    private static IndividualRowDto.PepSummary pepSummary(Long id, PepCheckFields c, Map<Long, String> names) {
+        return new IndividualRowDto.PepSummary(id, c.getStatus(), c.getCompletedAt(), c.getMatchCount(),
+                c.getOverrideByUserId() == null ? null : names.get(c.getOverrideByUserId()),
+                c.getOverrideNote(), c.getOverrideAt());
+    }
+
+    /** Whoever overrode these checks, named as the PEP tab names them: full name, else email. */
+    private Map<Long, String> reviewerNames(List<? extends PepCheckFields> checks) {
+        return users.findAllById(distinct(checks, PepCheckFields::getOverrideByUserId)).stream()
+                .collect(Collectors.toMap(User::getId, u -> u.getFullName() != null ? u.getFullName() : u.getEmail()));
     }
 
     /** Most rows one export will write. Far above any real register; a guard, not a feature. */
@@ -200,14 +344,26 @@ public class IndividualService {
         out.append(peps ? IndividualCsv.PEP_HEADERS
                 : exceptions ? IndividualCsv.EXCEPTION_HEADERS : IndividualCsv.REGISTER_HEADERS).append('\n');
         int written = 0;
+        Long lastNodeId = null;
         for (long offset = 0; written < EXPORT_MAX_ROWS; offset += EXPORT_CHUNK) {
-            IdPage ids = query.page(scope, filter, EXPORT_CHUNK, offset);
-            for (IndividualRowDto r : rows(ids.ids(), peps)) {
+            int fetched;
+            List<IndividualRowDto> chunk;
+            if (filter.keepsPast()) {
+                var refs = query.registerAfter(scope, filter, EXPORT_CHUNK, lastNodeId);
+                fetched = refs.size();
+                if (fetched > 0) lastNodeId = refs.get(fetched - 1).nodeId();
+                chunk = registerRows(refs, peps);
+            } else {
+                List<Long> ids = query.page(scope, filter, EXPORT_CHUNK, offset).ids();
+                fetched = ids.size();
+                chunk = rows(ids, peps);
+            }
+            for (IndividualRowDto r : chunk) {
                 out.append(peps ? IndividualCsv.pepRow(r)
                         : exceptions ? IndividualCsv.exceptionRow(r) : IndividualCsv.registerRow(r)).append('\n');
                 if (++written >= EXPORT_MAX_ROWS) break;
             }
-            if (ids.ids().size() < EXPORT_CHUNK) break;
+            if (fetched < EXPORT_CHUNK) break;
         }
         return written;
     }
@@ -234,9 +390,7 @@ public class IndividualService {
         // Throws when this caller may not read the deal. That is the whole authorisation story.
         DealDto deal = dealService.get(structure.getDealId());
 
-        String address = deal.property() == null ? null
-                : properties.findById(deal.property().id())
-                        .map(DealService::formatAddress).orElse(null);
+        String address = addressOf(deal);
         // Null when the person record was deleted out from under the node — beneficial_owner_id is
         // ON DELETE SET NULL, and the node is still a real answer to "who is on this deal".
         BeneficialOwner person = node.getBeneficialOwnerId() == null ? null
@@ -244,18 +398,63 @@ public class IndividualService {
 
         // An entity is copied with everyone beneath it, so the picker is told who that is. Read
         // with the deal check above already passed: the owners beneath sit on the same deal.
-        boolean entity = node.getNodeType() != NodeType.INDIVIDUAL;
         List<OwnershipSubtree.Line> beneath = List.of();
         int documentsBeneath = 0;
-        if (entity) {
+        if (node.getNodeType() != NodeType.INDIVIDUAL) {
             beneath = subtree.outline(subtree.below(node));
             for (OwnershipSubtree.Line line : beneath) {
                 documentsBeneath += documentService.listForNode(line.nodeId()).size();
             }
         }
 
+        return describe(node, person, deal, address,
+                // Through DocumentService rather than the repositories, so this list and the node
+                // Documents tab can never disagree about what is on the file. It unions the node
+                // documents with the person scans, which is the set the copy takes.
+                documentService.listForNode(nodeId).stream().map(IndividualService::summarise).toList(),
+                beneath, documentsBeneath, null, null);
+    }
+
+    /**
+     * {@link #detail}, for an owner found in a past verified version: as that version recorded them,
+     * which is also what a copy takes. The same authorisation, against the version's deal.
+     */
+    @Transactional(readOnly = true)
+    public IndividualDetailDto pastDetail(Long versionNodeId) {
+        DealVersionOwnerReader.PastOwner past = pastOwners.read(versionNodeId);
+        DealDto deal = dealService.get(past.dealId());
+
+        DealVersionNode node = past.owner();
+        List<OwnershipSubtree.Line> beneath = List.of();
+        int documentsBeneath = 0;
+        if (node.getNodeType() != NodeType.INDIVIDUAL) {
+            beneath = subtree.outline(past.walk());
+            for (OwnershipNodeFields n : past.walk().nodes()) {
+                if (!n.getNodeId().equals(node.getNodeId())) {
+                    documentsBeneath += past.documentsOf(n).size();
+                }
+            }
+        }
+        return describe(node, past.personOf(node), deal, addressOf(deal),
+                past.documentsOf(node).stream()
+                        .map(d -> new IndividualDetailDto.DocumentSummary(d.getDocumentId(), d.getOriginalFilename(),
+                                d.getDocumentType(), d.getIdSide(), d.getSizeBytes()))
+                        .toList(),
+                beneath, documentsBeneath, versionNodeId, past.version().getVersionNo());
+    }
+
+    private String addressOf(DealDto deal) {
+        return deal.property() == null ? null
+                : properties.findById(deal.property().id()).map(DealService::formatAddress).orElse(null);
+    }
+
+    private static IndividualDetailDto describe(OwnershipNodeFields node, BeneficialOwnerFields person,
+                                                DealDto deal, String address,
+                                                List<IndividualDetailDto.DocumentSummary> documents,
+                                                List<OwnershipSubtree.Line> beneath, int documentsBeneath,
+                                                Long versionNodeId, Integer versionNo) {
         return new IndividualDetailDto(
-                node.getId(),
+                node.getNodeId(),
                 deal.id(),
                 // Matches how the register renders a reference that was never generated.
                 deal.reference() != null ? deal.reference() : "#" + deal.id(),
@@ -268,17 +467,16 @@ public class IndividualService {
                 node.getPersonRoles(),
                 node.getVerificationStatus(),
                 person == null ? null : PersonDto.from(person),
-                // Through DocumentService rather than the repositories, so this list and the node
-                // Documents tab can never disagree about what is on the file. It unions the node
-                // documents with the person scans, which is the set the copy takes.
-                documentService.listForNode(nodeId).stream().map(IndividualService::summarise).toList(),
+                documents,
                 node.getNodeType(),
-                entity ? new IndividualDetailDto.EntityFacts(
+                node.getNodeType() == NodeType.INDIVIDUAL ? null : new IndividualDetailDto.EntityFacts(
                         node.getCompanyNumber(), node.getBusinessNumber(), node.getJurisdictionCountry(),
                         node.getIncorporationDate(), node.getRegisteredOffice(), node.getTrustName(),
-                        node.getTrustType(), node.getSettlorName()) : null,
+                        node.getTrustType(), node.getSettlorName()),
                 beneath,
-                documentsBeneath);
+                documentsBeneath,
+                versionNodeId,
+                versionNo);
     }
 
     private static IndividualDetailDto.DocumentSummary summarise(DocumentDto d) {

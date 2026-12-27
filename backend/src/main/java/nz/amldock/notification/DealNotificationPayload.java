@@ -64,8 +64,7 @@ public record DealNotificationPayload(
         // Built by us from APP_BASE_URL and a numeric id, so it carries no user input. It appears
         // in an href and in the text body unchanged, so there is only one form of it.
         data.put("dealUrl", dealUrl == null ? "" : dealUrl);
-        // The logo the account emails share, served by the same app the deal link points into.
-        // Derived from the link rather than stored, so notifications already queued get it too.
+        // Not in the templates any more; still supplied for SES's older copy. See EmailLayout.logoUrl.
         data.put("logoUrl", logoUrlFrom(dealUrl));
         return data;
     }

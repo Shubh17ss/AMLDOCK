@@ -5,7 +5,7 @@ import {
 } from '@mui/material';
 import PersonAddAltIcon from '@mui/icons-material/PersonAddAlt';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
-import { getIndividual, listIndividuals } from '../../api/individuals.js';
+import { getIndividual, getVersionIndividual, listIndividuals } from '../../api/individuals.js';
 import { useDashboardScope } from '../../dashboard/DashboardScope.jsx';
 import { nameLabelFor, nodeTypeLabel, personRolesLabel } from '../../api/ownership.js';
 import { visualFor, tintOf } from './nodeTypeVisual.js';
@@ -22,13 +22,24 @@ const MAX_ROWS = 8;
 /** The server ignores shorter search text (PageRequests.MIN_SEARCH_LENGTH). */
 const MIN_SEARCH = 3;
 
+/** One row's identity: an owner's live record and their older versions are different rows. */
+const rowKey = (row) => (row.versionNodeId != null ? `v${row.versionNodeId}` : `n${row.nodeId}`);
+
+/** Where an owner was found: the deal, and which verified version of it when not the live one. */
+const sourceOf = (owner) => (owner.versionNo != null
+  ? `${dealName(owner.propertyAddress)} (version ${owner.versionNo})`
+  : dealName(owner.propertyAddress));
+
 /**
  * Names an owner of one type, either by finding one the firm has met before or by typing a new one.
  *
  * <p>Every type is searched, each only among its own kind: adding a trust offers the firm's trusts.
  * An entity, once picked, is copied with everyone beneath it — its shareholders, trustees and so on —
  * by the server ({@code POST /ownership/nodes/copy}); this panel says who that is before anyone
- * commits. An individual is copied as it always was, by the dialog, from the record shown here.
+ * commits. The server makes the copy, an individual's included, from the owner's id alone.
+ *
+ * <p>Older verified versions of a deal are searched too, so someone since removed from it, or
+ * renamed on it, is still found. Those rows say which version they come from.
  *
  * <p>The rest of this note was written for individuals and holds for every type.
  *
@@ -44,18 +55,23 @@ const MIN_SEARCH = 3;
  * name, and merging them on that evidence would be a diligence error. Every row therefore carries
  * the deal and property it belongs to, which is what tells the two apart.
  *
+ * <p>Whoever is on the deal being added to is left out, along with their copies on other deals: they
+ * are already here. Someone removed from it is found again. An owner typed in by hand is not linked
+ * to anyone, so a record of the same name elsewhere is still offered.
+ *
  * Props:
+ *   dealId              — the deal being added to
  *   name, onNameChange  — the typed name, owned by the dialog because it is what gets submitted
  *   selected            — the chosen individual's full record, or null
  *   onSelect(detail)    — a person was chosen; the dialog copies from `detail`
  *   onClear()           — back to searching
  *   active              — this panel is on screen; gates the fetch so picking "Trust" costs nothing
  */
-export function OwnerPicker({ nodeType, name, onNameChange, selected, onSelect, onClear, active }) {
+export function OwnerPicker({ dealId, nodeType, name, onNameChange, selected, onSelect, onClear, active }) {
   const individual = nodeType === 'INDIVIDUAL';
   const typeLabel = (nodeTypeLabel(nodeType) ?? 'owner').toLowerCase();
   const { firm } = useDashboardScope();
-  const [openNodeId, setOpenNodeId] = useState(null);
+  const [openRow, setOpenRow] = useState(null);
   const inputRef = useRef(null);
 
   // Focus on arrival rather than on mount. The panel is mounted behind the type grid the whole
@@ -79,8 +95,10 @@ export function OwnerPicker({ nodeType, name, onNameChange, selected, onSelect, 
   // person the firm has ever onboarded would be a list to scroll, not an answer to a question.
   const searching = Boolean(active) && debounced.length >= MIN_SEARCH;
   const listQ = useQuery({
-    queryKey: ['individuals', 'picker', nodeType, firm?.id ?? null, debounced],
-    queryFn: () => listIndividuals({ firmId: firm?.id, nodeType, q: debounced, size: MAX_ROWS }),
+    queryKey: ['individuals', 'picker', dealId ?? null, nodeType, firm?.id ?? null, debounced],
+    queryFn: () => listIndividuals({
+      firmId: firm?.id, nodeType, q: debounced, size: MAX_ROWS, includeVersions: true, excludeDealId: dealId,
+    }),
     enabled: searching,
   });
 
@@ -100,8 +118,8 @@ export function OwnerPicker({ nodeType, name, onNameChange, selected, onSelect, 
         inputRef={inputRef}
         label={nameLabelFor(nodeType)}
         value={name}
-        onChange={(e) => { onNameChange(e.target.value); setOpenNodeId(null); }}
-        placeholder={`Start typing to search the ${individual ? 'individuals' : `${typeLabel} owners`} on your firm's deals`}
+        onChange={(e) => { onNameChange(e.target.value); setOpenRow(null); }}
+        placeholder={`Start typing to search the ${individual ? 'individuals' : `${typeLabel} owners`} on your firm's other deals`}
         helperText={individual
           ? 'Pick someone already on file, or keep typing to add a new individual.'
           : `Pick one already on file, or keep typing to add a new ${typeLabel}.`}
@@ -129,10 +147,10 @@ export function OwnerPicker({ nodeType, name, onNameChange, selected, onSelect, 
           </SectionLabel>
           {shown.map((row) => (
             <OwnerRow
-              key={row.nodeId}
+              key={rowKey(row)}
               row={row}
-              open={openNodeId === row.nodeId}
-              onToggle={() => setOpenNodeId(openNodeId === row.nodeId ? null : row.nodeId)}
+              open={openRow === rowKey(row)}
+              onToggle={() => setOpenRow(openRow === rowKey(row) ? null : rowKey(row))}
               onUse={onSelect}
             />
           ))}
@@ -148,7 +166,7 @@ export function OwnerPicker({ nodeType, name, onNameChange, selected, onSelect, 
         <Stack direction="row" spacing={1.25} alignItems="center" sx={{ px: 0.5 }}>
           <PersonAddAltIcon sx={{ fontSize: 18, color: tokens.muted }} />
           <Typography variant="body2" sx={{ color: tokens.muted }}>
-            {individual ? 'Nobody' : 'Nothing'} on file by that name. <strong>{query}</strong> will be added as a new {typeLabel}.
+            No match on your firm's other deals. Owners already on this deal aren't listed. <strong>{query}</strong> will be added as a new {typeLabel}.
           </Typography>
         </Stack>
       )}
@@ -167,8 +185,10 @@ function OwnerRow({ row, open, onToggle, onUse }) {
   // Fetched only for the row someone actually opened — the register list carries no contact
   // details, and widening it would grow two register pages and a CSV export to serve this.
   const detailQ = useQuery({
-    queryKey: ['individual', row.nodeId],
-    queryFn: () => getIndividual(row.nodeId),
+    queryKey: ['individual', rowKey(row)],
+    queryFn: () => (row.versionNodeId != null
+      ? getVersionIndividual(row.versionNodeId)
+      : getIndividual(row.nodeId)),
     enabled: open,
   });
 
@@ -216,6 +236,7 @@ function OwnerRow({ row, open, onToggle, onUse }) {
             }}
           >
             {distinguishing} · {dealName(row.propertyAddress)}
+            {row.versionNo != null && ` · from version ${row.versionNo}`}
           </Typography>
         </Box>
       </Box>
@@ -251,7 +272,7 @@ function Chosen({ owner, onClear }) {
   const individual = owner.nodeType === 'INDIVIDUAL';
   const { hue, Icon } = visualFor(owner.nodeType);
   const beneath = owner.beneath?.length ?? 0;
-  const from = dealName(owner.propertyAddress);
+  const from = sourceOf(owner);
   return (
     <Stack spacing={2}>
       <Box
@@ -311,7 +332,7 @@ function EntityFacts({ owner }) {
       <Fact label="Registered office" value={e.registeredOffice} />
       <Fact label="Trust name" value={e.trustName !== owner.displayName ? e.trustName : null} />
       <Fact label="Settlor" value={e.settlorName} />
-      <Fact label="From" value={dealName(owner.propertyAddress)} />
+      <Fact label="From" value={sourceOf(owner)} />
 
       <Stack direction="row" spacing={1} alignItems="baseline" sx={{ pt: 0.25 }}>
         <FactLabel>Owners beneath</FactLabel>
@@ -378,7 +399,7 @@ function PersonFacts({ person }) {
       <Fact label="Type" value={personRolesLabel(person.personRoles)} />
       <Fact
         label="From"
-        value={dealName(person.propertyAddress)}
+        value={sourceOf(person)}
       />
       <CopiedDocuments documents={person.documents ?? []} />
       {/* Carried across with the rest, and said out loud: a status reached on another file is

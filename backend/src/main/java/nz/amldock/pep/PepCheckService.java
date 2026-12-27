@@ -3,6 +3,8 @@ package nz.amldock.pep;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import nz.amldock.audit.AuditAction;
+import nz.amldock.audit.AuditLogRepository;
 import nz.amldock.beneficialowner.BeneficialOwner;
 import nz.amldock.beneficialowner.BeneficialOwnerRepository;
 import nz.amldock.common.exception.ApiException;
@@ -11,6 +13,11 @@ import nz.amldock.common.exception.NotFoundException;
 import nz.amldock.deal.Deal;
 import nz.amldock.deal.DealLifecycleService;
 import nz.amldock.deal.DealRepository;
+import nz.amldock.deal.version.DealVersion;
+import nz.amldock.deal.version.DealVersionNode;
+import nz.amldock.deal.version.DealVersionNodeRepository;
+import nz.amldock.deal.version.DealVersionPepCheckRepository;
+import nz.amldock.deal.version.DealVersionRepository;
 import nz.amldock.firm.FirmBranch;
 import nz.amldock.firm.FirmBranchRepository;
 import nz.amldock.ownership.NodeType;
@@ -38,7 +45,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -71,6 +77,10 @@ public class PepCheckService {
     private final UserRepository users;
     private final ObjectMapper json;
     private final PepReferenceData reference;
+    private final DealVersionRepository versions;
+    private final DealVersionNodeRepository versionNodes;
+    private final DealVersionPepCheckRepository versionPepChecks;
+    private final AuditLogRepository auditLog;
 
     public PepCheckService(PepCheckRepository checks,
                            PepEntityCacheRepository entityCache,
@@ -84,7 +94,11 @@ public class PepCheckService {
                            DealLifecycleService lifecycle,
                            UserRepository users,
                            ObjectMapper json,
-                           PepReferenceData reference) {
+                           PepReferenceData reference,
+                           DealVersionRepository versions,
+                           DealVersionNodeRepository versionNodes,
+                           DealVersionPepCheckRepository versionPepChecks,
+                           AuditLogRepository auditLog) {
         this.checks = checks;
         this.entityCache = entityCache;
         this.client = client;
@@ -98,6 +112,10 @@ public class PepCheckService {
         this.users = users;
         this.json = json;
         this.reference = reference;
+        this.versions = versions;
+        this.versionNodes = versionNodes;
+        this.versionPepChecks = versionPepChecks;
+        this.auditLog = auditLog;
     }
 
     /* ---------- the automatic trigger ---------- */
@@ -165,6 +183,29 @@ public class PepCheckService {
     }
 
     /**
+     * One owner's screening as a version of the deal was verified with it. Read only from the
+     * version, so nothing that happened since shows, and an owner removed since still has theirs.
+     */
+    @Transactional(readOnly = true)
+    public PepViewDto viewInVersion(Long dealId, Integer versionNo, Long nodeId) {
+        Deal deal = mustLoadDeal(dealId);
+        lifecycle.assertCanRead(deal, currentPrincipal(), firmIdFor(deal));
+        DealVersion version = versions.findByDealIdAndVersionNo(dealId, versionNo)
+                .orElseThrow(() -> new NotFoundException("Deal " + dealId + " has no version " + versionNo));
+        DealVersionNode owner = versionNodes.findByDealVersionIdAndSourceNodeId(version.getId(), nodeId)
+                .orElseThrow(() -> new NotFoundException("Owner " + nodeId + " is not in version " + versionNo));
+
+        List<PepCheckDto> kept = versionPepChecks.findByDealVersionIdAndSourceNodeId(version.getId(), nodeId)
+                .map(c -> List.of(toDto(c.getId(), c, namesFor(List.of(c)))))
+                .orElse(List.of());
+        // Versions from before V84 have no result for an owner who had already been removed.
+        boolean lost = kept.isEmpty() && auditLog.existsByEntityTypeAndEntityIdAndActionAndCreatedAtLessThanEqual(
+                "OwnershipNode", nodeId, AuditAction.PEP_CHECK_COMPLETED, version.getVerifiedAt());
+        return new PepViewDto(settings.enabled(), owner.getNodeType() == NodeType.INDIVIDUAL, List.of(),
+                kept.isEmpty() ? null : kept.get(0), kept, lost);
+    }
+
+    /**
      * Runs a screen now, at a reviewer's request.
      *
      * <p>Respects the cache like any other run: OpenSanctions refreshes once a day, so a second
@@ -224,6 +265,9 @@ public class PepCheckService {
 
     /**
      * The full OpenSanctions record behind one of this owner's matches.
+     *
+     * <p>For the current deal only. This is the record as OpenSanctions has it today, so a past
+     * version shows the summary it kept of each match instead.
      *
      * <p>Only an id that one of this owner's runs actually matched. Without that rule this endpoint
      * would let anyone who can read a deal look up any record on our API key.
@@ -293,32 +337,35 @@ public class PepCheckService {
         List<PepCheck> runs = checks.findAllByOwnershipNodeIdAndStatusNotOrderByIdDesc(
                 node.getId(), PepCheckStatus.SUPERSEDED);
 
+        Map<Long, String> names = namesFor(runs);
+        List<PepCheckDto> history = runs.stream().map(c -> toDto(c.getId(), c, names)).toList();
+        return new PepViewDto(settings.enabled(), individual, missing,
+                history.isEmpty() ? null : history.get(0), history, false);
+    }
+
+    /** Who asked for each run and who cleared it, by user id. */
+    private Map<Long, String> namesFor(List<? extends PepCheckFields> runs) {
         Set<Long> userIds = new HashSet<>();
-        for (PepCheck c : runs) {
+        for (PepCheckFields c : runs) {
             if (c.getRequestedByUserId() != null) userIds.add(c.getRequestedByUserId());
             if (c.getOverrideByUserId() != null) userIds.add(c.getOverrideByUserId());
         }
-        Map<Long, String> names = userIds.isEmpty() ? Map.of()
+        return userIds.isEmpty() ? Map.of()
                 : users.findAllById(userIds).stream()
                         .collect(Collectors.toMap(User::getId, u -> u.getFullName() != null ? u.getFullName() : u.getEmail()));
-        Function<PepCheck, PepCheckDto> toDto = c -> toDto(c, names);
-
-        List<PepCheckDto> history = runs.stream().map(toDto).toList();
-        return new PepViewDto(settings.enabled(), individual, missing,
-                history.isEmpty() ? null : history.get(0), history);
     }
 
-    private PepCheckDto toDto(PepCheck c, Map<Long, String> names) {
+    private PepCheckDto toDto(Long id, PepCheckFields c, Map<Long, String> names) {
         JsonNode matches = null;
         if (c.getMatches() != null) {
             try {
                 matches = json.readTree(c.getMatches());
             } catch (Exception e) {
-                log.warn("Unreadable matches on PEP check {}", c.getId(), e);
+                log.warn("Unreadable matches on PEP check {}", id, e);
             }
         }
         return new PepCheckDto(
-                c.getId(), c.getStatus(), c.getTrigger(),
+                id, c.getStatus(), c.getTrigger(),
                 nameOf(names, c.getRequestedByUserId()),
                 c.getCreatedAt(), c.getCompletedAt(), c.isCacheHit(),
                 c.getQueryName(), c.getQueryDob(), c.getQueryCountry(),
