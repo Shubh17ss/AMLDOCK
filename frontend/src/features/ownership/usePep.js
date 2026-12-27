@@ -12,13 +12,14 @@ export function pepInFlight(view) {
 /**
  * One owner's PEP view. Polls every few seconds while a screen is in flight, and not otherwise:
  * a settled result does not change until the owner's details do, and saving those invalidates this.
+ * With `versionNo`, the result that version kept, which never changes and is never polled.
  */
-export function usePepView(dealId, nodeId, { enabled = true } = {}) {
+export function usePepView(dealId, nodeId, { enabled = true, versionNo = null } = {}) {
   return useQuery({
-    queryKey: pepKey(dealId, nodeId),
-    queryFn: () => getPep(dealId, nodeId),
+    queryKey: versionNo == null ? pepKey(dealId, nodeId) : [...pepKey(dealId, nodeId), 'version', versionNo],
+    queryFn: () => getPep(dealId, nodeId, versionNo),
     enabled: Boolean(enabled && dealId && nodeId),
-    refetchInterval: (query) => (pepInFlight(query.state.data) ? 2500 : false),
+    refetchInterval: (query) => (versionNo == null && pepInFlight(query.state.data) ? 2500 : false),
   });
 }
 

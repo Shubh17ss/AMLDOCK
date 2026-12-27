@@ -130,11 +130,11 @@ public class UserController {
             audit.record(AuditAction.USER_ADDED_TO_ENTITY, "User", u.getId(),
                     "Added existing user " + MembershipService.label(u) + " to reporting entity " + m.firmId()
                             + " as " + m.role());
-            onboarding.sendAddedToEntity(u, m.firmId(), m.role());
+            onboarding.sendAddedToEntity(u, m.firmId(), m.branchId(), m.role());
         } else {
             audit.record(AuditAction.USER_CREATED, "User", u.getId(),
                     "Created user " + MembershipService.label(u) + " with role " + m.role());
-            onboarding.sendWelcome(u);
+            onboarding.sendWelcome(u, m.firmId(), m.branchId());
         }
     }
 

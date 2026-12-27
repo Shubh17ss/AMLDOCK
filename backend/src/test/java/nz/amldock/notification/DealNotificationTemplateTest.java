@@ -164,15 +164,22 @@ class DealNotificationTemplateTest {
     }
 
     @Test
-    void theLogoComesFromTheSameAppTheDealLinkPointsInto() {
+    void noBulkTemplateCarriesAnImage() {
+        Set<String> names = Arrays.stream(DealNotificationEvent.values())
+                .map(DealNotificationEvent::templateName).collect(Collectors.toSet());
+        names.add("platform-announcement");
+        for (String name : names) {
+            assertThat(templates.get(name).html()).as(name).doesNotContain("<img").doesNotContain("logoUrl");
+        }
+    }
+
+    /** SES's older copy of a template still names it, until a release without it has been deployed. */
+    @Test
+    void theLogoUrlIsStillSuppliedForTemplatesSesHasNotReplacedYet() {
         Map<String, String> data = new DealNotificationPayload(
                 1L, "r", "b", "f", "p", "c", "NEW", "REVIEW", "a", "n",
                 "https://app.amldock.nz/deals/k7m2x9qa4tbe").toTemplateData();
         assertThat(data.get("logoUrl")).isEqualTo("https://app.amldock.nz/email/amldock-logo.png");
-
-        String html = EmailTemplateStore.render(
-                templates.get(DealNotificationEvent.DEAL_CREATED.templateName()).html(), data);
-        assertThat(html).contains("src=\"https://app.amldock.nz/email/amldock-logo.png\"");
     }
 
     @Test

@@ -61,8 +61,28 @@ public record IndividualRowDto(
          * The owner's latest completed PEP check. Filled only for the PEPs register
          * ({@code pepFlagged}); null on every other list, which never asks for it.
          */
-        PepSummary pep
+        PepSummary pep,
+        /**
+         * Set when the row is read from a past verified version rather than the live deal: in the
+         * owner picker, someone no longer on the deal under this name (the id to read and copy them
+         * by); in the Beneficial Owners and Overseas Residents registers, the same; in the exceptions
+         * and PEPs registers, a decision the owner no longer shows live.
+         * {@code nodeId} is then the live node they were frozen from, which may be gone.
+         */
+        Long versionNodeId,
+        /** The verified version {@code versionNodeId} belongs to. Null with it. */
+        Integer versionNo
 ) {
+
+    /** An owner as they stand on the live deal. */
+    public IndividualRowDto(Long nodeId, NodeType nodeType, StructureSide side, String dealId,
+                            String dealReference, String propertyAddress, String displayName,
+                            LocalDate dateOfBirth, String countryOfResidence, Set<PersonRole> personRoles,
+                            NodeVerificationStatus verificationStatus, Instant verifiedAt,
+                            String verificationNotes, PepSummary pep) {
+        this(nodeId, nodeType, side, dealId, dealReference, propertyAddress, displayName, dateOfBirth,
+                countryOfResidence, personRoles, verificationStatus, verifiedAt, verificationNotes, pep, null, null);
+    }
 
     /** The registers that do not show a PEP result. */
     public IndividualRowDto(Long nodeId, NodeType nodeType, StructureSide side, String dealId,

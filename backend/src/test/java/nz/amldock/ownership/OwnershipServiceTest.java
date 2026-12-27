@@ -94,7 +94,8 @@ class OwnershipServiceTest {
     void setUp() {
         service = new OwnershipService(structures, nodes, edges, deals, branches, lifecycle,
                 owners, ownerLinks, risk, documents, storage, audit, users, versionDocuments,
-                new VerificationReset(nodes, audit), new OwnershipSubtree(nodes, edges), pepChecks);
+                new VerificationReset(nodes, audit), new OwnershipSubtree(nodes, edges),
+                org.mockito.Mockito.mock(nz.amldock.deal.version.DealVersionOwnerReader.class), pepChecks);
 
         deal = new Deal();
         ReflectionTestUtils.setField(deal, "id", DEAL_ID);

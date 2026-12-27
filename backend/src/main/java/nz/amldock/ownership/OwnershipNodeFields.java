@@ -97,7 +97,8 @@ public abstract class OwnershipNodeFields extends BaseEntity {
      *
      * No FK to app_user, matching risk_overridden_by_user_id on the deal: deactivating a user
      * must not rewrite a decision they took while they were here, and a missing user renders as
-     * no byline rather than as an error. Both are stamped by the server on the verify verb and
+     * no byline rather than as an error. Both are stamped by the server on the verify verb,
+     * travel with a copy of the owner (OwnershipService.copyOwner), and are
      * never accepted from a client - a caller that could name its own verifier would make the
      * byline worthless.
      */

@@ -128,6 +128,8 @@ class PepCheckDbTest {
 
     @Autowired DealService deals;
     @Autowired OwnershipService ownership;
+    @Autowired nz.amldock.deal.DealRepository dealRows;
+    @Autowired nz.amldock.deal.version.DealVersionService versions;
     @Autowired PepCheckService pep;
     @Autowired PepCheckDispatcher dispatcher;
     @Autowired PepSettings settings;
@@ -263,6 +265,170 @@ class PepCheckDbTest {
         PepViewDto view = pep.view(deal, n.id());
         assertThat(view.latest()).isNull();
         assertThat(view.missingFields()).containsExactly("countryOfResidence");
+    }
+
+    /* ---------- owners copied from another deal ---------- */
+
+    @Test
+    void aCopiedIndividualWithAllThreeDetailsIsScreenedOnTheNewDeal() {
+        Long source = newDeal();
+        NodeDto person = individual(source, "Copied Person " + suffix, "1980-01-01", "NZ");
+        dispatcher.pump();
+
+        Long target = newDeal();
+        NodeDto copy = ownership.copyOwner(target, null, person.id()).node();
+        assertThat(pep.view(target, copy.id()).latest().status()).isEqualTo(PepCheckStatus.PENDING);
+        assertThat(pep.view(target, copy.id()).latest().trigger()).isEqualTo(PepTrigger.AUTO);
+        dispatcher.pump();
+        assertThat(pep.view(target, copy.id()).latest().status()).isEqualTo(PepCheckStatus.PASSED);
+
+        // Beneath a company, and out of a past version, just the same.
+        NodeDto company = ownership.createNode(source, null, node(NodeType.PRIVATE_COMPANY, "Holdings " + suffix, Map.of()));
+        ownership.createEdge(source, new nz.amldock.ownership.dto.CreateEdgeRequest(company.id(), person.id(), null, null));
+        Long second = newDeal();
+        ownership.copyOwner(second, null, company.id());
+        assertThat(runsOn(second)).isEqualTo(1);
+
+        verifyAndReopen(source);
+        ownership.deleteNode(source, person.id(), true);
+        Long third = newDeal();
+        ownership.copyPastOwner(third, null, versionCopyOf(person.id()));
+        assertThat(runsOn(third)).isEqualTo(1);
+    }
+
+    @Test
+    void aCopyMissingADetailIsScreenedOnceItIsFilledIn() {
+        Long source = newDeal();
+        NodeDto person = ownership.createNode(source, null, node(NodeType.INDIVIDUAL, "Half Known " + suffix,
+                Map.of("dateOfBirth", "1970-01-01")));
+        Long target = newDeal();
+        NodeDto copy = ownership.copyOwner(target, null, person.id()).node();
+        assertThat(pep.view(target, copy.id()).latest()).isNull();
+
+        ownership.updateNode(target, copy.id(), update(Map.of("person", Map.of("countryOfResidence", "NZ"))));
+        assertThat(pep.view(target, copy.id()).latest().status()).isEqualTo(PepCheckStatus.PENDING);
+    }
+
+    /* ---------- the result a verified version keeps ---------- */
+
+    @Test
+    void aVersionKeepsTheLatestResultWhateverHappensAfterwards() {
+        Long deal = newDeal();
+        Long owner = unscreened(deal, FLAGGED + " " + suffix);
+        run(owner, "FAILED");
+        run(owner, "ERROR");
+        Long third = run(owner, "FAILED");
+        jdbc.update("UPDATE pep_check SET matches = '[{\"id\":\"Q-PEP-1\",\"caption\":\"Pepper Exposed\"}]' WHERE id = :c",
+                Map.of("c", third));
+        pep.override(deal, owner, third, "Different person, DOB differs");
+        verifyAndReopen(deal);
+
+        PepViewDto v1 = pep.viewInVersion(deal, 1, owner);
+        assertThat(v1.history()).hasSize(1);
+        assertThat(v1.latest().status()).isEqualTo(PepCheckStatus.OVERRIDDEN);
+        assertThat(v1.latest().overrideBy()).isEqualTo("Pep test");
+        assertThat(v1.latest().overrideNote()).isEqualTo("Different person, DOB differs");
+        assertThat(v1.latest().matches().get(0).path("id").asText()).isEqualTo("Q-PEP-1");
+
+        // A later screen is the next version's, not this one's.
+        run(owner, "PASSED");
+        verifyAndReopen(deal);
+        assertThat(pep.viewInVersion(deal, 1, owner).latest()).isEqualTo(v1.latest());
+        assertThat(pep.viewInVersion(deal, 2, owner).latest().status()).isEqualTo(PepCheckStatus.PASSED);
+        assertThat(pep.view(deal, owner).history()).hasSize(4);
+
+        // Nor does removing the owner touch it. What it kept of each match is all it shows: the full
+        // record is today's, so it is not to be had once the owner is off the deal.
+        ownership.deleteNode(deal, owner, true);
+        assertThat(pep.viewInVersion(deal, 1, owner).latest()).isEqualTo(v1.latest());
+        assertThat(pep.viewInVersion(deal, 1, owner).latest().matches().get(0).path("caption").asText())
+                .isEqualTo("Pepper Exposed");
+        assertNotFound(() -> pep.entity(deal, owner, "Q-PEP-1"));
+    }
+
+    @Test
+    void aClearanceGivenAfterTheSignOffIsNotTheVersions() {
+        Long deal = newDeal();
+        Long owner = unscreened(deal, "Cleared after " + suffix);
+        Long failed = run(owner, "FAILED");
+        verifyAndReopen(deal);
+        pep.override(deal, owner, failed, "Different person");
+
+        assertThat(pep.viewInVersion(deal, 1, owner).latest().status()).isEqualTo(PepCheckStatus.FAILED);
+        assertThat(pep.view(deal, owner).latest().status()).isEqualTo(PepCheckStatus.OVERRIDDEN);
+    }
+
+    @Test
+    void aVersionPrefersAnAnswerOverARunThatHasNone() {
+        Long deal = newDeal();
+        Long answered = unscreened(deal, "Answered " + suffix);
+        run(answered, "PASSED");
+        run(answered, "PENDING");
+        Long waiting = unscreened(deal, "Waiting " + suffix);
+        run(waiting, "PENDING");
+        Long never = unscreened(deal, "Never " + suffix);
+        verifyAndReopen(deal);
+
+        assertThat(pep.viewInVersion(deal, 1, answered).latest().status()).isEqualTo(PepCheckStatus.PASSED);
+        assertThat(pep.viewInVersion(deal, 1, waiting).latest().status()).isEqualTo(PepCheckStatus.PENDING);
+        PepViewDto none = pep.viewInVersion(deal, 1, never);
+        assertThat(none.latest()).isNull();
+        assertThat(none.history()).isEmpty();
+        assertThat(none.resultRemoved()).isFalse();
+        assertThat(none.individual()).isTrue();
+    }
+
+    @Test
+    void aVersionFromBeforeResultsWereKeptSaysWhenOneWasLost() {
+        Long deal = newDeal();
+        NodeDto screened = individual(deal, "Lost " + suffix, "1980-01-01", "NZ");
+        dispatcher.pump();
+        verifyAndReopen(deal);
+        ownership.deleteNode(deal, screened.id(), true);
+        jdbc.update("DELETE FROM deal_version_pep_check WHERE source_node_id = :n", Map.of("n", screened.id()));
+
+        PepViewDto lost = pep.viewInVersion(deal, 1, screened.id());
+        assertThat(lost.latest()).isNull();
+        assertThat(lost.resultRemoved()).isTrue();
+    }
+
+    @Test
+    void onlyTheClientsSideAndOnlyThatDealsVersionsAnswer() {
+        Long deal = newDeal();
+        Long owner = unscreened(deal, "Vendor side " + suffix);
+        run(owner, "PASSED");
+        Long otherSide = jdbc.queryForObject("INSERT INTO ownership_structure (deal_id, side)"
+                + " VALUES (:d, 'PURCHASER') RETURNING id", Map.of("d", deal), Long.class);
+        Long counterparty = jdbc.queryForObject("INSERT INTO ownership_node (ownership_structure_id, node_type, display_name)"
+                + " VALUES (:s, 'INDIVIDUAL', 'Other side') RETURNING id", Map.of("s", otherSide), Long.class);
+        run(counterparty, "PASSED");
+        verifyAndReopen(deal);
+
+        assertThat(jdbc.queryForList("SELECT c.source_node_id FROM deal_version_pep_check c JOIN deal_version v"
+                + " ON v.id = c.deal_version_id WHERE v.deal_id = :d", Map.of("d", deal), Long.class)).containsExactly(owner);
+        assertNotFound(() -> pep.viewInVersion(deal, 1, counterparty));
+        assertNotFound(() -> pep.viewInVersion(deal, 2, owner));
+        assertNotFound(() -> pep.viewInVersion(newDeal(), 1, owner));
+    }
+
+    private static void assertNotFound(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        org.assertj.core.api.Assertions.assertThatThrownBy(call)
+                .isInstanceOf(nz.amldock.common.exception.NotFoundException.class);
+    }
+
+    private void verifyAndReopen(Long dealId) {
+        var deal = dealRows.findById(dealId).orElseThrow();
+        deal.setStatus(nz.amldock.deal.DealStatus.VERIFIED);   // detached: the row itself stays open
+        versions.snapshotIfVerified(deal, (UserPrincipal) SecurityContextHolder.getContext()
+                .getAuthentication().getPrincipal(), "Verified", nz.amldock.deal.DealStatus.REVIEW);
+    }
+
+    private Long versionCopyOf(Long nodeId) {
+        return jdbc.queryForObject("SELECT id FROM deal_version_node WHERE source_node_id = :n", Map.of("n", nodeId), Long.class);
+    }
+
+    private long runsOn(Long dealId) {
+        return jdbc.queryForObject("SELECT count(*) FROM pep_check WHERE deal_id = :d", Map.of("d", dealId), Long.class);
     }
 
     /* ---------- the PEPs register ---------- */

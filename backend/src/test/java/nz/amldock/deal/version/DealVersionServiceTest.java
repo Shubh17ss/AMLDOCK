@@ -67,6 +67,8 @@ class DealVersionServiceTest {
     @Mock DealVersionEdgeRepository versionEdges;
     @Mock DealVersionDocumentRepository versionDocuments;
     @Mock DealVersionPersonRepository versionPeople;
+    @Mock DealVersionPepCheckRepository versionPepChecks;
+    @Mock nz.amldock.pep.PepCheckRepository pepChecks;
     @Mock PropertyRepository properties;
     @Mock ClientRepository clients;
     @Mock OwnershipStructureRepository structures;
@@ -84,8 +86,8 @@ class DealVersionServiceTest {
     @BeforeEach
     void setUp() {
         service = new DealVersionService(versions, versionProperties, versionClients, versionNodes,
-                versionEdges, versionDocuments, versionPeople, properties, clients, structures,
-                nodes, edges, documents, dealOwners, owners);
+                versionEdges, versionDocuments, versionPeople, versionPepChecks, properties, clients, structures,
+                nodes, edges, documents, dealOwners, owners, pepChecks);
     }
 
     static Deal dealIn(DealStatus status) {

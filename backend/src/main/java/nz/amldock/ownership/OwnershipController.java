@@ -101,11 +101,14 @@ public class OwnershipController {
     public NodeDto copyOwner(@DealRef Long dealId,
                              @RequestParam(required = false) StructureSide side,
                              @Valid @RequestBody CopyOwnerRequest req) {
-        OwnershipService.CopiedOwner copied = ownership.copyOwner(dealId, side, req.sourceNodeId());
+        OwnershipService.CopiedOwner copied = req.sourceVersionNodeId() != null
+                ? ownership.copyPastOwner(dealId, side, req.sourceVersionNodeId())
+                : ownership.copyOwner(dealId, side, req.sourceNodeId());
         NodeDto node = copied.node();
         audit.record(AuditAction.NODE_CREATED, "OwnershipNode", node.id(),
                 "Copied " + node.nodeType() + " node \"" + node.displayName() + "\" with "
                         + copied.ownersBeneath() + " owner(s) beneath it from deal " + copied.sourceDealId()
+                        + (copied.sourceVersionNo() == null ? "" : " version " + copied.sourceVersionNo())
                         + " onto deal " + dealId + (side == StructureSide.PURCHASER ? " (purchaser)" : ""));
         return node;
     }

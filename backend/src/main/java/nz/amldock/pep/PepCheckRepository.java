@@ -30,6 +30,18 @@ public interface PepCheckRepository extends JpaRepository<PepCheck, Long> {
             """, nativeQuery = true)
     List<PepCheck> findLatestAnsweredByNodeIds(@Param("nodeIds") java.util.Collection<Long> nodeIds);
 
+    /**
+     * The run a verified version keeps for each owner: the latest that answered something, or the
+     * latest of any other kind if none has. Owners never screened are absent from the result.
+     */
+    @Query(value = """
+            SELECT DISTINCT ON (ownership_node_id) * FROM pep_check
+             WHERE ownership_node_id IN (:nodeIds)
+               AND status <> 'SUPERSEDED'
+             ORDER BY ownership_node_id, (status IN ('PASSED', 'FAILED', 'OVERRIDDEN')) DESC, id DESC
+            """, nativeQuery = true)
+    List<PepCheck> findLatestForVersion(@Param("nodeIds") java.util.Collection<Long> nodeIds);
+
     /*
      * Claiming, in two queries for the same reason DocumentRepository gives: each matches its own
      * partial index (V79), and FOR UPDATE does not allow a UNION. SKIP LOCKED gives concurrent

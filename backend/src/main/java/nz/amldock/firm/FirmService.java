@@ -161,9 +161,9 @@ public class FirmService {
         // is added to this one rather than refused; see UserService.create.
         UserService.Created created = userService.create(currentPrincipal(), coReq);
         if (created.existingAccount()) {
-            onboarding.sendAddedToEntity(created.member().user(), firmId, Role.AML_COMPLIANCE_OFFICER);
+            onboarding.sendAddedToEntity(created.member().user(), firmId, null, Role.AML_COMPLIANCE_OFFICER);
         } else {
-            onboarding.sendWelcome(created.member().user());
+            onboarding.sendWelcome(created.member().user(), firmId, null);
         }
     }
 

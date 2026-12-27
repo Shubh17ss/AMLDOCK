@@ -30,6 +30,5 @@ public interface OwnershipNodeRepository extends JpaRepository<OwnershipNode, Lo
     List<OwnershipNode> findAllByOwnershipStructureIdInOrderByIdAsc(Collection<Long> structureIds);
 
     /** Every node standing for the same person or entity, across deals — the verification trail. */
-    List<OwnershipNode> findAllByIdentityKeyAndVerificationStatusIn(
-            UUID identityKey, Collection<NodeVerificationStatus> statuses);
+    List<OwnershipNode> findAllByIdentityKey(UUID identityKey);
 }

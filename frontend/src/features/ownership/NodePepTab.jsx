@@ -30,10 +30,13 @@ import { pepInFlight, useOverridePep, usePepView, useRunPep } from './usePep.js'
  * clear a failed check by hand, with a reason; running one on demand lives in the drawer footer
  * ({@link NodePepFooter}).
  *
- * <p>Read-only for everyone else, and on a past version of the deal.
+ * <p>Read-only for everyone else. On a past version of the deal ({@code versionNo}) it shows the one
+ * result that version was verified with, whatever has happened since. An owner who was never screened reads "No PEP Check Done"; the error is kept for
+ * when the check really could not be loaded.
  */
-export function NodePepTab({ dealId, node, canAct = false }) {
-  const q = usePepView(dealId, node?.id, { enabled: node?.nodeType === 'INDIVIDUAL' });
+export function NodePepTab({ dealId, node, canAct = false, versionNo = null }) {
+  const past = versionNo != null;
+  const q = usePepView(dealId, node?.id, { enabled: node?.nodeType === 'INDIVIDUAL', versionNo });
   const [overriding, setOverriding] = useState(false);
   const override = useOverridePep(dealId, node?.id);
   const { showToast } = useToast();
@@ -63,11 +66,11 @@ export function NodePepTab({ dealId, node, canAct = false }) {
 
   return (
     <Stack spacing={3} sx={{ minWidth: 0 }}>
-      {!view.enabled && (
+      {!view.enabled && !past && (
         <Note>PEP screening is not switched on for this environment, so no new checks will run.</Note>
       )}
 
-      {missing.length > 0 && (
+      {missing.length > 0 && !past && (
         <Alert severity="info" variant="outlined">
           Add this person&apos;s {joinWords(missing.map((f) => MISSING_FIELD_LABELS[f] ?? f))} on
           the Details tab. The PEP check runs on its own once all three are recorded.
@@ -77,13 +80,17 @@ export function NodePepTab({ dealId, node, canAct = false }) {
       {latest ? (
         <StatusCard
           check={latest}
+          past={past}
           canOverride={canAct && latest.status === 'FAILED'}
           onOverride={() => setOverriding(true)}
         />
       ) : (
-        missing.length === 0 && view.enabled && (
-          <Note>No PEP check has run for this person yet. Run one from the button below.</Note>
-        )
+        <NoCheck
+          title={view.resultRemoved ? 'PEP check result not available' : 'No PEP Check Done'}
+          detail={view.resultRemoved
+            ? 'This person was screened, but the result was deleted when they were removed from the deal. The outcome is in the audit log.'
+            : (canAct && missing.length === 0 && view.enabled && 'Run one from the button below.')}
+        />
       )}
 
       {latest && (latest.status === 'FAILED' || latest.status === 'OVERRIDDEN')
@@ -95,7 +102,7 @@ export function NodePepTab({ dealId, node, canAct = false }) {
           </Typography>
           <Stack spacing={1}>
             {latest.matches.map((m) => (
-              <MatchCard key={m.id} match={m} dealId={dealId} nodeId={node.id} />
+              <MatchCard key={m.id} match={m} dealId={dealId} nodeId={node.id} past={past} />
             ))}
           </Stack>
         </Box>
@@ -125,7 +132,9 @@ export function NodePepTab({ dealId, node, canAct = false }) {
  */
 export function NodePepFooter({ dealId, node, canAct, onClose }) {
   const isIndividual = node?.nodeType === 'INDIVIDUAL';
-  const q = usePepView(dealId, node?.id, { enabled: isIndividual });
+  // Only for the Run button: without it there is nothing to ask, and on a past version the owner may
+  // no longer be on the deal to ask about.
+  const q = usePepView(dealId, node?.id, { enabled: isIndividual && canAct });
   const run = useRunPep(dealId, node?.id);
   const { showToast } = useToast();
 
@@ -158,8 +167,20 @@ export function NodePepFooter({ dealId, node, canAct, onClose }) {
 
 /* ---------- the standing result ---------- */
 
-function StatusCard({ check, canOverride, onOverride }) {
+/** Where the result would be, when there is none. Neutral: nothing passed, failed or broke. */
+function NoCheck({ title, detail }) {
+  return (
+    <Box sx={{ p: 2, borderRadius: 2, border: `1px solid ${tokens.hairline}` }}>
+      <Typography sx={{ fontSize: '0.95rem', fontWeight: 600, color: tokens.ink }}>{title}</Typography>
+      {detail && <Typography variant="body2" sx={{ color: tokens.muted, mt: 0.5 }}>{detail}</Typography>}
+    </Box>
+  );
+}
+
+function StatusCard({ check, past, canOverride, onOverride }) {
   const d = pepDisplay(check.status);
+  // Frozen mid-run: it is not checking now, and this version will never have its answer.
+  const unfinished = past && pepInFlight({ latest: check });
   const Icon = {
     PASSED: CheckCircleIcon,
     OVERRIDDEN: CheckCircleIcon,
@@ -170,14 +191,16 @@ function StatusCard({ check, canOverride, onOverride }) {
   return (
     <Box sx={{ p: 2, borderRadius: 2, backgroundColor: d.wash, border: `1px solid ${d.border}` }}>
       <Stack direction="row" spacing={1.25} alignItems="flex-start">
-        {pepInFlight({ latest: check })
+        {pepInFlight({ latest: check }) && !past
           ? <CircularProgress size={18} thickness={5} sx={{ color: d.text, mt: 0.25 }} />
           : <Icon sx={{ fontSize: '1.2rem', color: d.text }} />}
 
         <Stack spacing={0.75} sx={{ minWidth: 0, flexGrow: 1 }}>
-          <Typography sx={{ fontSize: '0.95rem', fontWeight: 600, color: d.text }}>{d.label}</Typography>
+          <Typography sx={{ fontSize: '0.95rem', fontWeight: 600, color: d.text }}>
+            {unfinished ? 'Not finished' : d.label}
+          </Typography>
 
-          <Typography variant="body2" sx={{ color: tokens.ink }}>{explain(check)}</Typography>
+          <Typography variant="body2" sx={{ color: tokens.ink }}>{explain(check, past)}</Typography>
 
           <ScreenedAs check={check} />
 
@@ -209,19 +232,24 @@ function StatusCard({ check, canOverride, onOverride }) {
   );
 }
 
-function explain(check) {
+function explain(check, past) {
   switch (check.status) {
     case 'PASSED':
       return 'No politically exposed person, sanctions or crime record matched this person.';
     case 'FAILED': {
       const n = check.matchCount ?? check.matches?.length ?? 0;
-      return `${n} possible match${n === 1 ? '' : 'es'} found. Review each one below. If none is this person, mark the check as passed with your reason.`;
+      const found = `${n} possible match${n === 1 ? '' : 'es'} found.`;
+      return past
+        ? `${found} Not cleared when this version was verified.`
+        : `${found} Review each one below. If none is this person, mark the check as passed with your reason.`;
     }
     case 'OVERRIDDEN':
       return 'Possible matches were found and a reviewer cleared them as not this person.';
     case 'ERROR':
+      if (past) return 'The PEP check could not complete before this version was verified.';
       return check.error || 'Internal error while running the PEP check. Try running it again.';
     default:
+      if (past) return 'Still running when this version was verified.';
       return 'Screening against OpenSanctions. This usually takes a few seconds.';
   }
 }
@@ -254,8 +282,11 @@ function ScreenedAs({ check }) {
  * what. Nothing about how it was matched is shown. A reviewer deciding whether this is their
  * client needs to know what the record says, not how the matcher scored it. The structured
  * detail sits under "More details" for whoever wants it.
+ *
+ * <p>On a past version ({@code past}) nothing is loaded: the record is OpenSanctions' as it is today,
+ * so what the version kept of the match is shown instead.
  */
-function MatchCard({ match: m, dealId, nodeId }) {
+function MatchCard({ match: m, dealId, nodeId, past }) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -294,10 +325,32 @@ function MatchCard({ match: m, dealId, nodeId }) {
 
       <Collapse in={open} unmountOnExit>
         <Box sx={{ px: 1.5, pb: 1.5, pt: 1.25, borderTop: `1px solid ${tokens.hairline}` }}>
-          <MatchRecord match={m} dealId={dealId} nodeId={nodeId} />
+          {past ? <SavedMatch match={m} /> : <MatchRecord match={m} dealId={dealId} nodeId={nodeId} />}
         </Box>
       </Collapse>
     </Box>
+  );
+}
+
+/** What a verified version kept of a match. Older runs kept fewer fields, so any may be missing. */
+function SavedMatch({ match: m }) {
+  return (
+    <Stack spacing={1}>
+      <Facts rows={[
+        ['Name', m.caption],
+        ['Listed as', (m.topics ?? []).map(topicLabel).join(', ')],
+        ['Positions', (m.position ?? []).join('; ')],
+        ['Born', (m.birthDate ?? []).map(formatDateLoose).join(', ')],
+        ['Nationality', countries(m.nationality)],
+        ['Country', countries(m.country)],
+        ['Sources', (m.datasets ?? []).join(', ')],
+        ['First listed', m.firstSeen && formatDateLoose(m.firstSeen)],
+        ['Last changed', m.lastChange && formatDateLoose(m.lastChange)],
+      ]} />
+      <Typography variant="caption" sx={{ color: tokens.muted }}>
+        Saved when this version was verified. The full record isn&apos;t kept.
+      </Typography>
+    </Stack>
   );
 }
 

@@ -43,11 +43,13 @@ export function NodeDrawer({ open, node, tree, useTree, dealId, onClose, onReque
   const navigate = useNavigate();
   const { pathname } = useLocation();
 
-  // From this owner's verification trail to another deal they are on: its latest state, under
-  // the same list this deal was opened from. The deal screen switches the scope to its branch.
-  const openDeal = (otherDealId) => {
+  // From this owner's verification trail to another deal: its latest state, or the version that has
+  // them if they are no longer on it, under the same list this deal was opened from. The deal
+  // screen switches the scope to its branch.
+  const openDeal = (otherDealId, versionNo) => {
     onClose?.();
-    navigate(`${pathname.startsWith('/firm/') ? '/firm/deals' : '/deals'}/${otherDealId}`);
+    navigate(`${pathname.startsWith('/firm/') ? '/firm/deals' : '/deals'}/${otherDealId}`
+      + (versionNo != null ? `?version=${versionNo}&tab=structure` : ''));
   };
 
   /*
@@ -244,6 +246,7 @@ export function NodeDrawer({ open, node, tree, useTree, dealId, onClose, onReque
             // The roles that verify owners clear a failed screen. Not on a version, which turns
             // off every write.
             canAct={mayVerify && !version}
+            versionNo={version?.versionNo ?? null}
           />
         )}
 

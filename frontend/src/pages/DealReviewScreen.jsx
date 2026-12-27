@@ -676,6 +676,7 @@ export function DealReviewScreen() {
       <AddNodeDialog
         open={Boolean(addDialog)}
         onClose={() => setAddDialog(null)}
+        dealId={dealId}
         parentNodeId={addDialog?.parentNodeId ?? null}
         parentLabel={addDialog?.parentNodeId != null
           ? tree.tree?.nodes.find((n) => n.id === addDialog.parentNodeId)?.displayName

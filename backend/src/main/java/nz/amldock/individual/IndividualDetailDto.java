@@ -66,7 +66,15 @@ public record IndividualDetailDto(
         List<OwnershipSubtree.Line> beneath,
 
         /** How many documents those owners beneath hold between them, which the copy takes too. */
-        int documentsBeneath
+        int documentsBeneath,
+
+        /**
+         * Set when this is the owner as a past verified version recorded them: the id to copy them
+         * by. {@code nodeId} is then the live node they were frozen from, which may be gone.
+         */
+        Long versionNodeId,
+        /** The version {@code versionNodeId} belongs to. Null with it. */
+        Integer versionNo
 ) {
     /** The identifying facts of a company, trust, partnership or other entity. */
     public record EntityFacts(
