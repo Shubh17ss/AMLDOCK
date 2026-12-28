@@ -1,1 +1,1 @@
-New deal: {{propertyAddress_plain}} - {{branchName_plain}}
+New Transaction Created {{firmName_plain}} (Branch: {{branchName_plain}}) - '{{propertyAddress_plain}}'
