@@ -1,1 +1,1 @@
-Deal at {{propertyAddress_plain}} moved to {{toStatus_plain}}
+Transaction Status Update ({{toStatusLabel_plain}}) {{firmName_plain}} (Branch: {{branchName_plain}}) - '{{propertyAddress_plain}}'

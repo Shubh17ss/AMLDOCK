@@ -165,7 +165,7 @@ public class DealNotificationEnqueuer {
 
     private static String addressOrPlaceholder(nz.amldock.property.Property property) {
         String address = property == null ? null : DealService.formatAddress(property);
-        return address == null || address.isBlank() ? "an address not yet entered" : address;
+        return address == null || address.isBlank() ? "Address not yet entered" : address;
     }
 
     /**

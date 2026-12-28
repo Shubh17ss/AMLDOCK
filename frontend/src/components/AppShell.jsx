@@ -20,7 +20,8 @@ import { DashboardScopeProvider, useDashboardScope, isScopeExemptPath } from '..
 import { ScopeRequiredDialog } from '../dashboard/ScopeRequiredDialog.jsx';
 import { ColorModeProvider } from '../theme/ColorMode.jsx';
 import { tokens, fonts } from '../theme/theme.js';
-import logoSrc from '../../assets/logos/image.png';
+import logoSrc from '../../assets/logos/amldock-logo.png';
+import shieldSrc from '../../assets/logos/image_chrome.png';
 
 const SIDEBAR_WIDTH = 260;
 
@@ -124,9 +125,7 @@ export function AppShell() {
             },
           }}
         >
-          {/* The logo file carries a wide white margin, so the frame crops to the mark and
-              wordmark — the same crop the public site's nav uses. As tall as the app bar, so the
-              two hairlines meet. */}
+          {/* As tall as the app bar, so the two hairlines meet. */}
           <Box
             component={RouterLink}
             to={user ? '/dashboard' : '/'}
@@ -198,17 +197,10 @@ export function AppShell() {
             <Box
               component={RouterLink}
               to="/dashboard"
-              sx={{
-                display: { xs: 'flex', md: 'none' },
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: 36, height: 36, borderRadius: 2,
-                background: `linear-gradient(140deg, ${tokens.blue}, ${tokens.blueDark})`,
-                textDecoration: 'none',
-                flexShrink: 0,
-              }}
+              aria-label="AMLDOCK dashboard"
+              sx={{ display: { xs: 'flex', md: 'none' }, flexShrink: 0 }}
             >
-              <ShieldCheckIcon color="#fff" />
+              <Box component="img" src={shieldSrc} alt="" sx={{ display: 'block', width: 36, height: 36 }} />
             </Box>
 
             {/* On a deal's review screen the client's side stands in for the role caption and the
@@ -411,21 +403,11 @@ function ScopedOutlet() {
   );
 }
 
-/** The logo file carries a wide white margin; the frame crops to the mark and wordmark. */
+/** The shield with the name beside it on one line; the file is trimmed to the artwork. */
 function BrandLogo() {
   return (
-    <Box sx={{ position: 'relative', width: 92, height: 62, overflow: 'hidden', flexShrink: 0 }}>
-      <Box
-        component="img"
-        src={logoSrc}
-        alt=""
-        sx={{
-          position: 'absolute', left: '50%', top: '50%',
-          width: 102, height: 68, maxWidth: 'none',
-          transform: 'translate(-50%, -50%)',
-        }}
-      />
-    </Box>
+    <Box component="img" src={logoSrc} alt=""
+         sx={{ display: 'block', height: 34, width: 'auto', maxWidth: 'none', flexShrink: 0 }} />
   );
 }
 
@@ -443,17 +425,4 @@ function roleDisplay(role) {
     case 'FINANCE':               return 'Finance workspace';
     default:                      return '';
   }
-}
-
-function ShieldCheckIcon({ color = tokens.blue }) {
-  return (
-    <svg width="19" height="19" viewBox="0 0 20 20" fill="none">
-      <path
-        d="M10 2L3 5.5V10C3 13.87 6.13 17.5 10 18.5C13.87 17.5 17 13.87 17 10V5.5L10 2Z"
-        fill={color === '#fff' ? 'rgba(255,255,255,0.15)' : 'rgba(27,95,227,0.12)'}
-        stroke={color} strokeWidth="1.5" strokeLinejoin="round"
-      />
-      <path d="M6.5 10L8.5 12L13.5 7.5" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
 }

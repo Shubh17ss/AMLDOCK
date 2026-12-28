@@ -1,5 +1,7 @@
 package nz.amldock.notification;
 
+import nz.amldock.deal.DealStatus;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -59,6 +61,10 @@ public record DealNotificationPayload(
         put(data, "clientName", clientName);
         put(data, "fromStatus", fromStatus);
         put(data, "toStatus", toStatus);
+        // Worded from toStatus here rather than stored, so rows already queued get them too.
+        DealStatus to = toStatus == null ? null : DealStatus.valueOf(toStatus);
+        put(data, "toStatusLabel", to == null ? null : label(to));
+        put(data, "statusSentence", to == null ? null : sentence(to));
         put(data, "actorName", actorName);
         put(data, "recipientName", recipientName);
         // Built by us from APP_BASE_URL and a numeric id, so it carries no user input. It appears
@@ -67,6 +73,29 @@ public record DealNotificationPayload(
         // Not in the templates any more; still supplied for SES's older copy. See EmailLayout.logoUrl.
         data.put("logoUrl", logoUrlFrom(dealUrl));
         return data;
+    }
+
+    /** The status as the subject line names it. */
+    private static String label(DealStatus status) {
+        return switch (status) {
+            case NEW -> "New";
+            case REVIEW -> "In Review";
+            case ON_HOLD -> "On Hold";
+            case VERIFIED -> "Verified";
+            case CLOSED -> "Closed";
+        };
+    }
+
+    /** What happened to the transaction, completing "the transaction '…' …". */
+    private static String sentence(DealStatus status) {
+        return switch (status) {
+            case NEW -> "has been returned to New for changes";
+            case REVIEW -> "has been submitted for review";
+            case ON_HOLD -> "has been placed on hold";
+            case VERIFIED -> "has been verified";
+            // Never emailed today (see DealNotificationEnqueuer); worded so the switch is complete.
+            case CLOSED -> "has been closed";
+        };
     }
 
     /** {@code https://app/deals/abc…} → {@code https://app/email/amldock-logo.png}. */

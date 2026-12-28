@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link as RouterLink, NavLink, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import logoSrc from '../../assets/logos/image.png';
+import logoSrc from '../../assets/logos/amldock-logo.png';
 import { Button } from './ui/Button.jsx';
 import { EASE } from './tokens.js';
 
