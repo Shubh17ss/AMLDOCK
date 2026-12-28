@@ -2,6 +2,8 @@ package nz.amldock.notification;
 
 import nz.amldock.email.EmailTemplateStore;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.lang.reflect.RecordComponent;
 import java.util.Arrays;
@@ -63,6 +65,8 @@ class DealNotificationTemplateTest {
                 .filter(n -> !n.endsWith(DealNotificationPayload.PLAIN_SUFFIX))
                 // Derived from dealUrl rather than stored on the payload.
                 .filter(n -> !n.equals("logoUrl"))
+                // Worded from toStatus.
+                .filter(n -> !n.equals("toStatusLabel") && !n.equals("statusSentence"))
                 .collect(Collectors.toSet());
         assertThat(escapedNames).containsExactlyInAnyOrderElementsOf(components);
     }
@@ -135,22 +139,22 @@ class DealNotificationTemplateTest {
     @Test
     void theTextBodyPrintsAnAmpersandRatherThanItsEntity() {
         Map<String, String> data = new DealNotificationPayload(
-                1L, "DEAL-2026-0008", "Ponsonby", "Firm", "1 High St", "Ellis & Co",
+                1L, "DEAL-2026-0008", "Ponsonby", "Firm", "Ellis & Co House, 1 High St", "Client",
                 "REVIEW", "VERIFIED", "Actor", "Recipient", "http://x/deals/8")
                 .toTemplateData();
 
         String text = EmailTemplateStore.render(
                 templates.get(DealNotificationEvent.DEAL_STATUS_CHANGED.templateName()).text(), data);
 
-        assertThat(text).contains("Ellis & Co");
+        assertThat(text).contains("Ellis & Co House, 1 High St");
         assertThat(text).doesNotContain("&amp;");
     }
 
     @Test
     void escapedValuesSurviveRenderingIntoTheBody() {
         Map<String, String> data = new DealNotificationPayload(
-                1L, "DEAL-2026-0001", "Branch", "Firm", "1 High St", "<script>x</script>",
-                null, "REVIEW", "Actor", "Recipient", "http://x/deals/1")
+                1L, "DEAL-2026-0001", "Branch", "Firm", "1 High St", null,
+                null, "NEW", "<script>x</script>", "Recipient", "http://x/deals/1")
                 .toTemplateData();
 
         String html = EmailTemplateStore.render(
@@ -161,6 +165,43 @@ class DealNotificationTemplateTest {
         assertThat(html).contains("1 High St");
         // A null field renders as nothing rather than the literal word "null".
         assertThat(html).doesNotContain("null");
+    }
+
+    @Test
+    void theCreatedEmailReadsAsAgreed() {
+        assertEmail(DealNotificationEvent.DEAL_CREATED, "NEW",
+                "New Transaction Created Harbour & Co (Branch: Ponsonby) - '1 High St, Ponsonby'",
+                "This notification is to advise that 'Ada Officer' has created a new transaction"
+                        + " '1 High St, Ponsonby'.");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "REVIEW,   In Review, has been submitted for review",
+            "ON_HOLD,  On Hold,   has been placed on hold",
+            "VERIFIED, Verified,  has been verified",
+            "NEW,      New,       has been returned to New for changes",
+    })
+    void eachStatusEmailReadsAsAgreed(String status, String label, String sentence) {
+        assertEmail(DealNotificationEvent.DEAL_STATUS_CHANGED, status,
+                "Transaction Status Update (" + label
+                        + ") Harbour & Co (Branch: Ponsonby) - '1 High St, Ponsonby'",
+                "This notification is to advise that the transaction '1 High St, Ponsonby' "
+                        + sentence + ".");
+    }
+
+    private void assertEmail(DealNotificationEvent event, String toStatus,
+                             String subject, String sentence) {
+        Map<String, String> data = new DealNotificationPayload(
+                1L, "DEAL-2026-0001", "Ponsonby", "Harbour & Co", "1 High St, Ponsonby", "Client",
+                null, toStatus, "Ada Officer", "Recipient", "http://x/deals/1").toTemplateData();
+        EmailTemplateStore.EmailTemplate t = templates.get(event.templateName());
+
+        assertThat(EmailTemplateStore.render(t.subject(), data)).isEqualTo(subject);
+        assertThat(EmailTemplateStore.render(t.text(), data)).startsWith(sentence + "\n");
+        assertThat(EmailTemplateStore.render(t.html(), data))
+                .contains(">" + sentence + "</p>")
+                .contains("href=\"http://x/deals/1\"");
     }
 
     @Test

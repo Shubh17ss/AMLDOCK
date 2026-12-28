@@ -111,9 +111,9 @@ a    { text-decoration: none; }
 }
 .site-nav[data-scrolled="true"], .site-nav[data-open="true"] { border-bottom-color: var(--s-line); }
 .site-nav__row { height: 100%; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
-/* The logo file carries generous white margin; the frame crops to the mark and wordmark. */
-.site-logo { display: block; height: 62px; width: 92px; overflow: hidden; position: relative; flex-shrink: 0; }
-.site-logo img { position: absolute; left: 50%; top: 50%; height: 68px; width: 102px; max-width: none; transform: translate(-50%, -50%); }
+/* The shield with the name beside it on one line; the file is trimmed to the artwork. */
+.site-logo { display: block; flex-shrink: 0; }
+.site-logo img { display: block; height: 36px; width: auto; max-width: none; }
 .site-nav__links { display: none; align-items: center; gap: 4px; }
 .site-nav__link { position: relative; padding: 8px 14px; font-size: 0.92rem; font-weight: 500; color: var(--s-muted); border-radius: 999px; transition: color .2s; }
 .site-nav__link:hover, .site-nav__link[aria-current="page"] { color: var(--s-ink); }
