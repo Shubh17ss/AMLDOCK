@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { apiClient } from './client.js';
+import { path } from './path.js';
 
 // Keep in sync with the DocumentType enum in the backend
 // (backend/src/main/java/nz/amldock/document/DocumentType.java) and with the
@@ -153,17 +154,17 @@ export async function listNodeDocuments(nodeId) {
 }
 
 export async function fetchDocument(id) {
-  const { data } = await apiClient.get(`/documents/${id}`);
+  const { data } = await apiClient.get(path`/documents/${id}`);
   return data;
 }
 
 export async function fetchDownloadUrl(id) {
-  const { data } = await apiClient.get(`/documents/${id}/download-url`);
+  const { data } = await apiClient.get(path`/documents/${id}/download-url`);
   return data;
 }
 
 export async function deleteDocument(id) {
-  await apiClient.delete(`/documents/${id}`);
+  await apiClient.delete(path`/documents/${id}`);
 }
 
 /**
@@ -173,7 +174,7 @@ export async function deleteDocument(id) {
  * that does not take the (new) document type, and an ID scan that hangs off the person.
  */
 export async function moveDocument(id, targetNodeId, { documentType, filename } = {}) {
-  const { data } = await apiClient.post(`/documents/${id}/move`, {
+  const { data } = await apiClient.post(path`/documents/${id}/move`, {
     targetNodeId, documentType, filename,
   });
   return data;

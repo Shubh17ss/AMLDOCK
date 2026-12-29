@@ -20,7 +20,7 @@ class ContactServiceTest {
 
     private final EmailService email = mock(EmailService.class);
     private final ContactService service = new ContactService(email,
-            new ContactEnquiryEmail("enquiry@amldock.com", "contact@amldock.com"));
+            new ContactEnquiryEmail("enquiry@amldock.com", "contact@amldock.com"), 60);
 
     private static ContactRequest request(String name, String agency, String message) {
         return new ContactRequest(name, " jo@agency.co.nz ", agency, "Harbour Homes", message, null);
@@ -93,5 +93,29 @@ class ContactServiceTest {
         EmailMessage m = sent();
         assertThat(m.subject()).isEqualTo("Website enquiry from Jo");
         assertThat(m.textBody()).contains("Entity legal name: —", "Trading name:      —");
+    }
+
+    /** Audit finding 23: the form as a whole has a limit, whoever the messages come from. */
+    @Test
+    void pastTheHourlyLimitNothingIsSentUntilTheHourIsUp() {
+        when(email.send(any())).thenReturn(CompletableFuture.completedFuture(true));
+        java.time.Clock clock = mock(java.time.Clock.class);
+        java.time.Instant t0 = java.time.Instant.parse("2026-12-29T00:00:00Z");
+        when(clock.instant()).thenReturn(t0);
+        ContactService limited = new ContactService(email,
+                new ContactEnquiryEmail("enquiry@amldock.com", "contact@amldock.com"), 2, clock);
+        ContactRequest hi = request("Jo", "Harbour Realty", "Hi");
+        limited.send(hi);
+        limited.send(hi);
+
+        when(clock.instant()).thenReturn(t0.plusSeconds(3599));
+        assertThatThrownBy(() -> limited.send(hi)).isInstanceOf(ApiException.class)
+                .hasMessage(ContactService.BUSY)
+                .satisfies(e -> assertThat(((ApiException) e).getStatus().value()).isEqualTo(429));
+        verify(email, org.mockito.Mockito.times(2)).send(any());
+
+        when(clock.instant()).thenReturn(t0.plusSeconds(3600));
+        limited.send(hi);
+        verify(email, org.mockito.Mockito.times(3)).send(any());
     }
 }

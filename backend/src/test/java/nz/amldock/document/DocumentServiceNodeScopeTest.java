@@ -9,6 +9,7 @@ import nz.amldock.deal.DealLifecycleService;
 import nz.amldock.deal.DealRepository;
 import nz.amldock.common.exception.BadRequestException;
 import nz.amldock.common.exception.ForbiddenException;
+import nz.amldock.common.exception.NotFoundException;
 import nz.amldock.document.dto.DocumentDto;
 import nz.amldock.document.dto.UploadUrlRequest;
 import nz.amldock.document.storage.FileStorageService;
@@ -40,9 +41,11 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.mock;
 import nz.amldock.deal.access.DealUserRepository;
@@ -75,7 +78,8 @@ class DocumentServiceNodeScopeTest {
     @Mock FileStorageService storage;
     // The real thing, not a mock: it has no dependencies, and the status rule these tests are
     // about lives inside it. A mocked lifecycle made the delete cases pass vacuously.
-    final DealLifecycleService lifecycle = new DealLifecycleService(mock(DealUserRepository.class), mock(ScopeStatusGuard.class));
+    final DealUserRepository dealUsers = mock(DealUserRepository.class);
+    final DealLifecycleService lifecycle = new DealLifecycleService(dealUsers, mock(ScopeStatusGuard.class));
     @Mock BeneficialOwnerService beneficialOwners;
     @Mock AuditService audit;
     @Mock nz.amldock.deal.version.DealVersionDocumentRepository versionDocuments;
@@ -228,7 +232,7 @@ class DocumentServiceNodeScopeTest {
         when(documents.findById(9L)).thenReturn(Optional.of(doc));
         signedInAs(Role.AML_COMPLIANCE_OFFICER, USER_ID, 200L, 20L);
 
-        assertThatThrownBy(() -> service.confirmUpload(9L)).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> service.confirmUpload(9L)).isInstanceOf(NotFoundException.class);
     }
 
     @Test
@@ -240,7 +244,7 @@ class DocumentServiceNodeScopeTest {
         when(documents.findById(9L)).thenReturn(Optional.of(doc));
         signedInAs(Role.SALES_MANAGER, USER_ID, 200L, 20L);
 
-        assertThatThrownBy(() -> service.confirmUpload(9L)).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> service.confirmUpload(9L)).isInstanceOf(NotFoundException.class);
         assertThat(doc.getStatus()).isEqualTo(DocumentStatus.PENDING);
         verify(storage, never()).promoteUpload(any());
         verify(beneficialOwners, never()).createProvisional(any());
@@ -254,7 +258,31 @@ class DocumentServiceNodeScopeTest {
         // Same firm and branch, but neither the deal's creator nor granted access to it.
         signedInAs(Role.AGENT, 55L, FIRM_ID, BRANCH_ID);
 
-        assertThatThrownBy(() -> service.confirmUpload(9L)).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> service.confirmUpload(9L)).isInstanceOf(NotFoundException.class);
+    }
+
+    /**
+     * Live, deleted or never there: outside the deal's readers every id gets one answer, so ids
+     * can't be walked to learn what other firms hold.
+     */
+    @Test
+    void everyIdOutOfReachGetsTheSameNotFound() {
+        signedInAs(Role.AML_COMPLIANCE_OFFICER, USER_ID, 200L, 20L);
+        for (DocumentStatus status : new DocumentStatus[]{
+                DocumentStatus.ACTIVE, DocumentStatus.PENDING, DocumentStatus.DELETED, null}) {
+            Document doc = doc(9L, "passport.jpg", Instant.now());
+            doc.setUploadedByUserId(123L);
+            doc.setStatus(status);
+            when(documents.findById(9L)).thenReturn(status == null ? Optional.empty() : Optional.of(doc));
+
+            List<org.assertj.core.api.ThrowableAssert.ThrowingCallable> calls = List.of(
+                    () -> service.get(9L), () -> service.presignDownload(9L), () -> service.confirmUpload(9L),
+                    () -> service.delete(9L), () -> service.move(9L, null));
+            for (var call : calls) {
+                assertThatThrownBy(call).isInstanceOf(NotFoundException.class).hasMessage("Document 9 not found");
+            }
+        }
+        verifyNoInteractions(storage);
     }
 
     @Test
@@ -290,7 +318,7 @@ class DocumentServiceNodeScopeTest {
             ReflectionTestUtils.setField(d, "id", 42L);
             return d;
         });
-        when(storage.presignIncomingUpload(any(), any(), any())).thenReturn("https://s3.example/put");
+        when(storage.presignIncomingUpload(any(), any(), anyLong(), any())).thenReturn("https://s3.example/put");
 
         service.presignUpload(backOfCard(PERSON_ID));
 
@@ -430,7 +458,7 @@ class DocumentServiceNodeScopeTest {
 
     private void assertPresignAllowed() {
         lenient().when(documents.save(any())).thenAnswer(i -> i.getArgument(0));
-        lenient().when(storage.presignIncomingUpload(any(), any(), any())).thenReturn("https://s3.example/put");
+        lenient().when(storage.presignIncomingUpload(any(), any(), anyLong(), any())).thenReturn("https://s3.example/put");
         org.assertj.core.api.Assertions.assertThatCode(() -> service.presignUpload(licenceScan()))
                 .doesNotThrowAnyException();
     }
@@ -470,7 +498,7 @@ class DocumentServiceNodeScopeTest {
             ReflectionTestUtils.setField(d, "id", 42L);
             return d;
         });
-        when(storage.presignIncomingUpload(any(), any(), any())).thenReturn("https://s3.example/put");
+        when(storage.presignIncomingUpload(any(), any(), anyLong(), any())).thenReturn("https://s3.example/put");
 
         service.presignUpload(uploadRequest(DocumentType.FINANCIAL_STATEMENTS));
 
@@ -487,7 +515,7 @@ class DocumentServiceNodeScopeTest {
             ReflectionTestUtils.setField(d, "id", 42L);
             return d;
         });
-        when(storage.presignIncomingUpload(any(), any(), any())).thenReturn("https://s3.example/put");
+        when(storage.presignIncomingUpload(any(), any(), anyLong(), any())).thenReturn("https://s3.example/put");
 
         service.presignUpload(uploadRequest(DocumentType.TRUST_DEED));
 
@@ -507,7 +535,7 @@ class DocumentServiceNodeScopeTest {
             ReflectionTestUtils.setField(d, "id", 42L);
             return d;
         });
-        when(storage.presignIncomingUpload(any(), any(), any())).thenReturn("https://s3.example/put");
+        when(storage.presignIncomingUpload(any(), any(), anyLong(), any())).thenReturn("https://s3.example/put");
 
         service.presignUpload(uploadRequest(DocumentType.TRUSTEES_RESOLUTION));
 
@@ -580,8 +608,10 @@ class DocumentServiceNodeScopeTest {
 
     @Test
     void anAgentStillCannotDeleteSomebodyElsesDocument() {
-        // Widening the reviewer's window must not widen anyone else's.
+        // Widening the reviewer's window must not widen anyone else's. Added to the deal, so
+        // they can open it: without that the document is simply not found.
         Document doc = someoneElsesDocument(DealStatus.REVIEW);
+        when(dealUsers.existsByDealIdAndUserId(DEAL_ID, 99L)).thenReturn(true);
         signedInAs(Role.AGENT, 99L);
 
         assertThatThrownBy(() -> service.delete(doc.getId()))
@@ -642,7 +672,7 @@ class DocumentServiceNodeScopeTest {
             ReflectionTestUtils.setField(d, "id", 42L);
             return d;
         });
-        when(storage.presignIncomingUpload(any(), any(), any())).thenReturn("https://s3.example/put");
+        when(storage.presignIncomingUpload(any(), any(), anyLong(), any())).thenReturn("https://s3.example/put");
 
         service.presignUpload(uploadRequest(DocumentType.FINANCIAL_STATEMENTS));
 
@@ -688,6 +718,18 @@ class DocumentServiceNodeScopeTest {
 
     private void stubNodeForUpload(NodeType type) {
         stubNode(type, null);
+    }
+
+    /** Otherwise it lists as evidence on both owners while being filed on one. */
+    @Test
+    void anUploadToANodeCannotNameThePersonBehindAnother() {
+        stubNode(NodeType.INDIVIDUAL, PERSON_ID);
+
+        assertThatThrownBy(() -> service.presignUpload(new UploadUrlRequest("licence.jpg", "image/jpeg", 1024L,
+                DocumentType.NZ_DRIVER_LICENCE, DEAL_ID, NODE_ID, 501L, null)))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("not the owner");
+        verify(documents, never()).save(any());
     }
 
     private static UploadUrlRequest uploadRequest(DocumentType type) {

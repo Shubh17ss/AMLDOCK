@@ -1,4 +1,5 @@
 import { apiClient } from './client.js';
+import { path } from './path.js';
 import { compact } from './deals.js';
 
 /**
@@ -61,12 +62,12 @@ export async function downloadIndividualsCsv({ allTypes, filename = 'owners.csv'
  * background fields are fetched only for the one person somebody actually opened.
  */
 export async function getIndividual(nodeId) {
-  const { data } = await apiClient.get(`/individuals/${nodeId}`);
+  const { data } = await apiClient.get(path`/individuals/${nodeId}`);
   return data;
 }
 
 /** The same record as an older verified version of the deal holds it, by a row's `versionNodeId`. */
 export async function getVersionIndividual(versionNodeId) {
-  const { data } = await apiClient.get(`/individuals/versions/${versionNodeId}`);
+  const { data } = await apiClient.get(path`/individuals/versions/${versionNodeId}`);
   return data;
 }

@@ -10,15 +10,15 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
  * the first deal outside the caller's scope instead of leaving it out.
  *
  * <p>The requested firm and branch are <em>overwritten</em> by whatever the actor's own role
- * pins, not merely intersected with it. An agent asking for a branch still gets only their own
- * deals.
+ * pins, not merely intersected with it. An agent asking for another branch still gets only their
+ * own deals in the branch they are working in.
  *
  * <p>Every deal-scoped list goes through this one rule: the deals list, the dashboard summary,
  * the individuals register (which reaches people through their deals) and the assurance register.
  * A second transcription of it would be a second thing to keep right.
  *
  * @param creatorId set for agents: deals they created, plus any they have been added to
- * @param firmId    deals on any branch of this firm (for agents, their current firm)
+ * @param firmId    deals on any branch of this firm (for agents, their session's firm)
  * @param branchId  deals on this branch
  */
 public record DealScope(Long creatorId, Long firmId, Long branchId) {
@@ -32,11 +32,13 @@ public record DealScope(Long creatorId, Long firmId, Long branchId) {
         Long firm = firmIdFilter;
         Long branch = branchIdFilter;
         switch (actor.role()) {
-            // Their own deals plus any they have been added to (deal_user), within the firm they
-            // work for now. Moving to another firm leaves the old firm's deals behind (NV-07).
+            // Their own deals plus any they have been added to (deal_user), within the branch they
+            // are working in. Moving to another firm (NV-07) or branch (audit finding 31) leaves
+            // the old one's deals behind; an agent seated in several switches between them.
             case AGENT, AGENT_PA -> {
                 creator = actor.id();
                 firm = actor.realEstateFirmId();
+                branch = actor.firmBranchId();
             }
             // An auditor reads its session's branch; one seated in several switches between them.
             case ADMIN, SALES_MANAGER, AUDIT -> branch = actor.firmBranchId();

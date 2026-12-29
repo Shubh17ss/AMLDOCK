@@ -5,6 +5,7 @@ import nz.amldock.audit.AuditService;
 import nz.amldock.common.exception.BadRequestException;
 import nz.amldock.common.exception.ForbiddenException;
 import nz.amldock.common.exception.NotFoundException;
+import nz.amldock.common.ratelimit.SupportRequestLimit;
 import nz.amldock.email.EmailService;
 import nz.amldock.email.EntityQueryEmail;
 import nz.amldock.firm.RealEstateFirm;
@@ -40,16 +41,18 @@ public class EntityQueryService {
     private final EmailService email;
     private final EntityQueryEmail queryEmail;
     private final AuditService audit;
+    private final SupportRequestLimit limit;
 
     public EntityQueryService(EntityQueryRepository queries, RealEstateFirmRepository firms,
                               UserRepository users, EmailService email, EntityQueryEmail queryEmail,
-                              AuditService audit) {
+                              AuditService audit, SupportRequestLimit limit) {
         this.queries = queries;
         this.firms = firms;
         this.users = users;
         this.email = email;
         this.queryEmail = queryEmail;
         this.audit = audit;
+        this.limit = limit;
     }
 
     @Transactional
@@ -65,7 +68,9 @@ public class EntityQueryService {
         }
         RealEstateFirm firm = firms.findById(actor.realEstateFirmId())
                 .orElseThrow(() -> new NotFoundException("Reporting entity not found"));
-        User raiser = users.findById(actor.id()).orElse(null);
+        // Locked, so parallel requests from one person are counted one after another.
+        User raiser = users.findByIdForUpdate(actor.id()).orElse(null);
+        limit.check(actor.id(), queries.countByRaisedByUserIdAndCreatedAtAfter(actor.id(), limit.windowStart()));
 
         EntityQuery q = new EntityQuery();
         q.setRealEstateFirmId(firm.getId());

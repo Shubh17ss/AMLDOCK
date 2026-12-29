@@ -22,6 +22,8 @@ export function LoginPage() {
   const [step, setStep] = useState('email'); // 'email' | 'code'
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
+  // Returned with each code; "Resend code" replaces it, so only the newest email works.
+  const [challenge, setChallenge] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
 
@@ -35,7 +37,7 @@ export function LoginPage() {
     setSubmitting(true);
     setError(null);
     try {
-      await requestOtp(email);
+      setChallenge(await requestOtp(email));
       setStep('code');
       // The server answers the same for every address, so this can't say whether one was sent.
       showToast({ severity: 'success', message: 'If that email has an account, a code is on its way.' });
@@ -51,7 +53,7 @@ export function LoginPage() {
     setSubmitting(true);
     setError(null);
     try {
-      await verifyOtp(email, code);
+      await verifyOtp(email, code, challenge);
       showToast({ severity: 'success', message: 'Welcome back' });
       const from = location.state?.from?.pathname || '/app';
       navigate(from, { replace: true });

@@ -3,6 +3,7 @@ package nz.amldock.deal.dto;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 import nz.amldock.deal.ReasonForPurchase;
 import nz.amldock.deal.SourceOfFunds;
 import nz.amldock.deal.TransactionType;
@@ -24,12 +25,12 @@ import java.math.BigDecimal;
 public record UpdateDealRequest(
         TransactionType transactionType,
         BigDecimal transactionValue,
-        String pocName,
-        String pocRole,
-        String pocPhone,
-        String pocEmail,
-        String notes,
-        String transactionPurpose,
+        @Size(max = 255) String pocName,
+        @Size(max = 128) String pocRole,
+        @Size(max = 64) String pocPhone,
+        @Size(max = 255) String pocEmail,
+        @Size(max = 4000) String notes,
+        @Size(max = 4000) String transactionPurpose,
         Boolean trustInvolved,
         @PositiveOrZero @Max(200) Integer ownershipTenureYears,
         @PositiveOrZero @Max(11) Integer ownershipTenureMonths,
@@ -43,7 +44,7 @@ public record UpdateDealRequest(
         String foreignExposureCountry,
         Boolean clientRemote,
         Boolean redFlagPresent,
-        String redFlag,
+        @Size(max = 64) String redFlag,
         @PositiveOrZero BigDecimal valuationMin,
         @PositiveOrZero BigDecimal valuationMax,
         /**

@@ -52,6 +52,18 @@ public class OtpCode extends BaseEntity {
     @Column(name = "target_email", length = 255)
     private String targetEmail;
 
+    /**
+     * SHA-256 of the challenge handed to whoever asked for this sign-in code. Only a guess that
+     * carries the challenge can find the code, so nobody else's guesses count against it. Null for
+     * {@link OtpPurpose#EMAIL_CHANGE}, whose caller is already signed in.
+     */
+    @Column(name = "challenge_hash", length = 64)
+    private String challengeHash;
+
+    /** The network a sign-in code was asked for from. Null for {@link OtpPurpose#EMAIL_CHANGE}. */
+    @Column(name = "requester", length = 64)
+    private String requester;
+
     public boolean isConsumed() { return consumedAt != null; }
     public boolean isExpired() { return Instant.now().isAfter(expiresAt); }
 
@@ -66,6 +78,10 @@ public class OtpCode extends BaseEntity {
     public void setAttempts(int attempts) { this.attempts = attempts; }
     public String getTargetEmail() { return targetEmail; }
     public void setTargetEmail(String targetEmail) { this.targetEmail = targetEmail; }
+    public String getChallengeHash() { return challengeHash; }
+    public void setChallengeHash(String challengeHash) { this.challengeHash = challengeHash; }
+    public String getRequester() { return requester; }
+    public void setRequester(String requester) { this.requester = requester; }
     public Instant getExpiresAt() { return expiresAt; }
     public void setExpiresAt(Instant expiresAt) { this.expiresAt = expiresAt; }
     public Instant getConsumedAt() { return consumedAt; }

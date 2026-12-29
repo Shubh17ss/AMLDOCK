@@ -137,6 +137,7 @@ export function AssuranceDialog({ open, deal, version: v, onClose }) {
               label="Identified issue"
               value={issue}
               onChange={(e) => setIssue(e.target.value)}
+              inputProps={{ maxLength: 4000 }}
               fullWidth
               autoFocus
             />
@@ -144,6 +145,7 @@ export function AssuranceDialog({ open, deal, version: v, onClose }) {
               label="Planned remediation"
               value={remediation}
               onChange={(e) => setRemediation(e.target.value)}
+              inputProps={{ maxLength: 4000 }}
               multiline
               minRows={3}
               fullWidth
@@ -169,9 +171,10 @@ export function AssuranceDialog({ open, deal, version: v, onClose }) {
             </Box>
           </Stack>
         )}
-
-        {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
       </DialogContent>
+
+      {/* Outside the scrolling part, so a long list of issues cannot push it out of view. */}
+      {error && <Alert severity="error" sx={{ mx: 3, mt: 1, mb: 2, flexShrink: 0 }}>{error}</Alert>}
 
       <DialogActions sx={{ px: 3, pb: 3 }}>
         <Button onClick={onClose} disabled={mut.isPending}>Cancel</Button>

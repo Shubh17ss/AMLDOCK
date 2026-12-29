@@ -25,13 +25,16 @@ public interface FileStorageService {
 
     /**
      * A presigned PUT URL for the upload that will become {@code key}. It writes to
-     * {@link #incomingKey(String)}, never to {@code key} itself. Includes Content-Type binding.
+     * {@link #incomingKey(String)}, never to {@code key} itself. Content-Type and the exact size
+     * are signed in, so the store refuses a body of any other length: the size limit callers
+     * check on the declared number holds for the bytes too.
      */
-    String presignIncomingUpload(String key, String contentType, Duration ttl);
+    String presignIncomingUpload(String key, String contentType, long sizeBytes, Duration ttl);
 
     /**
      * Confirm step: copy the uploaded bytes from the staging key to {@code key}, drop the staging
-     * object, and return the stored size. Empty if nothing was uploaded.
+     * object, and return the stored size. Empty if nothing was uploaded. An object over the
+     * upload limit is deleted and refused, whatever size was declared for it.
      *
      * <p>Also accepts an object already at {@code key} with nothing staged: an upload presigned
      * before staging keys existed. No URL to a final key is issued any more, so this can't be used

@@ -8,8 +8,12 @@ import nz.amldock.common.exception.NotFoundException;
 import nz.amldock.deal.Deal;
 import nz.amldock.deal.DealRepository;
 import nz.amldock.deal.DealService;
+import nz.amldock.firm.FirmBranch;
+import nz.amldock.firm.FirmBranchRepository;
 import nz.amldock.firm.ScopeStatusGuard;
 import nz.amldock.deal.access.dto.DealUserDto;
+import nz.amldock.user.FirmMembership;
+import nz.amldock.user.FirmMembershipRepository;
 import nz.amldock.user.Role;
 import nz.amldock.user.User;
 import nz.amldock.user.UserPrincipal;
@@ -19,6 +23,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +46,9 @@ import java.util.stream.Collectors;
  * someone else's deal can work it but cannot go on to add a third — access is something you are
  * given, not something you pass on.
  *
+ * <p>A grant works only while its holder is seated in the deal's branch. It is kept when they move
+ * away and works again if they come back, so the list says who is currently out of the branch.
+ *
  * <p>Not tied to the deal's status: access can be granted and revoked whether the deal is new, in
  * review, on hold, verified or closed. Who can see a deal is not part of what was signed off.
  */
@@ -52,15 +61,20 @@ public class DealUserService {
     private final DealUserRepository dealUsers;
     private final DealRepository deals;
     private final UserRepository users;
+    private final FirmMembershipRepository memberships;
+    private final FirmBranchRepository branches;
     private final DealService dealService;
     private final AuditService audit;
     private final ScopeStatusGuard scope;
 
     public DealUserService(DealUserRepository dealUsers, DealRepository deals, UserRepository users,
+                           FirmMembershipRepository memberships, FirmBranchRepository branches,
                            DealService dealService, AuditService audit, ScopeStatusGuard scope) {
         this.dealUsers = dealUsers;
         this.deals = deals;
         this.users = users;
+        this.memberships = memberships;
+        this.branches = branches;
         this.dealService = dealService;
         this.audit = audit;
         this.scope = scope;
@@ -83,6 +97,7 @@ public class DealUserService {
 
         Map<Long, User> byId = new LinkedHashMap<>();
         users.findAllById(ids).forEach(u -> byId.put(u.getId(), u));
+        Set<Long> reaching = reachingBranch(deal, ids);
 
         // Built off `ids` rather than the fetched rows, so the author stays first and the grants
         // keep the order they were made in. A user deleted since is skipped, not rendered blank.
@@ -91,7 +106,7 @@ public class DealUserService {
                 .map(byId::get)
                 .filter(Objects::nonNull)
                 .map(u -> new DealUserDto(u.getId(), u.getFullName(), u.getEmail(), u.getRole(),
-                        u.getId().equals(deal.getCreatedByUserId())))
+                        u.getId().equals(deal.getCreatedByUserId()), reaching.contains(u.getId())))
                 .toList();
     }
 
@@ -109,14 +124,22 @@ public class DealUserService {
                 .map(DealUser::getUserId).collect(Collectors.toSet());
         taken.add(deal.getCreatedByUserId());
 
-        return users.findByFirmBranchIdOrderByIdAsc(deal.getFirmBranchId()).stream()
+        Map<Long, Role> seated = agentsSeatedIn(deal.getFirmBranchId());
+        return users.findAllById(seated.keySet()).stream()
                 .filter(User::isActive)
-                .filter(u -> GRANTABLE.contains(u.getRole()))
                 .filter(u -> !taken.contains(u.getId()))
-                .map(u -> new DealUserDto(u.getId(), u.getFullName(), u.getEmail(), u.getRole(), false))
+                .sorted(Comparator.comparing(User::getId))
+                .map(u -> new DealUserDto(u.getId(), u.getFullName(), u.getEmail(), seated.get(u.getId()), false, true))
                 .toList();
     }
 
+    /**
+     * Lets agents of the deal's branch onto it. All or nothing: every id is checked first.
+     *
+     * <p>An id that cannot be added gets one answer whatever the reason — no such account, switched
+     * off, another firm's, or a role a grant does nothing for. Anything more would tell the caller
+     * about people outside their own branch (audit finding 34).
+     */
     @Transactional
     public List<DealUserDto> add(Long dealId, Set<Long> userIds) {
         Deal deal = mustReadDeal(dealId);
@@ -125,21 +148,19 @@ public class DealUserService {
         Map<Long, User> found = users.findAllById(userIds).stream()
                 .collect(Collectors.toMap(User::getId, Function.identity()));
 
+        Map<Long, Role> seated = agentsSeatedIn(deal.getFirmBranchId());
+
+        // Checked per user rather than trusted from the picker: the picker is a convenience, this
+        // is the boundary.
         for (Long id : userIds) {
             User u = found.get(id);
-            if (u == null) throw new NotFoundException("User " + id + " not found");
-            // Checked per user rather than trusted from the picker: the picker is a convenience,
-            // this is the boundary.
-            if (!u.isActive()) {
-                throw new BadRequestException(u.getFullName() + " is not an active user");
+            if (u == null || !u.isActive() || !seated.containsKey(id)) {
+                throw new BadRequestException("User " + id + " cannot be added to this deal");
             }
-            if (!GRANTABLE.contains(u.getRole())) {
-                throw new BadRequestException(u.getFullName()
-                        + " already sees every deal in scope — there is nothing to grant");
-            }
-            if (!deal.getFirmBranchId().equals(u.getFirmBranchId())) {
-                throw new BadRequestException(u.getFullName() + " is not in this deal's branch");
-            }
+        }
+
+        for (Long id : userIds) {
+            User u = found.get(id);
             if (id.equals(deal.getCreatedByUserId())) continue;          // already in, by authorship
             if (dealUsers.existsByDealIdAndUserId(dealId, id)) continue; // idempotent
 
@@ -168,6 +189,33 @@ public class DealUserService {
     }
 
     /* ---------- internals ---------- */
+
+    /**
+     * The agents with a working seat in this branch, and the role each holds there. Read from the
+     * seats, not the account's home branch: an agent may be seated in several.
+     */
+    private Map<Long, Role> agentsSeatedIn(Long branchId) {
+        return memberships.findByFirmBranchIdOrderByUserIdAsc(branchId).stream()
+                .filter(FirmMembership::isActive)
+                .filter(m -> GRANTABLE.contains(m.getRole()))
+                .collect(Collectors.toMap(FirmMembership::getUserId, FirmMembership::getRole));
+    }
+
+    /**
+     * Which of these accounts still hold a seat that covers the deal's branch: one in it, or a
+     * firm-level seat (a deal can be created by an officer).
+     */
+    private Set<Long> reachingBranch(Deal deal, List<Long> userIds) {
+        Long firmId = branches.findById(deal.getFirmBranchId()).map(FirmBranch::getRealEstateFirmId).orElse(null);
+        Set<Long> out = new HashSet<>();
+        for (FirmMembership m : memberships.findByUserIdIn(userIds)) {
+            boolean covers = m.getFirmBranchId() == null
+                    ? m.getRealEstateFirmId().equals(firmId)
+                    : m.getFirmBranchId().equals(deal.getFirmBranchId());
+            if (m.isActive() && covers) out.add(m.getUserId());
+        }
+        return out;
+    }
 
     /**
      * Loads the deal through {@code DealService.get}, which runs the same read check every other

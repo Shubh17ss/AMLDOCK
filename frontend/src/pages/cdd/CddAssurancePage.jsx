@@ -214,11 +214,14 @@ function DealRow({ deal, version: v }) {
  */
 function VersionMenu({ deal, version: v }) {
   const { user } = useAuth();
+  const { branchOptions } = useDashboardScope();
   const [anchor, setAnchor] = useState(null);
   const [editing, setEditing] = useState(false);
   const [viewing, setViewing] = useState(false);
 
-  const mayMark = isDealReviewer(user?.role) && canWrite(user?.role);
+  // A deactivated branch is read-only to everyone; the server refuses the verdict too.
+  const branchClosed = branchOptions.find((b) => b.id === deal.firmBranchId)?.active === false;
+  const mayMark = isDealReviewer(user?.role) && canWrite(user?.role) && !branchClosed;
   const hasIssues = v.assuranceStatus === 'ACTION_REQUIRED' && v.issues?.length > 0;
 
   const close = () => setAnchor(null);

@@ -313,8 +313,7 @@ export function AppRoutes() {
           </ProtectedRoute>
         } />
 
-        {/* Settings › Audit Log. ROOT sees the platform trail; a compliance officer or senior
-            manager sees their own entity's, narrowed by actor in AuditService.search. */}
+        {/* Settings › Audit Log. ROOT only; the server enforces the same on /api/audit. */}
         <Route path={AUDIT_LOG_PATH} element={
           <ProtectedRoute roles={AUDIT_LOG_ROLES}>
             {flat(<AuditAdminPage />)}

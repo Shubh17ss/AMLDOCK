@@ -148,7 +148,7 @@ function IdentityCard({ user, adoptSession }) {
                 <Button size="small" onClick={() => setEmailOpen(true)}>Change email</Button>
               </Stack>
               <Typography variant="caption" sx={{ color: tokens.muted }}>
-                You sign in with this address, so changing it needs a code sent to the new one.
+                You sign in with this address, so changing it needs a code from both the current and the new one.
               </Typography>
             </Box>
 

@@ -70,10 +70,19 @@ export function NodePepTab({ dealId, node, canAct = false, versionNo = null }) {
         <Note>PEP screening is not switched on for this environment, so no new checks will run.</Note>
       )}
 
-      {missing.length > 0 && !past && (
+      {missing.length > 0 && !past && !view.limitReached && (
         <Alert severity="info" variant="outlined">
           Add this person&apos;s {joinWords(missing.map((f) => MISSING_FIELD_LABELS[f] ?? f))} on
           the Details tab. The PEP check runs on its own once all three are recorded.
+        </Alert>
+      )}
+
+      {/* At the limit a change of details cannot be screened, so an old pass has to say so. */}
+      {!past && !pepInFlight(view) && view.limitReached && (
+        <Alert severity="warning" variant="outlined">
+          {view.outOfDate
+            ? `This person's details changed after their last PEP check, and all ${view.maxChecks} checks have been used. The result below does not cover them as they are now.`
+            : `All ${view.maxChecks} PEP checks for this person have been used. If their details change, they will not be checked again.`}
         </Alert>
       )}
 
@@ -139,7 +148,7 @@ export function NodePepFooter({ dealId, node, canAct, onClose }) {
   const { showToast } = useToast();
 
   const view = q.data;
-  const ready = isIndividual && view?.enabled && (view?.missingFields?.length ?? 1) === 0;
+  const ready = isIndividual && view?.enabled && !view?.limitReached && (view?.missingFields?.length ?? 1) === 0;
   const busy = run.isPending || pepInFlight(view);
 
   const submit = async () => {

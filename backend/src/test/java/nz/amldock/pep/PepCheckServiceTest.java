@@ -169,6 +169,58 @@ class PepCheckServiceTest {
         verify(checks, never()).save(any());
     }
 
+    /* ---------- the limit per owner ---------- */
+
+    /** How many runs count towards the limit: neither replaced nor still waiting to start. */
+    private void runsSoFar(long n) {
+        when(checks.countByOwnershipNodeIdAndStatusNotIn(NODE_ID,
+                List.of(PepCheckStatus.SUPERSEDED, PepCheckStatus.PENDING))).thenReturn(n);
+    }
+
+    @Test
+    void theFifteenthRunIsQueuedAndTheSixteenthIsNot() {
+        runsSoFar(14);
+        service(true).onDetailsSaved(node, person("NZ"));
+        verify(checks).save(any(PepCheck.class));
+
+        org.mockito.Mockito.clearInvocations(checks);
+        runsSoFar(15);
+        // Returns quietly: the owner's details must still save.
+        service(true).onDetailsSaved(node, person("NZ"));
+        verify(checks, never()).save(any());
+    }
+
+    @Test
+    void aManualRunPastTheLimitIsRefused() {
+        runsSoFar(15);
+
+        assertThatThrownBy(() -> service(true).runManual(DEAL_ID, NODE_ID))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("all 15 PEP checks");
+        verify(checks, never()).save(any());
+    }
+
+    /** At the limit a rename is not screened, so the old pass must not read as covering it. */
+    @Test
+    void theViewSaysWhenTheResultIsForEarlierDetails() {
+        runsSoFar(15);
+        when(checks.findAllByOwnershipNodeIdAndStatusNotOrderByIdDesc(NODE_ID, PepCheckStatus.SUPERSEDED))
+                .thenReturn(List.of(check(50L, "Anna Smith", DOB, "NZ", PepCheckStatus.PASSED)));
+
+        var before = service(true).view(DEAL_ID, NODE_ID);
+        assertThat(before.limitReached()).isTrue();
+        assertThat(before.maxChecks()).isEqualTo(15);
+        assertThat(before.outOfDate()).isFalse();
+
+        node.setDisplayName("Somebody Else");
+        assertThat(service(true).view(DEAL_ID, NODE_ID).outOfDate()).isTrue();
+
+        // Clearing a detail is a change as well.
+        node.setDisplayName("Anna Smith");
+        when(owners.findById(900L)).thenReturn(Optional.of(person(null)));
+        assertThat(service(true).view(DEAL_ID, NODE_ID).outOfDate()).isTrue();
+    }
+
     /* ---------- manual run ---------- */
 
     @Test

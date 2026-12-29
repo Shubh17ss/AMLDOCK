@@ -331,7 +331,8 @@ public class DealService {
     @Transactional
     public void delete(Long id) {
         Deal d = deals.findById(id).orElseThrow(() -> new NotFoundException("Deal " + id + " not found"));
-        assertCanDelete(d);
+        long signOffs = versions.countOf(d.getId());
+        assertCanDelete(d, signOffs);
         // ROOT too: a deactivated branch's deals are held until its retention period has run,
         // and then go with the branch rather than one by one.
         lifecycle.assertBranchWritable(d);
@@ -345,6 +346,15 @@ public class DealService {
         // is no way to tell which people this deal held — and any left on no other deal would
         // linger as identity records nothing can reach.
         beneficialOwners.releaseFromDeal(d.getId());
+
+        // Before the row goes, in the same transaction: afterwards nothing else says it existed.
+        String address = properties.findById(propertyId).map(DealService::formatAddress).orElse(null);
+        audit.record(AuditAction.DEAL_DELETED, "Deal", d.getId(),
+                "Deleted deal " + d.getPublicId()
+                        + (d.getReference() == null ? "" : " (" + d.getReference() + ")")
+                        + (address == null || address.isBlank() ? "" : ", " + address)
+                        + "; status " + d.getStatus() + ", " + signOffs + " signed-off version"
+                        + (signOffs == 1 ? "" : "s"));
 
         deals.delete(d);
         // Property and client are 1-1 with deal, so safe to clean up.
@@ -362,36 +372,48 @@ public class DealService {
      *   <li>level 1 (compliance officers, support officers, senior managers), any deal in their
      *       own firm;</li>
      *   <li>level 2 (branch admins, sales managers), any deal in their own branch;</li>
-     *   <li>the agent who created it, while it is NEW or in review — the two statuses that are
-     *       the same as far as anyone's rights go. Not once it is on hold: a deal the deciders
-     *       have parked must not disappear from under them. Not a deal they were only added to.</li>
+     *   <li>the agent who created it, while they work in its branch and it is NEW or in review —
+     *       the two statuses that are the same as far as anyone's rights go. Not once it is on
+     *       hold: a deal the deciders have parked must not disappear from under them. Not a deal
+     *       they were only added to.</li>
      * </ul>
      * Each scope is exactly what DealScope lists for that role, so this lets everyone delete what
      * they can see and nothing else.
+     *
+     * <p>Except a deal that has ever been signed off, reopened since or not: only ROOT deletes that
+     * one. Its versions are the record of the firm's compliance decision, which it must keep for
+     * years, and they go with the deal (audit finding 33).
      */
-    private void assertCanDelete(Deal d) {
+    private void assertCanDelete(Deal d, long signOffs) {
         UserPrincipal actor = currentPrincipal();
         Role role = actor.role();
         if (role == Role.ROOT) {
             return;
         }
+        // The statuses too: a deal signed off before versions existed has none.
+        boolean signedOff = signOffs > 0
+                || d.getStatus() == DealStatus.VERIFIED || d.getStatus() == DealStatus.CLOSED;
         Long dealFirmId = firmOf(d);
         boolean sameFirm = dealFirmId != null && dealFirmId.equals(actor.realEstateFirmId());
         if (role.isFirmLevel()) {
             if (!sameFirm) throw new ForbiddenException("You can only delete deals within your own firm");
+            if (signedOff) throw signedOffRefusal();
             return;
         }
         if (role.isBranchManager()) {
             if (!sameFirm || actor.firmBranchId() == null || !actor.firmBranchId().equals(d.getFirmBranchId())) {
                 throw new ForbiddenException("You can only delete deals within your own branch");
             }
+            if (signedOff) throw signedOffRefusal();
             return;
         }
         // An agent discarding their own deal. The deal form persists a deal partway through so
         // documents have something to attach to, so without this the "Discard" button would
-        // leave an orphan the author has no way to clear. Only while they still work for the
-        // deal's firm: authorship outlives a move (NV-07).
-        if (DealLifecycleService.isDealAuthor(role) && actor.id().equals(d.getCreatedByUserId()) && sameFirm) {
+        // leave an orphan the author has no way to clear. Only while they work in the deal's
+        // branch: authorship outlives a move (NV-07, audit finding 31).
+        if (DealLifecycleService.isDealAuthor(role) && actor.id().equals(d.getCreatedByUserId()) && sameFirm
+                && d.getFirmBranchId().equals(actor.firmBranchId())) {
+            if (signedOff) throw signedOffRefusal();
             if (!AUTHOR_DELETABLE.contains(d.getStatus())) {
                 throw new BadRequestException("A deal that is " + d.getStatus()
                         + " can no longer be deleted by its agent — ask a branch admin, sales manager"
@@ -402,6 +424,11 @@ public class DealService {
         throw new ForbiddenException("Only the agent who created this deal, a branch admin or sales"
                 + " manager of its branch, or a compliance officer or senior manager of the firm may"
                 + " delete it");
+    }
+
+    private static ForbiddenException signedOffRefusal() {
+        return new ForbiddenException("This deal has been signed off, so only the platform administrator"
+                + " can delete it");
     }
 
     /** The firm the deal's branch belongs to, or null if the branch is gone. */
@@ -747,6 +774,7 @@ public class DealService {
             throw new ForbiddenException(
                     "Only a compliance officer, senior manager, branch admin or sales manager may set a deal's risk level");
         }
+        lifecycle.assertBranchWritable(d);
         // A verified or closed deal carries a sign-off, and its risk is part of what was signed.
         // Changing it means reopening the deal first, the same as any other content.
         if (isSignedOff(d)) {

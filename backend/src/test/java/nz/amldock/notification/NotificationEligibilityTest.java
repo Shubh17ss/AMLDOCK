@@ -17,7 +17,7 @@ class NotificationEligibilityTest {
     private static final Set<Role> ELIGIBLE = EnumSet.of(
             Role.AGENT, Role.AGENT_PA, Role.ADMIN, Role.SALES_MANAGER,
             Role.AML_COMPLIANCE_OFFICER, Role.AML_SUPPORT_OFFICER, Role.SENIOR_MANAGER,
-            Role.AUDIT, Role.FINANCE);
+            Role.AUDIT);
 
     @Test
     void everyRoleIsClassifiedExplicitly() {
@@ -29,7 +29,7 @@ class NotificationEligibilityTest {
     }
 
     /**
-     * The one exclusion is a judgement rather than a consequence of read scope: assertCanRead
+     * This exclusion is a judgement rather than a consequence of read scope: assertCanRead
      * hands ROOT everything. If someone later decides the platform account should be mailed, this
      * test is where that argument has to be had.
      */
@@ -38,14 +38,18 @@ class NotificationEligibilityTest {
         assertThat(NotificationEligibility.isEligible(Role.ROOT)).isFalse();
     }
 
-    /** The branch specialists may opt in for their branches; NotificationDefaults starts them off. */
+    /** Auditors may opt in for their branches; NotificationDefaults starts them off. */
     @Test
-    void branchSpecialistsAreBranchScopedRecipients() {
-        for (Role role : new Role[]{Role.AUDIT, Role.FINANCE}) {
-            assertThat(NotificationEligibility.isEligible(role)).as("%s eligible", role).isTrue();
-            assertThat(NotificationEligibility.isFirmWide(role)).as("%s firm-wide", role).isFalse();
-            assertThat(NotificationEligibility.isOwnDealsOnly(role)).as("%s own deals", role).isFalse();
-        }
+    void auditorsAreBranchScopedRecipients() {
+        assertThat(NotificationEligibility.isEligible(Role.AUDIT)).isTrue();
+        assertThat(NotificationEligibility.isFirmWide(Role.AUDIT)).isFalse();
+        assertThat(NotificationEligibility.isOwnDealsOnly(Role.AUDIT)).isFalse();
+    }
+
+    /** assertCanRead refuses FINANCE every deal, and the email names the client and the property. */
+    @Test
+    void financeIsNeverToldAboutADeal() {
+        assertThat(NotificationEligibility.isEligible(Role.FINANCE)).isFalse();
     }
 
     @Test

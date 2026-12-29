@@ -614,14 +614,33 @@ class DealLifecycleServiceTest {
                 .isInstanceOf(ForbiddenException.class);
     }
 
-    /** A move between branches of the same firm keeps the agent's deals, as before. */
+    /**
+     * Audit finding 31. A move between branches of the same firm leaves the old branch's deals
+     * behind too, the agent's own and the ones they were added to.
+     */
     @Test
-    void anAgentMovedWithinTheFirmKeepsTheirDeals() {
-        Deal d = dealIn(DealStatus.NEW);
-        UserPrincipal movedBroker = new UserPrincipal(BROKER_ID, "broker@a.com", null, Role.AGENT, FIRM_A, OTHER_BRANCH, true);
+    void anAgentMovedToAnotherBranchLosesItsDeals() {
+        Deal own = dealIn(DealStatus.NEW);
+        Deal shared = savedDealIn(DealStatus.NEW, 99L);
+        when(dealUsers.existsByDealIdAndUserId(99L, otherBroker.id())).thenReturn(true);
 
-        assertThatCode(() -> lifecycle.assertCanRead(d, movedBroker, FIRM_A)).doesNotThrowAnyException();
-        assertThatCode(() -> lifecycle.assertEditable(d, movedBroker, FIRM_A)).doesNotThrowAnyException();
+        for (Role role : List.of(Role.AGENT, Role.AGENT_PA)) {
+            UserPrincipal movedAuthor = new UserPrincipal(BROKER_ID, "broker@a.com", null, role, FIRM_A, OTHER_BRANCH, true);
+            UserPrincipal movedGuest = new UserPrincipal(otherBroker.id(), "other@a.com", null, role, FIRM_A, OTHER_BRANCH, true);
+
+            assertThatThrownBy(() -> lifecycle.assertCanRead(own, movedAuthor, FIRM_A))
+                    .isInstanceOf(ForbiddenException.class).hasMessageContaining("Not your branch's deal");
+            assertThatThrownBy(() -> lifecycle.assertEditable(own, movedAuthor, FIRM_A))
+                    .isInstanceOf(ForbiddenException.class).hasMessageContaining("Not your branch's deal");
+            assertThatThrownBy(() -> lifecycle.assertCanRead(shared, movedGuest, FIRM_A))
+                    .isInstanceOf(ForbiddenException.class).hasMessageContaining("Not your branch's deal");
+            assertThatThrownBy(() -> lifecycle.assertEditable(shared, movedGuest, FIRM_A))
+                    .isInstanceOf(ForbiddenException.class).hasMessageContaining("Not your branch's deal");
+        }
+
+        // Back in the branch, both work again: nothing was taken away, only held to the seat.
+        assertThatCode(() -> lifecycle.assertEditable(own, broker, FIRM_A)).doesNotThrowAnyException();
+        assertThatCode(() -> lifecycle.assertEditable(shared, otherBroker, FIRM_A)).doesNotThrowAnyException();
     }
 
     @Test

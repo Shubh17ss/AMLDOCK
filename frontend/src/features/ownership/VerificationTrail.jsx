@@ -13,8 +13,7 @@ import { VersionChip } from '../deal/assurance/AssuranceDialog.jsx';
  *
  * <p>Other deals only — this deal's verification is the card above. Absent when there are none.
  * Each deal opens its latest state. One they are no longer on comes from the newest verified version
- * that has them, and opens that version. One the viewer cannot read still links, and the deal
- * screen answers with its not-found view.
+ * that has them, and opens that version. Deals the viewer cannot read are left out by the server.
  */
 export function VerificationTrail({ dealId, nodeId, onOpenDeal }) {
   const q = useQuery({

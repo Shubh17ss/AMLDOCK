@@ -9,7 +9,8 @@ import { delayCdd, getDeal, undoCddDelay } from '../api/deals.js';
 import { getDealVersion, listDealVersions } from '../api/dealVersions.js';
 import { useAuth } from '../auth/AuthContext.jsx';
 import { useDealScopeGuard } from '../dashboard/useDealScopeGuard.jsx';
-import { NotFoundPage } from './NotFoundPage.jsx';
+import { isDealId } from '../api/path.js';
+import { DealNotFound } from './DealNotFound.jsx';
 import {
   canDelayCdd, canManageDealAccess, canWrite, isDealAuthor, isDealReviewer,
 } from '../auth/roles.js';
@@ -80,10 +81,17 @@ function assuranceButtonSx(status) {
   };
 }
 
+/**
+ * The id comes from the address, so it is checked before anything is sent: a link can put anything
+ * there, and every request this screen makes, Undo included, is built from it.
+ */
 export function DealReviewScreen() {
   const { id } = useParams();
-  // The deal's public id, as it appears in the URL. Never a number.
-  const dealId = id;
+  return isDealId(id) ? <DealReview dealId={id} /> : <DealNotFound />;
+}
+
+/** `dealId` is the deal's public id, as it appears in the URL. Never a number. */
+function DealReview({ dealId }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { pathname } = location;
@@ -244,13 +252,7 @@ export function DealReviewScreen() {
   if (dealQ.isError) {
     const status = dealQ.error?.response?.status;
     if (status === 403 || status === 404) {
-      return (
-        <NotFoundPage
-          embedded
-          title="Deal not found"
-          message="This deal doesn't exist, or you don't have access to it."
-        />
-      );
+      return <DealNotFound />;
     }
     return <Alert severity="error">Failed to load deal.</Alert>;
   }

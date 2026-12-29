@@ -105,6 +105,24 @@ class TrainingCourseDownloadTest {
         assertThat(service.presignDownload(COURSE, FILE)).isNotNull();
     }
 
+    /** An auditor is held to their session's branch; entity-wide and AMLDOCK material is everyone's. */
+    @Test
+    void theAuditorGetsOnlyTheirOwnBranchsFiles() {
+        signedInAs(Role.AUDIT, FIRM, 81L);   // seated at branch 10
+        TrainingCourse c = course(COURSE, FIRM);
+        when(courses.findById(COURSE)).thenReturn(Optional.of(c));
+
+        c.setFirmBranchId(10L);
+        assertThat(service.presignDownload(COURSE, FILE)).isNotNull();
+
+        c.setFirmBranchId(11L);
+        assertThatThrownBy(() -> service.presignDownload(COURSE, FILE))
+                .isInstanceOf(NotFoundException.class).hasMessage("File not found");
+
+        when(courses.findById(COURSE)).thenReturn(Optional.of(course(COURSE, null)));
+        assertThat(service.presignDownload(COURSE, FILE)).isNotNull();
+    }
+
     /** An AMLDOCK course belongs to no firm: whoever is assigned to it, in any firm, gets its files. */
     @Test
     void anAgentOfAnyFirmGetsAnAmldockCoursesFileWhenAssigned() {

@@ -49,6 +49,7 @@ class UserServiceOfficersTest {
     @Mock PasswordEncoder encoder;
     @Mock RefreshTokenRepository refreshTokens;
     @Mock TokenStateCache tokenStates;
+    @Mock nz.amldock.auth.otp.OtpCodeRepository otpCodes;
 
     UserService service;
     MembershipFixture memberships;
@@ -63,7 +64,7 @@ class UserServiceOfficersTest {
     @BeforeEach
     void setUp() {
         memberships = new MembershipFixture();
-        service = new UserService(users, firms, branches, encoder, refreshTokens, tokenStates,
+        service = new UserService(users, firms, branches, encoder, refreshTokens, tokenStates, otpCodes,
                 memberships.repo, new MembershipService(memberships.repo, users, firms));
         RealEstateFirm firm = new RealEstateFirm();
         firm.setActive(true);

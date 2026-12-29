@@ -48,13 +48,13 @@ public class VerificationReset {
     }
 
     /**
-     * Clears the owner a document is evidence about: the node it was filed on, or — for an ID scan,
-     * which hangs off the person rather than a node — every node standing for that person.
+     * Clears every owner a document is evidence about: the node it was filed on, and — for an ID
+     * scan, which hangs off the person — every node standing for that person. A document can name
+     * both, and the Documents tab lists it on both, so both are cleared.
      */
     public void clearForDocument(Document d, String reason) {
         if (d.getOwnershipNodeId() != null) {
             nodes.findById(d.getOwnershipNodeId()).ifPresent(n -> clearIfVerified(n, reason));
-            return;
         }
         if (d.getBeneficialOwnerId() != null) {
             List<OwnershipNode> owners = nodes.findAllByBeneficialOwnerId(d.getBeneficialOwnerId());

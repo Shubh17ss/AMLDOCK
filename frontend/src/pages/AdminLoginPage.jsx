@@ -27,6 +27,7 @@ export function AdminLoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
+  const [challenge, setChallenge] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
 
@@ -40,7 +41,7 @@ export function AdminLoginPage() {
     setSubmitting(true);
     setError(null);
     try {
-      await adminLogin(email, password);
+      setChallenge(await adminLogin(email, password));
       setStep('code');
       showToast({ severity: 'info', message: 'Password accepted — check your email for a code.' });
     } catch (err) {
@@ -55,7 +56,7 @@ export function AdminLoginPage() {
     setSubmitting(true);
     setError(null);
     try {
-      await adminVerify(email, code);
+      await adminVerify(email, code, challenge);
       showToast({ severity: 'success', message: 'Welcome back' });
       const from = location.state?.from?.pathname || '/app';
       navigate(from, { replace: true });

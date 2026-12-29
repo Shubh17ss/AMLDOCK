@@ -15,6 +15,7 @@ import nz.amldock.training.dto.UpdateTrainingSessionRequest;
 import nz.amldock.user.Role;
 import nz.amldock.user.User;
 import nz.amldock.user.UserPrincipal;
+import nz.amldock.user.FirmMembership;
 import nz.amldock.user.FirmMembershipRepository;
 import nz.amldock.user.UserRepository;
 import org.springframework.stereotype.Service;
@@ -55,6 +56,7 @@ public class TrainingSessionService {
 
     private final TrainingSessionRepository sessions;
     private final TrainingSessionAttendeeRepository attendees;
+    private final TrainingSessionFirmAttendanceRepository firmAttendance;
     private final TrainingProviderRepository providers;
     private final UserRepository users;
     private final FirmMembershipRepository memberships;
@@ -66,6 +68,7 @@ public class TrainingSessionService {
 
     public TrainingSessionService(TrainingSessionRepository sessions,
                                   TrainingSessionAttendeeRepository attendees,
+                                  TrainingSessionFirmAttendanceRepository firmAttendance,
                                   TrainingProviderRepository providers,
                                   UserRepository users,
                                   FirmMembershipRepository memberships,
@@ -76,6 +79,7 @@ public class TrainingSessionService {
                                   PlatformTrainingEnrolment enrolment) {
         this.sessions = sessions;
         this.attendees = attendees;
+        this.firmAttendance = firmAttendance;
         this.providers = providers;
         this.users = users;
         this.memberships = memberships;
@@ -100,9 +104,13 @@ public class TrainingSessionService {
 
         List<TrainingSession> rows;
         Set<Long> platformRoster = null;
+        // My Training shows AMLDOCK attendance as the entity they are signed in to recorded it.
+        Long attendanceFirm = actor.realEstateFirmId();
         if (privileged) {
             Long firmId = TrainingScope.resolveTargetFirm(actor, requestedFirmId);
-            Long resolvedBranch = resolveBranch(branchId, firmId);
+            attendanceFirm = firmId;
+            // An auditor is held to their session's branch, whatever was asked for.
+            Long resolvedBranch = resolveBranch(actor.pinBranch(branchId), firmId);
             rows = sessions.findAllScoped(firmId, resolvedBranch);
             if (firmId != null) {
                 // An entity's register also lists AMLDOCK sessions, showing only its own people's
@@ -120,7 +128,7 @@ public class TrainingSessionService {
                     .collect(Collectors.toSet());
             rows = assigned.isEmpty() ? List.of() : sessions.findAllByIdInOrdered(assigned);
         }
-        return toDtos(rows, actor, privileged, platformRoster);
+        return toDtos(rows, actor, privileged, platformRoster, attendanceFirm);
     }
 
     /** Earliest first, newest first among equals — the repository's own order. */
@@ -162,7 +170,7 @@ public class TrainingSessionService {
         audit.record(AuditAction.TRAINING_SESSION_CREATED, ENTITY_TYPE, saved.getId(),
                 "Created " + (TrainingScope.isPlatform(firmId) ? "AMLDOCK training session " : "training session ")
                         + saved.getName() + " for " + newlyAssigned.size() + " staff");
-        return toDtos(List.of(saved), actor, true, null).get(0);
+        return toDtos(List.of(saved), actor, true, null, null).get(0);
     }
 
     @Transactional
@@ -196,7 +204,7 @@ public class TrainingSessionService {
 
         audit.record(AuditAction.TRAINING_SESSION_UPDATED, ENTITY_TYPE, s.getId(),
                 "Updated training session " + s.getName());
-        return toDtos(List.of(s), actor, true, null).get(0);
+        return toDtos(List.of(s), actor, true, null, null).get(0);
     }
 
     /** Deletes are gated by Role.canDeleteRecords() — and by @PreAuthorize on the controller. */
@@ -231,8 +239,10 @@ public class TrainingSessionService {
      * manager reaching into another firm's session.
      *
      * <p>On an AMLDOCK session — everyone's, in every entity — an entity's training managers record
-     * attendance for their own people only; the platform administrator for anyone. Recording who
-     * attended is not changing the session, which stays the platform's.
+     * attendance for their own people only, and only in their own entity's record: someone working
+     * for two entities has a mark in each. The platform administrator's mark is made in every
+     * entity the person works for. Recording who attended is not changing the session, which stays
+     * the platform's.
      */
     @Transactional
     public TrainingSessionDto setAttendeeCompletion(Long id, Long userId, boolean completed) {
@@ -258,22 +268,55 @@ public class TrainingSessionService {
                 .findByTrainingSessionIdAndUserId(s.getId(), userId)
                 .orElseThrow(() -> new BadRequestException("That user is not assigned to this session"));
 
-        boolean wasCompleted = row.getCompletedAt() != null;
-        if (completed && !wasCompleted) {
-            row.setCompletedAt(Instant.now());
+        // The entity whose record this writes; null is the platform administrator, for all of them.
+        Long attendanceFirm = actor.role().seesAllFirms() ? null : actor.realEstateFirmId();
+        boolean changed = platform
+                ? setFirmAttendance(row, attendanceFirm, completed)
+                : setOwnAttendance(row, completed);
+        if (changed && completed) {
             audit.record(AuditAction.TRAINING_SESSION_COMPLETED, ENTITY_TYPE, s.getId(),
                     "Marked user " + userId + " as having attended " + s.getName());
-        } else if (!completed && wasCompleted) {
-            row.setCompletedAt(null);
+        } else if (changed) {
             audit.record(AuditAction.TRAINING_SESSION_COMPLETION_CLEARED, ENTITY_TYPE, s.getId(),
                     "Cleared attendance for user " + userId + " on " + s.getName());
         }
         // An entity's manager gets back their own people's rows of an AMLDOCK session, as in their
         // register; never the rest of the platform's.
-        Set<Long> visible = platform && !actor.role().seesAllFirms()
-                ? TrainingScope.membersInScope(memberships, actor.realEstateFirmId(), null)
+        Set<Long> visible = platform && attendanceFirm != null
+                ? TrainingScope.membersInScope(memberships, attendanceFirm, null)
                 : null;
-        return toDtos(List.of(s), actor, true, visible).get(0);
+        return toDtos(List.of(s), actor, true, visible, attendanceFirm).get(0);
+    }
+
+    /** Attendance on an entity's own session, held on the attendee row. Returns whether it changed. */
+    private static boolean setOwnAttendance(TrainingSessionAttendee row, boolean completed) {
+        if (completed == (row.getCompletedAt() != null)) return false;
+        row.setCompletedAt(completed ? Instant.now() : null);
+        return true;
+    }
+
+    /**
+     * Attendance on an AMLDOCK session, held per entity. Returns whether anything changed.
+     *
+     * @param firmId the entity recording it; null for every entity the person works for
+     */
+    private boolean setFirmAttendance(TrainingSessionAttendee row, Long firmId, boolean completed) {
+        if (!completed) {
+            boolean cleared = firmAttendance.clear(row.getId(), firmId) > 0;
+            // A mark from before attendance was kept per entity, for someone with no seat anywhere.
+            return firmId == null ? setOwnAttendance(row, false) || cleared : cleared;
+        }
+        Set<Long> firmIds = firmId != null ? Set.of(firmId)
+                : memberships.findByUserIdAndActiveTrueOrderByIdAsc(row.getUserId()).stream()
+                        .map(FirmMembership::getRealEstateFirmId)
+                        .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (firmIds.isEmpty()) {
+            throw new BadRequestException("That user is not active in any reporting entity");
+        }
+        Instant now = Instant.now();
+        int added = 0;
+        for (Long id : firmIds) added += firmAttendance.record(row.getId(), id, now);
+        return added > 0;
     }
 
     /* ---------- helpers ---------- */
@@ -401,9 +444,12 @@ public class TrainingSessionService {
      *                       people this view may see — an entity's register passes its own people.
      *                       Null shows the whole roster, which only the platform administrator's
      *                       views do.
+     * @param attendanceFirm on an AMLDOCK session, the entity whose record of attendance to show.
+     *                       Null counts someone as attended if any entity recorded it.
      */
     private List<TrainingSessionDto> toDtos(List<TrainingSession> rows, UserPrincipal actor,
-                                            boolean privileged, Set<Long> platformRoster) {
+                                            boolean privileged, Set<Long> platformRoster,
+                                            Long attendanceFirm) {
         if (rows.isEmpty()) return List.of();
 
         List<Long> sessionIds = rows.stream().map(TrainingSession::getId).toList();
@@ -420,6 +466,19 @@ public class TrainingSessionService {
                     : platformRoster == null ? all
                     : all.stream().filter(a -> platformRoster.contains(a.getUserId())).toList();
             rosters.put(s.getId(), kept);
+        }
+
+        // When each attendee row was marked attended; absent means not yet.
+        Map<Long, Instant> attendedAt = new java.util.HashMap<>();
+        rosters.values().forEach((list) -> list.forEach((a) -> {
+            if (a.getCompletedAt() != null) attendedAt.put(a.getId(), a.getCompletedAt());
+        }));
+        List<Long> platformIds = rows.stream()
+                .filter((s) -> TrainingScope.isPlatform(s.getRealEstateFirmId()))
+                .map(TrainingSession::getId).toList();
+        if (!platformIds.isEmpty()) {
+            firmAttendance.findAllForSessions(platformIds, attendanceFirm).forEach((f) ->
+                    attendedAt.merge(f.getAttendeeId(), f.getCompletedAt(), (x, y) -> x.isBefore(y) ? x : y));
         }
 
         Set<Long> userIds = new HashSet<>();
@@ -446,7 +505,7 @@ public class TrainingSessionService {
         for (TrainingSession s : rows) {
             List<TrainingSessionAttendee> roster = rosters.getOrDefault(s.getId(), List.of());
             int assigned = roster.size();
-            int completed = (int) roster.stream().filter((a) -> a.getCompletedAt() != null).count();
+            int completed = (int) roster.stream().filter((a) -> attendedAt.containsKey(a.getId())).count();
 
             Optional<TrainingSessionAttendee> mine = roster.stream()
                     .filter((a) -> a.getUserId().equals(actor.id())).findFirst();
@@ -460,7 +519,7 @@ public class TrainingSessionService {
                                 u == null ? null : u.getFullName(),
                                 u == null ? null : u.getEmail(),
                                 u == null ? null : u.getRole(),
-                                a.getCompletedAt());
+                                attendedAt.get(a.getId()));
                     })
                     .sorted(Comparator.comparing(
                             (TrainingAttendeeDto d) -> d.fullName() == null ? "" : d.fullName(),
@@ -476,7 +535,7 @@ public class TrainingSessionService {
                     b == null ? null : b.getName(),
                     creator == null ? null : creator.getEmail(),
                     attendeeDtos, assigned, completed,
-                    mine.isPresent(), mine.map(TrainingSessionAttendee::getCompletedAt).orElse(null)));
+                    mine.isPresent(), mine.map((a) -> attendedAt.get(a.getId())).orElse(null)));
         }
         return out;
     }

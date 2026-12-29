@@ -15,7 +15,9 @@ import java.time.Instant;
  * {@link nz.amldock.ownership.OwnershipEdge} — two scalar FKs and a UNIQUE pair — so it carries
  * its own createdAt rather than extending BaseEntity.
  *
- * Completion is simply {@code completedAt != null}; there is no separate status column.
+ * Completion is simply {@code completedAt != null}; there is no separate status column. On an
+ * AMLDOCK session, whose row is shared by every entity the person works for, it is held per entity
+ * in {@link TrainingSessionFirmAttendance} instead.
  */
 @Entity
 @Table(name = "training_session_attendee")

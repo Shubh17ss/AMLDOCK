@@ -1,4 +1,5 @@
 import { apiClient } from './client.js';
+import { path } from './path.js';
 
 /**
  * One page of the deals the caller may read: `{ items, page, size, totalElements, totalPages }`.
@@ -18,7 +19,7 @@ export function compact(params) {
 }
 
 export async function getDeal(id) {
-  const { data } = await apiClient.get(`/deals/${id}`);
+  const { data } = await apiClient.get(path`/deals/${id}`);
   return data;
 }
 
@@ -28,22 +29,22 @@ export async function createDeal(payload) {
 }
 
 export async function updateDeal(id, payload) {
-  const { data } = await apiClient.patch(`/deals/${id}`, payload);
+  const { data } = await apiClient.patch(path`/deals/${id}`, payload);
   return data;
 }
 
 export async function updateDealProperty(id, payload) {
-  const { data } = await apiClient.patch(`/deals/${id}/property`, payload);
+  const { data } = await apiClient.patch(path`/deals/${id}/property`, payload);
   return data;
 }
 
 export async function updateDealClient(id, payload) {
-  const { data } = await apiClient.patch(`/deals/${id}/client`, payload);
+  const { data } = await apiClient.patch(path`/deals/${id}/client`, payload);
   return data;
 }
 
 export async function deleteDeal(id) {
-  await apiClient.delete(`/deals/${id}`);
+  await apiClient.delete(path`/deals/${id}`);
 }
 
 /* ---------- lifecycle ---------- */
@@ -52,19 +53,19 @@ export async function deleteDeal(id) {
 
 /** NEW → REVIEW. The broker has finished; the deal passes straight to compliance. */
 export async function submitDealForReview(id) {
-  const { data } = await apiClient.post(`/deals/${id}/submit`);
+  const { data } = await apiClient.post(path`/deals/${id}/submit`);
   return data;
 }
 
 /** ON_HOLD → REVIEW. Compliance takes a parked deal back up. Note required. */
 export async function resumeDeal(id, note) {
-  const { data } = await apiClient.post(`/deals/${id}/resume`, { note });
+  const { data } = await apiClient.post(path`/deals/${id}/resume`, { note });
   return data;
 }
 
 /** NEW | REVIEW → ON_HOLD. */
 export async function holdDeal(id, note) {
-  const { data } = await apiClient.post(`/deals/${id}/hold`, { note });
+  const { data } = await apiClient.post(path`/deals/${id}/hold`, { note });
   return data;
 }
 
@@ -75,13 +76,13 @@ export async function holdDeal(id, note) {
  * `noteEditedAt` is set once a reviewer has changed the note the move was made with.
  */
 export async function getTransactionMonitoring(id) {
-  const { data } = await apiClient.get(`/deals/${id}/transaction-monitoring`);
+  const { data } = await apiClient.get(path`/deals/${id}/transaction-monitoring`);
   return data;
 }
 
 /** Adds or corrects the note on one move; blank clears it. Reviewers only. Returns the history. */
 export async function editTransactionNote(dealId, moveId, note) {
-  const { data } = await apiClient.patch(`/deals/${dealId}/transaction-monitoring/${moveId}/note`, { note });
+  const { data } = await apiClient.patch(path`/deals/${dealId}/transaction-monitoring/${moveId}/note`, { note });
   return data;
 }
 
@@ -90,13 +91,13 @@ export async function editTransactionNote(dealId, moveId, note) {
  * override endpoints enforce the same answer; this only lets the dialog say it first.
  */
 export async function getVerificationReadiness(id) {
-  const { data } = await apiClient.get(`/deals/${id}/verification-readiness`);
+  const { data } = await apiClient.get(path`/deals/${id}/verification-readiness`);
   return data;
 }
 
 /** NEW | REVIEW → VERIFIED. */
 export async function verifyDeal(id, note) {
-  const { data } = await apiClient.post(`/deals/${id}/verify`, { note });
+  const { data } = await apiClient.post(path`/deals/${id}/verify`, { note });
   return data;
 }
 
@@ -107,7 +108,7 @@ export async function verifyDeal(id, note) {
  * anything done after this returns. Invalidate ['dealVersions', id] alongside the deal.
  */
 export async function reopenDeal(id, note) {
-  const { data } = await apiClient.post(`/deals/${id}/reopen`, { note });
+  const { data } = await apiClient.post(path`/deals/${id}/reopen`, { note });
   return data;
 }
 
@@ -120,7 +121,7 @@ export async function reopenDeal(id, note) {
  * property type, not by what is sent.
  */
 export async function closeDeal(id, payload) {
-  const { data } = await apiClient.post(`/deals/${id}/close`, payload);
+  const { data } = await apiClient.post(path`/deals/${id}/close`, payload);
   return data;
 }
 
@@ -132,19 +133,19 @@ export async function closeDeal(id, payload) {
  * sign-off stamp alone — closing again is how the figures get replaced.
  */
 export async function uncloseDeal(id, note) {
-  const { data } = await apiClient.post(`/deals/${id}/unclose`, { note });
+  const { data } = await apiClient.post(path`/deals/${id}/unclose`, { note });
   return data;
 }
 
 /** What the deal finished as — whether it sold, for how much, and per unit for a development. */
 export async function getDealSale(id) {
-  const { data } = await apiClient.get(`/deals/${id}/sale`);
+  const { data } = await apiClient.get(path`/deals/${id}/sale`);
   return data;
 }
 
 /** REVIEW | ON_HOLD | VERIFIED → NEW. Out of VERIFIED it stamps the signed-off version as reopened. */
 export async function revertDeal(id, note) {
-  const { data } = await apiClient.post(`/deals/${id}/revert`, { note });
+  const { data } = await apiClient.post(path`/deals/${id}/revert`, { note });
   return data;
 }
 
@@ -152,24 +153,24 @@ export async function revertDeal(id, note) {
 
 /** The whole thread: the broker's opening note, comments, and one entry per state change. */
 export async function listDealNotes(id) {
-  const { data } = await apiClient.get(`/deals/${id}/notes`);
+  const { data } = await apiClient.get(path`/deals/${id}/notes`);
   return data;
 }
 
 /** Posts a comment. Returns the refreshed timeline. */
 export async function addDealNote(id, note) {
-  const { data } = await apiClient.post(`/deals/${id}/notes`, { note });
+  const { data } = await apiClient.post(path`/deals/${id}/notes`, { note });
   return data;
 }
 
 /** Flags CDD on this transaction as delayed. NEW, REVIEW or ON_HOLD only; not AUDIT or FINANCE. */
 export async function delayCdd(id) {
-  const { data } = await apiClient.post(`/deals/${id}/cdd-delay`);
+  const { data } = await apiClient.post(path`/deals/${id}/cdd-delay`);
   return data;
 }
 
 /** Undoes a CDD delay. Same rules as setting it. */
 export async function undoCddDelay(id) {
-  const { data } = await apiClient.delete(`/deals/${id}/cdd-delay`);
+  const { data } = await apiClient.delete(path`/deals/${id}/cdd-delay`);
   return data;
 }

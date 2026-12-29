@@ -54,7 +54,8 @@ public class TrainingProviderService {
     public List<TrainingProviderDto> list(Long requestedFirmId, Long branchId) {
         UserPrincipal actor = TrainingScope.currentPrincipal();
         Long firmId = TrainingScope.resolveTargetFirm(actor, requestedFirmId);
-        Long resolvedBranch = resolveBranch(branchId, firmId);
+        // An auditor is held to their session's branch, whatever was asked for.
+        Long resolvedBranch = resolveBranch(actor.pinBranch(branchId), firmId);
         return providers.findAllScoped(firmId, resolvedBranch).stream().map(this::toDto).toList();
     }
 

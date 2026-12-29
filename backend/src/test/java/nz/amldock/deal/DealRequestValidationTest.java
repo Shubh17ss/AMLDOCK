@@ -87,4 +87,37 @@ class DealRequestValidationTest {
                 .extracting(v -> v.getPropertyPath().toString())
                 .containsExactly("foreignExposureCountry");
     }
+
+    /** Audit finding 64: the free text is stored in unbounded columns, so the limit is here. */
+    @Test
+    void notesAndPurposeStopAtFourThousandCharacters() {
+        String most = "x".repeat(4000), tooLong = "x".repeat(4001);
+
+        assertThat(validator.validate(create(most, most, "Ann"))).isEmpty();
+        assertThat(validator.validate(patch(most, most, "Ann"))).isEmpty();
+        assertThat(validator.validate(create(tooLong, tooLong, "Ann")))
+                .extracting(v -> v.getPropertyPath().toString())
+                .containsExactlyInAnyOrder("notes", "transactionPurpose");
+        assertThat(validator.validate(patch(tooLong, tooLong, "Ann")))
+                .extracting(v -> v.getPropertyPath().toString())
+                .containsExactlyInAnyOrder("notes", "transactionPurpose");
+    }
+
+    @Test
+    void aContactLongerThanItsColumnIsRefused() {
+        assertThat(validator.validate(create("", "", "x".repeat(256))))
+                .extracting(v -> v.getPropertyPath().toString()).containsExactly("pocName");
+        assertThat(validator.validate(patch("", "", "x".repeat(256))))
+                .extracting(v -> v.getPropertyPath().toString()).containsExactly("pocName");
+    }
+
+    private static CreateDealRequest create(String notes, String purpose, String pocName) {
+        return new CreateDealRequest(null, TransactionType.SALE, null, pocName, null, null, null, notes, purpose,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    private static UpdateDealRequest patch(String notes, String purpose, String pocName) {
+        return new UpdateDealRequest(null, null, pocName, null, null, null, notes, purpose,
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+    }
 }

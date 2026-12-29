@@ -34,6 +34,8 @@ export function EditUserDialog({ target, firmId, currentUser, onClose }) {
   const open = Boolean(target);
   const entityId = target?.realEstateFirmId ?? firmId ?? null;
   const mayChangeRole = Boolean(target) && canChangeMemberRole(currentUser, target);
+  // Your own address needs a code from both mailboxes, which only the Profile page asks for.
+  const isSelf = Boolean(target) && target.id === currentUser?.userId;
   const roles = useMemo(() => assignableRoles(currentUser?.role), [currentUser?.role]);
 
   const [form, setForm] = useState({ fullName: '', email: '', role: '', firmBranchId: '' });
@@ -118,9 +120,13 @@ export function EditUserDialog({ target, firmId, currentUser, onClose }) {
           <Stack spacing={2} sx={{ mt: 1 }}>
             <TextField label="Full name" value={form.fullName} onChange={ch('fullName')} required />
             <TextField label="Email" type="email" value={form.email} onChange={ch('email')} required
-                       {...emailFieldProps(form.email, 'Applied immediately, without a code sent to the new address — '
+                       disabled={isSelf}
+                       {...emailFieldProps(form.email, isSelf
+                         ? 'Change your own email from your Profile page.'
+                         : 'Applied immediately, without a code sent to the new address — '
                          + 'this is the way to repair a mistyped email, since that person cannot '
-                         + 'receive one. Their current address is notified of the change.')} />
+                         + 'receive one. Their current address is notified of the change, and they '
+                         + 'are signed out everywhere.')} />
 
             {mayChangeRole ? (
               <>
@@ -214,6 +220,6 @@ function impactOf(target, role, branch, branchChanged) {
     lines.push('Finance and Auditor take no training: any open training assignments stay on the register as outstanding.');
   }
   lines.push('Deals they created, their sign-offs and the history stay exactly as they are.');
-  lines.push('They are signed out, and see their new access when they sign back in.');
+  lines.push('They are signed out of this reporting entity, and see their new access when they sign back in.');
   return lines;
 }

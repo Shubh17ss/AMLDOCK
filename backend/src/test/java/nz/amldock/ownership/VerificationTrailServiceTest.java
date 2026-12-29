@@ -38,7 +38,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 /**
- * The verification trail: same identity, same firm, verified, and who may open each deal. A deal the
+ * The verification trail: same identity, same firm, verified, and only deals the viewer may open. A deal the
  * owner has left answers from its newest version that has them.
  */
 @ExtendWith(MockitoExtension.class)
@@ -117,13 +117,13 @@ class VerificationTrailServiceTest {
     }
 
     @Test
-    void aDealTheViewerCannotReadIsListedButNotOpenable() {
+    void aDealTheViewerCannotReadIsLeftOut() {
         lenient().doThrow(new ForbiddenException("other branch"))
                 .when(lifecycle).assertCanRead(eq(elsewhere), any(), any());
 
         List<VerificationTrailEntryDto> trail = service.trail(1L, 101L);
 
-        assertThat(trail).extracting(VerificationTrailEntryDto::canOpen).containsExactly(true, false);
+        assertThat(trail).extracting(VerificationTrailEntryDto::dealId).containsExactly("deal1");
     }
 
     @Test
@@ -139,7 +139,6 @@ class VerificationTrailServiceTest {
         assertThat(trail.get(1).versionNo()).isEqualTo(2);
         assertThat(trail.get(1).verificationStatus()).isEqualTo(NodeVerificationStatus.VERIFIED_WITH_EXCEPTION);
         assertThat(trail.get(1).verifiedAt()).isEqualTo(Instant.parse("2026-09-05T10:00:00Z"));
-        assertThat(trail.get(1).canOpen()).isTrue();
     }
 
     @Test
@@ -165,10 +164,7 @@ class VerificationTrailServiceTest {
         lenient().doThrow(new ForbiddenException("other branch"))
                 .when(lifecycle).assertCanRead(eq(elsewhere), any(), any());
 
-        List<VerificationTrailEntryDto> trail = service.trail(1L, 101L);
-
-        assertThat(trail).extracting(VerificationTrailEntryDto::dealId).containsExactly("deal1", "deal2");
-        assertThat(trail.get(1).canOpen()).isFalse();
+        assertThat(service.trail(1L, 101L)).extracting(VerificationTrailEntryDto::dealId).containsExactly("deal1");
     }
 
     /* ---------- fixtures ---------- */

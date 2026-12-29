@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { apiClient } from './client.js';
+import { path } from './path.js';
 
 // Reporting > International Fund Transaction Register. Entries are scoped to the firm and
 // branch selected in the sidebar. The supporting PDF is optional and follows the same
@@ -31,24 +32,24 @@ export async function createFundTransaction({
 }
 
 export async function requestFundTransactionUploadUrl(id, { filename, contentType, sizeBytes }) {
-  const { data } = await apiClient.post(`/international-fund-transactions/${id}/upload-url`, {
+  const { data } = await apiClient.post(path`/international-fund-transactions/${id}/upload-url`, {
     filename, contentType, sizeBytes,
   });
   return data;
 }
 
 export async function confirmFundTransactionUpload(id) {
-  const { data } = await apiClient.post(`/international-fund-transactions/${id}/confirm`);
+  const { data } = await apiClient.post(path`/international-fund-transactions/${id}/confirm`);
   return data;
 }
 
 export async function fetchFundTransactionDownloadUrl(id) {
-  const { data } = await apiClient.get(`/international-fund-transactions/${id}/download-url`);
+  const { data } = await apiClient.get(path`/international-fund-transactions/${id}/download-url`);
   return data;
 }
 
 export async function deleteFundTransaction(id) {
-  await apiClient.delete(`/international-fund-transactions/${id}`);
+  await apiClient.delete(path`/international-fund-transactions/${id}`);
 }
 
 /**

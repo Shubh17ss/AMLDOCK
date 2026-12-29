@@ -1,4 +1,5 @@
 import { apiClient } from './client.js';
+import { path } from './path.js';
 import { PICKABLE_ID_DOCUMENT_TYPES as CATALOGUE_ID_TYPES } from './documents.js';
 
 /**
@@ -206,12 +207,12 @@ export const STRUCTURE_SIDES = { VENDOR: 'VENDOR', PURCHASER: 'PURCHASER' };
 const sideParams = (side) => (side ? { params: { side } } : {});
 
 export async function getTree(dealId, side) {
-  const { data } = await apiClient.get(`/deals/${dealId}/ownership`, sideParams(side));
+  const { data } = await apiClient.get(path`/deals/${dealId}/ownership`, sideParams(side));
   return data;
 }
 
 export async function createNode(dealId, payload, side) {
-  const { data } = await apiClient.post(`/deals/${dealId}/ownership/nodes`, payload, sideParams(side));
+  const { data } = await apiClient.post(path`/deals/${dealId}/ownership/nodes`, payload, sideParams(side));
   return data;
 }
 
@@ -224,12 +225,12 @@ export async function createNode(dealId, payload, side) {
  * found in an older verified version of a deal.
  */
 export async function copyOwner(dealId, source, side) {
-  const { data } = await apiClient.post(`/deals/${dealId}/ownership/nodes/copy`, source, sideParams(side));
+  const { data } = await apiClient.post(path`/deals/${dealId}/ownership/nodes/copy`, source, sideParams(side));
   return data;
 }
 
 export async function updateNode(dealId, nodeId, payload) {
-  const { data } = await apiClient.patch(`/deals/${dealId}/ownership/nodes/${nodeId}`, payload);
+  const { data } = await apiClient.patch(path`/deals/${dealId}/ownership/nodes/${nodeId}`, payload);
   return data;
 }
 
@@ -245,29 +246,29 @@ export async function updateNode(dealId, nodeId, payload) {
  */
 export async function verifyNode(dealId, nodeId, payload) {
   const { data } = await apiClient.post(
-    `/deals/${dealId}/ownership/nodes/${nodeId}/verification`, payload,
+    path`/deals/${dealId}/ownership/nodes/${nodeId}/verification`, payload,
   );
   return data;
 }
 
 export async function deleteNode(dealId, nodeId, { force = false } = {}) {
-  await apiClient.delete(`/deals/${dealId}/ownership/nodes/${nodeId}`, {
+  await apiClient.delete(path`/deals/${dealId}/ownership/nodes/${nodeId}`, {
     params: force ? { force: true } : undefined,
   });
 }
 
 export async function createEdge(dealId, payload) {
-  const { data } = await apiClient.post(`/deals/${dealId}/ownership/edges`, payload);
+  const { data } = await apiClient.post(path`/deals/${dealId}/ownership/edges`, payload);
   return data;
 }
 
 export async function updateEdge(dealId, edgeId, payload) {
-  const { data } = await apiClient.patch(`/deals/${dealId}/ownership/edges/${edgeId}`, payload);
+  const { data } = await apiClient.patch(path`/deals/${dealId}/ownership/edges/${edgeId}`, payload);
   return data;
 }
 
 export async function deleteEdge(dealId, edgeId) {
-  await apiClient.delete(`/deals/${dealId}/ownership/edges/${edgeId}`);
+  await apiClient.delete(path`/deals/${dealId}/ownership/edges/${edgeId}`);
 }
 
 /**
@@ -278,7 +279,7 @@ export async function deleteEdge(dealId, edgeId) {
  * writes a dense 0..n-1 over all of them and refuses a partial list. Returns the whole tree.
  */
 export async function reorder(dealId, { parentNodeId = null, childNodeIds }, side) {
-  const { data } = await apiClient.post(`/deals/${dealId}/ownership/order`, {
+  const { data } = await apiClient.post(path`/deals/${dealId}/ownership/order`, {
     parentNodeId, childNodeIds,
   }, sideParams(side));
   return data;
@@ -288,13 +289,13 @@ export async function reorder(dealId, { parentNodeId = null, childNodeIds }, sid
 /**
  * Every deal this owner has been verified on, one row each, newest first. "The same owner" is a
  * copy made from the owner picker, which carries its source's identity. `versionNo` is set when they
- * are no longer on that deal: the row is from the newest verified version that has them.
+ * are no longer on that deal: the row is from the newest verified version that has them. Only deals
+ * the viewer may open are listed.
  *
  * @returns {Promise<Array<{ nodeId, dealId, dealReference, propertyAddress, branchId, branchName,
- *   verificationStatus, verifiedAt, verifiedByName, currentDeal, canOpen,
- *   versionNo }>>}
+ *   verificationStatus, verifiedAt, verifiedByName, currentDeal, versionNo }>>}
  */
 export async function getVerificationTrail(dealId, nodeId) {
-  const { data } = await apiClient.get(`/deals/${dealId}/ownership/nodes/${nodeId}/verification-trail`);
+  const { data } = await apiClient.get(path`/deals/${dealId}/ownership/nodes/${nodeId}/verification-trail`);
   return data;
 }

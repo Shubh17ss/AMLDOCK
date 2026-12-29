@@ -114,17 +114,16 @@ public class ComplianceDocumentService {
         d.setUploadedByUserId(actor.id());
         ComplianceDocument saved = docs.save(d);
 
-        String url = storage.presignIncomingUpload(key, req.contentType(), uploadTtl);
+        String url = storage.presignIncomingUpload(key, req.contentType(), req.sizeBytes(), uploadTtl);
         return new UploadUrlResponse(saved.getId(), key, url, req.contentType(), (int) uploadTtl.toSeconds());
     }
 
     @Transactional
     public ComplianceDocumentDto confirmUpload(Long documentId) {
-        ComplianceDocument doc = docs.findById(documentId)
-                .orElseThrow(() -> new NotFoundException("Document " + documentId + " not found"));
-        // Scope first: the idempotent return below must not hand another firm's document back.
         UserPrincipal actor = currentPrincipal();
         assertNotReadOnly(actor);
+        ComplianceDocument doc = docs.findById(documentId).orElseThrow(() -> notFound(documentId));
+        // Scope first: the idempotent return below must not hand another firm's document back.
         assertSameScope(actor, doc);
         scope.assertWritable(doc.getRealEstateFirmId(), doc.getFirmBranchId());
         if (doc.getStatus() == DocumentStatus.ACTIVE) {
@@ -170,12 +169,9 @@ public class ComplianceDocumentService {
     // Not readOnly — writes a DOCUMENT_DOWNLOADED audit row.
     @Transactional
     public DownloadUrlResponse presignDownload(Long id) {
-        ComplianceDocument d = docs.findById(id)
-                .orElseThrow(() -> new NotFoundException("Document " + id + " not found"));
-        if (d.getStatus() != DocumentStatus.ACTIVE) {
-            throw new NotFoundException("Document " + id + " not found");
-        }
+        ComplianceDocument d = docs.findById(id).orElseThrow(() -> notFound(id));
         assertSameScope(currentPrincipal(), d);
+        if (d.getStatus() != DocumentStatus.ACTIVE) throw notFound(id);
         String url = storage.presignDownload(d.getS3Key(), d.getOriginalFilename(), downloadTtl);
         audit.record(AuditAction.DOCUMENT_DOWNLOADED, ENTITY_TYPE, d.getId(),
                 "Download URL issued for " + d.getName() + " (v" + d.getVersionNo() + ")");
@@ -185,8 +181,7 @@ public class ComplianceDocumentService {
     /** Deletes are gated by Role.canDeleteRecords() — and by @PreAuthorize on the controller. */
     @Transactional
     public void delete(Long id) {
-        ComplianceDocument d = docs.findById(id)
-                .orElseThrow(() -> new NotFoundException("Document " + id + " not found"));
+        ComplianceDocument d = docs.findById(id).orElseThrow(() -> notFound(id));
         UserPrincipal actor = currentPrincipal();
         if (!actor.role().canDeleteRecords()) {
             throw new ForbiddenException(
@@ -251,17 +246,21 @@ public class ComplianceDocumentService {
         return branch.getId();
     }
 
-    /** A user may only touch documents in their own firm's register (ROOT: the firm-less register). */
+    private static NotFoundException notFound(Long id) {
+        return new NotFoundException("Document " + id + " not found");
+    }
+
+    /**
+     * A user may only touch documents in their own firm's register (ROOT: any). Anything else
+     * answers exactly as an id that doesn't exist: ids are sequential, and a different answer
+     * would show which ones other firms have. So this comes before any check on the row's state.
+     */
     private static void assertSameScope(UserPrincipal actor, ComplianceDocument doc) {
         boolean sameFirm = actor.realEstateFirmId() == null
                 ? doc.getRealEstateFirmId() == null
                 : actor.realEstateFirmId().equals(doc.getRealEstateFirmId());
-        if (!sameFirm && !actor.role().seesAllFirms()) {
-            throw new ForbiddenException("This document belongs to another firm");
-        }
-        if (!actor.reachesBranch(doc.getFirmBranchId())) {
-            throw new ForbiddenException("This document belongs to another branch");
-        }
+        if (!sameFirm && !actor.role().seesAllFirms()) throw notFound(doc.getId());
+        if (!actor.reachesBranch(doc.getFirmBranchId())) throw notFound(doc.getId());
     }
 
     private ComplianceDocumentDto toDto(ComplianceDocument d) {

@@ -11,8 +11,6 @@ import java.time.Instant;
  * @param versionNo   the verified version this comes from, when the owner is no longer on that deal;
  *                    null when it is the deal's current record
  * @param currentDeal true for the deal the trail was asked from
- * @param canOpen     whether the viewer may open that deal; the client still links to it and
- *                    shows its not-found view when not
  */
 public record VerificationTrailEntryDto(
         Long nodeId,
@@ -26,6 +24,5 @@ public record VerificationTrailEntryDto(
         Instant verifiedAt,
         String verifiedByName,
         boolean currentDeal,
-        boolean canOpen,
         Integer versionNo
 ) {}

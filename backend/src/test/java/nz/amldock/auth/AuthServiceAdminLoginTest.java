@@ -2,6 +2,7 @@ package nz.amldock.auth;
 
 import nz.amldock.audit.AuditAction;
 import nz.amldock.audit.AuditService;
+import nz.amldock.auth.otp.OtpPurpose;
 import nz.amldock.auth.otp.OtpService;
 import nz.amldock.common.exception.ApiException;
 import nz.amldock.user.Role;
@@ -69,7 +70,7 @@ class AuthServiceAdminLoginTest {
     void aWrongPasswordIsRecordedOutsideTheFailingTransaction() {
         when(authManager.authenticate(any())).thenThrow(new BadCredentialsException("bad"));
 
-        assertThatThrownBy(() -> service.adminLogin("root@example.test", "wrong"))
+        assertThatThrownBy(() -> service.adminLogin("root@example.test", "wrong", "203.0.113.9"))
                 .isInstanceOf(ApiException.class)
                 .satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED));
 
@@ -81,12 +82,29 @@ class AuthServiceAdminLoginTest {
         verify(audit, never()).record(any(), any(), any(), any());
     }
 
+    /** The challenge is the proof of the password step, so only the right password earns one. */
+    @Test
+    void theRightPasswordReturnsTheChallengeTheSecondStepNeeds() {
+        User root = new User();
+        ReflectionTestUtils.setField(root, "id", 1L);
+        root.setEmail("root@example.test");
+        root.setRole(Role.ROOT);
+        root.setActive(true);
+        when(authManager.authenticate(any())).thenReturn(
+                new UsernamePasswordAuthenticationToken("root@example.test", null, List.of()));
+        when(users.findActiveByEmail("root@example.test")).thenReturn(Optional.of(root));
+        when(otp.issueSignIn(root, OtpPurpose.ADMIN_LOGIN, "203.0.113.9")).thenReturn("the-challenge");
+
+        assertThat(service.adminLogin("root@example.test", "right", "203.0.113.9").challenge())
+                .isEqualTo("the-challenge");
+    }
+
     @Test
     void anOverlongEmailIsBoundedRatherThanAllowedToFailTheInsert() {
         when(authManager.authenticate(any())).thenThrow(new BadCredentialsException("bad"));
         String huge = "a".repeat(5000) + "@example.test";
 
-        assertThatThrownBy(() -> service.adminLogin(huge, "wrong")).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> service.adminLogin(huge, "wrong", "203.0.113.9")).isInstanceOf(ApiException.class);
 
         ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
         verify(audit).recordFailure(isNull(), isNull(), eq(AuditAction.USER_LOGIN_FAILED), anyString(),
@@ -105,13 +123,13 @@ class AuthServiceAdminLoginTest {
                 new UsernamePasswordAuthenticationToken("agent@firm.nz", null, List.of()));
         when(users.findActiveByEmail("agent@firm.nz")).thenReturn(Optional.of(agent));
 
-        assertThatThrownBy(() -> service.adminLogin("agent@firm.nz", "right"))
+        assertThatThrownBy(() -> service.adminLogin("agent@firm.nz", "right", "203.0.113.9"))
                 .isInstanceOf(ApiException.class)
                 .satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
 
         verify(audit).recordFailure(eq(42L), eq("agent@firm.nz"), eq(AuditAction.USER_LOGIN_FAILED),
                 eq("User"), eq(42L), anyString());
-        verify(otp, never()).issue(any(), any());
+        verify(otp, never()).issueSignIn(any(), any(), any());
         verify(audit, never()).recordForUser(anyLong(), any(), eq(AuditAction.USER_OTP_REQUESTED), any(), any(), any());
     }
 }

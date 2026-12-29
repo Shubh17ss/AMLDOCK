@@ -3,13 +3,14 @@ package nz.amldock.auth.otp;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 
 import java.time.Instant;
 
 /**
  * Persists the attempt bookkeeping of a verification, in a transaction of its own.
  *
- * <p>This exists because of how {@link OtpService#verify} reports failure. It signals every failure
+ * <p>This exists because of how {@link OtpService#verifySignIn} reports failure. It signals every failure
  * by throwing, and a {@code RuntimeException} out of a {@code @Transactional} method marks that
  * transaction rollback-only — so the {@code attempts + 1} written moments earlier was rolled back
  * with it. The counter never left zero, which meant the max-attempts cap never fired and a
@@ -50,6 +51,17 @@ class OtpAttemptRecorder {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     boolean consume(Long otpId) {
         return codes.consumeReserved(otpId, Instant.now()) == 1;
+    }
+
+    /**
+     * As {@link #consume}, for two codes that only count together: both are spent, or neither is.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    boolean consumeBoth(Long firstId, Long secondId) {
+        Instant now = Instant.now();
+        if (codes.consumeReserved(firstId, now) == 1 && codes.consumeReserved(secondId, now) == 1) return true;
+        TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+        return false;
     }
 
     /** Burns a code that has run out of attempts, so retrying cannot revive it. */

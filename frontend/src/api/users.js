@@ -1,4 +1,5 @@
 import { apiClient } from './client.js';
+import { path } from './path.js';
 
 export async function listUsers({ firmId, branchId } = {}) {
   const { data } = await apiClient.get('/users', {
@@ -36,20 +37,20 @@ export async function bulkCreateUsers(payload) {
 // The server reads it for ROOT only; everyone else always manages within their own entity.
 // `membershipId` names the seat — the row's own — for someone seated in several branches of it.
 export async function updateUser(id, payload, firmId, membershipId) {
-  const { data } = await apiClient.patch(`/users/${id}`, payload, {
+  const { data } = await apiClient.patch(path`/users/${id}`, payload, {
     params: { firmId: firmId ?? undefined, membershipId: membershipId ?? undefined },
   });
   return data;
 }
 
 export async function deleteUser(id, firmId, membershipId) {
-  await apiClient.delete(`/users/${id}`, {
+  await apiClient.delete(path`/users/${id}`, {
     params: { firmId: firmId ?? undefined, membershipId: membershipId ?? undefined },
   });
 }
 
 export async function resetUserPassword(id, newPassword) {
-  await apiClient.post(`/users/${id}/reset-password`, { newPassword });
+  await apiClient.post(path`/users/${id}/reset-password`, { newPassword });
 }
 
 /* ---------- your own account ---------- */
@@ -66,7 +67,7 @@ export async function updateMyProfile(payload) {
 }
 
 /**
- * Step 1 of changing your sign-in email: sends a code to the new address.
+ * Step 1 of changing your sign-in email: sends one code to the current address and one to the new.
  *
  * Nothing on the account moves until {@link verifyEmailChange} succeeds — the current address goes
  * on working, so abandoning this halfway costs nothing.
@@ -76,10 +77,11 @@ export async function requestEmailChange(newEmail) {
 }
 
 /**
- * Step 2: the code from the new address. The address itself is deliberately not sent — the server
+ * Step 2: both codes. The one from the current address shows it is really you, not just someone at
+ * your signed-in browser. Every other device is signed out. The new address itself is deliberately not sent — the server
  * reads it from the code it issued, so a code earned on one address can't move you to another.
  */
-export async function verifyEmailChange(code) {
-  const { data } = await apiClient.post('/users/me/email-change/verify', { code });
+export async function verifyEmailChange(currentCode, code) {
+  const { data } = await apiClient.post('/users/me/email-change/verify', { currentCode, code });
   return data;
 }

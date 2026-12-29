@@ -1,4 +1,5 @@
 import { apiClient } from './client.js';
+import { path } from './path.js';
 
 /**
  * The deal's risk position and the workings behind it.
@@ -25,7 +26,7 @@ import { apiClient } from './client.js';
  * the country's full name.
  */
 export async function getDealRisk(id) {
-  const { data } = await apiClient.get(`/deals/${id}/risk`);
+  const { data } = await apiClient.get(path`/deals/${id}/risk`);
   return data;
 }
 
@@ -34,7 +35,7 @@ export async function getDealRisk(id) {
  * should keep the button disabled rather than relying on the error.
  */
 export async function approveDealRisk(id) {
-  const { data } = await apiClient.post(`/deals/${id}/risk/approve`);
+  const { data } = await apiClient.post(path`/deals/${id}/risk/approve`);
   return data;
 }
 
@@ -47,6 +48,6 @@ export async function approveDealRisk(id) {
  * The approval is withdrawn either way, so invalidate the deal alongside this.
  */
 export async function overrideDealRisk(id, rating, comment) {
-  const { data } = await apiClient.post(`/deals/${id}/risk/override`, { rating, comment });
+  const { data } = await apiClient.post(path`/deals/${id}/risk/override`, { rating, comment });
   return data;
 }

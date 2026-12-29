@@ -24,7 +24,7 @@ public final class NotificationDefaults {
     private NotificationDefaults() {}
 
     /**
-     * Everything on, for every eligible role. Deal activity is the thing this application exists to
+     * Everything on, for every eligible role but AUDIT. Deal activity is the thing this application exists to
      * track, so the useful default is to be told about it; the tuning-down is what the preferences
      * screens are for.
      *
@@ -35,8 +35,8 @@ public final class NotificationDefaults {
         if (!NotificationEligibility.isEligible(role)) {
             return false;
         }
-        // The branch specialists read the record rather than work it: told only if they ask.
-        if (role == Role.AUDIT || role == Role.FINANCE) {
+        // An auditor reads the record rather than works it: told only if they ask.
+        if (role == Role.AUDIT) {
             return false;
         }
         return switch (event) {

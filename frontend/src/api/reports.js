@@ -1,4 +1,5 @@
 import { apiClient } from './client.js';
+import { path } from './path.js';
 import { compact } from './deals.js';
 
 /**
@@ -12,7 +13,7 @@ import { compact } from './deals.js';
  *   tz        IANA zone deciding where each day starts, e.g. 'Pacific/Auckland'
  */
 const get = (section) => async (params = {}) => {
-  const { data } = await apiClient.get(`/reports/management/${section}`, { params: compact(params) });
+  const { data } = await apiClient.get(path`/reports/management/${section}`, { params: compact(params) });
   return data;
 };
 

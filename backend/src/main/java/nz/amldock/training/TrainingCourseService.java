@@ -141,7 +141,8 @@ public class TrainingCourseService {
         Set<Long> platformRoster = null;
         if (privileged) {
             Long firmId = TrainingScope.resolveTargetFirm(actor, requestedFirmId);
-            Long resolvedBranch = resolveBranch(branchId, firmId);
+            // An auditor is held to their session's branch, whatever was asked for.
+            Long resolvedBranch = resolveBranch(actor.pinBranch(branchId), firmId);
             rows = courses.findAllScoped(firmId, resolvedBranch);
             if (firmId != null) {
                 // An entity's register also lists AMLDOCK training, which its people take too —
@@ -423,7 +424,7 @@ public class TrainingCourseService {
         f.setS3Key(buildKey(c.getRealEstateFirmId(), c.getId(), req.filename()));
         TrainingCourseFile saved = files.save(f);
 
-        String url = storage.presignIncomingUpload(saved.getS3Key(), req.contentType(), uploadTtl);
+        String url = storage.presignIncomingUpload(saved.getS3Key(), req.contentType(), req.sizeBytes(), uploadTtl);
         return new UploadUrlResponse(saved.getId(), saved.getS3Key(), url,
                 req.contentType(), (int) uploadTtl.toSeconds());
     }
@@ -508,7 +509,7 @@ public class TrainingCourseService {
         boolean sameFirm = actor.role().seesAllFirms()
                 || TrainingScope.isPlatform(c.getRealEstateFirmId())
                 || Objects.equals(actor.realEstateFirmId(), c.getRealEstateFirmId());
-        if (!sameFirm) throw notFound;
+        if (!sameFirm || !actor.reachesBranch(c.getFirmBranchId())) throw notFound;
         boolean mayRead = TrainingSessionService.canViewWholeRegister(actor.role())
                 || assignees.findByTrainingCourseIdAndUserId(c.getId(), actor.id()).isPresent();
         if (!mayRead) throw notFound;

@@ -52,6 +52,10 @@ public class FirmMembership extends BaseEntity {
     @Column(name = "deactivation_source", length = 10)
     private DeactivationSource deactivationSource;
 
+    /** Carried by access tokens minted from this seat; bumping it ends them (V91). */
+    @Column(name = "token_version", nullable = false)
+    private int tokenVersion;
+
     public Long getId() { return id; }
     public Long getUserId() { return userId; }
     public void setUserId(Long userId) { this.userId = userId; }
@@ -64,6 +68,8 @@ public class FirmMembership extends BaseEntity {
     public boolean isActive() { return active; }
     public Instant getDeactivatedAt() { return deactivatedAt; }
     public DeactivationSource getDeactivationSource() { return deactivationSource; }
+    public int getTokenVersion() { return tokenVersion; }
+    public void bumpTokenVersion() { this.tokenVersion++; }
 
     /** Switching off this way counts as by hand; use {@link #deactivate} to name another cause. */
     public void setActive(boolean active) {

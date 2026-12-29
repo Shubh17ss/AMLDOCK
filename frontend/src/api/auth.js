@@ -1,22 +1,29 @@
 import { apiClient } from './client.js';
 
+// Both routes: step 1 answers with a challenge that step 2 must send back with the emailed code. A
+// code only works for the request that asked for it, so nobody else can use up its attempts.
+
 // --- Email + OTP login (all roles except ROOT) ---
+/** @returns {Promise<string>} the challenge for {@link verifyOtp} */
 export async function requestOtp(email) {
-  await apiClient.post('/auth/otp/request', { email });
+  const { data } = await apiClient.post('/auth/otp/request', { email });
+  return data?.challenge;
 }
 
-export async function verifyOtp(email, code) {
-  const { data } = await apiClient.post('/auth/otp/verify', { email, code });
+export async function verifyOtp(email, code, challenge) {
+  const { data } = await apiClient.post('/auth/otp/verify', { email, code, challenge });
   return data;
 }
 
 // --- ROOT password + OTP login (dedicated route) ---
+/** @returns {Promise<string>} the challenge for {@link adminVerify} */
 export async function adminLogin(email, password) {
-  await apiClient.post('/auth/admin/login', { email, password });
+  const { data } = await apiClient.post('/auth/admin/login', { email, password });
+  return data?.challenge;
 }
 
-export async function adminVerify(email, code) {
-  const { data } = await apiClient.post('/auth/admin/verify', { email, code });
+export async function adminVerify(email, code, challenge) {
+  const { data } = await apiClient.post('/auth/admin/verify', { email, code, challenge });
   return data;
 }
 

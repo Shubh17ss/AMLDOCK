@@ -30,6 +30,7 @@ public class PepSettings {
     private final Duration lease;
     private final Duration connectTimeout;
     private final Duration readTimeout;
+    private final int maxChecksPerOwner;
 
     public PepSettings(@Value("${amldock.pep.enabled:false}") boolean enabled,
                        @Value("${amldock.pep.base-url:https://api.opensanctions.org}") String baseUrl,
@@ -43,7 +44,11 @@ public class PepSettings {
                        @Value("${amldock.pep.max-attempts:3}") int maxAttempts,
                        @Value("${amldock.pep.lease:PT5M}") Duration lease,
                        @Value("${amldock.pep.connect-timeout:PT3S}") Duration connectTimeout,
-                       @Value("${amldock.pep.read-timeout:PT10S}") Duration readTimeout) {
+                       @Value("${amldock.pep.read-timeout:PT10S}") Duration readTimeout,
+                       // The env variable is named here too: application.yml is gitignored, so a
+                       // copy without the entry must still honour it.
+                       @Value("${amldock.pep.max-checks-per-owner:${PEP_MAX_CHECKS_PER_OWNER:15}}")
+                       int maxChecksPerOwner) {
         this.enabled = enabled;
         this.baseUrl = baseUrl;
         this.apiKey = apiKey;
@@ -57,6 +62,7 @@ public class PepSettings {
         this.lease = lease;
         this.connectTimeout = connectTimeout;
         this.readTimeout = readTimeout;
+        this.maxChecksPerOwner = maxChecksPerOwner;
         if (enabled && (apiKey == null || apiKey.isBlank())) {
             // Not fatal: every run will settle as ERROR and say so in the PEP tab, which is a
             // louder signal to whoever is looking than a backend that refuses to start.
@@ -77,4 +83,6 @@ public class PepSettings {
     public Duration lease() { return lease; }
     public Duration connectTimeout() { return connectTimeout; }
     public Duration readTimeout() { return readTimeout; }
+    /** How many checks one owner on one deal may have, automatic and manual together. */
+    public int maxChecksPerOwner() { return maxChecksPerOwner; }
 }

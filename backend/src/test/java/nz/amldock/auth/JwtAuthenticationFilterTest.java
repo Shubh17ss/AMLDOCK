@@ -1,7 +1,5 @@
 package nz.amldock.auth;
 
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.security.Keys;
 import nz.amldock.user.Role;
 import nz.amldock.user.TokenState;
 import nz.amldock.user.UserPrincipal;
@@ -17,8 +15,6 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
-import java.nio.charset.StandardCharsets;
-import java.util.Date;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,6 +29,8 @@ class JwtAuthenticationFilterTest {
 
     static final String SECRET = "test-only-secret-test-only-secret-0123456789";
 
+    static final Long SEAT = 55L;
+
     @Mock TokenStateCache tokenStates;
 
     final JwtService jwt = new JwtService(SECRET, 15);
@@ -41,6 +39,7 @@ class JwtAuthenticationFilterTest {
     @BeforeEach
     void setUp() {
         filter = new JwtAuthenticationFilter(jwt, tokenStates);
+        seatIs(new TokenState(0, true));
     }
 
     @AfterEach
@@ -63,7 +62,15 @@ class JwtAuthenticationFilterTest {
     }
 
     private String tokenAtVersion(int tv) {
-        return jwt.generateAccessToken(7L, "a@firm.nz", Role.AGENT, 1L, 10L, tv);
+        return tokenInSeat(tv, 0);
+    }
+
+    private String tokenInSeat(int tv, int seatVersion) {
+        return jwt.generateAccessToken(7L, "a@firm.nz", Role.AGENT, 1L, 10L, tv, SEAT, seatVersion);
+    }
+
+    private void seatIs(TokenState state) {
+        org.mockito.Mockito.lenient().when(tokenStates.getSeat(SEAT)).thenReturn(Optional.ofNullable(state));
     }
 
     @Test
@@ -97,21 +104,36 @@ class JwtAuthenticationFilterTest {
         assertThat(run(tokenAtVersion(0))).isNull();
     }
 
+    /* ---------- the seat (audit finding 18) ---------- */
+
     @Test
-    void aTokenWithoutTheClaimCountsAsVersionZero() throws Exception {
-        // Shape of a token minted before the deploy (and of the k6 perf tokens).
-        String legacy = Jwts.builder()
-                .subject("7").claim("email", "a@firm.nz").claim("role", "AGENT")
-                .claim("firmId", 1L).claim("branchId", 10L)
-                .expiration(new Date(System.currentTimeMillis() + 60_000))
-                .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), Jwts.SIG.HS256)
-                .compact();
+    void aTokenHoldsOnlyWhileItsSeatDoes() throws Exception {
+        when(tokenStates.get(7L)).thenReturn(Optional.of(new TokenState(2, true)));
 
-        when(tokenStates.get(7L)).thenReturn(Optional.of(new TokenState(0, true)));
-        assertThat(run(legacy)).isNotNull();
-
+        seatIs(new TokenState(4, true));
+        assertThat(run(tokenInSeat(2, 4))).isNotNull();
         SecurityContextHolder.clearContext();
-        when(tokenStates.get(7L)).thenReturn(Optional.of(new TokenState(1, true)));
-        assertThat(run(legacy)).isNull();
+
+        assertThat(run(tokenInSeat(2, 3))).as("from before the seat changed").isNull();
+        seatIs(new TokenState(4, false));
+        assertThat(run(tokenInSeat(2, 4))).as("seat switched off").isNull();
+        seatIs(null);
+        assertThat(run(tokenInSeat(2, 4))).as("seat removed").isNull();
+    }
+
+    /** The shape of a token minted before the deploy. The client refreshes, and carries on. */
+    @Test
+    void aTokenThatNamesNoSeatIsRefused() throws Exception {
+        when(tokenStates.get(7L)).thenReturn(Optional.of(new TokenState(0, true)));
+
+        assertThat(run(jwt.generateAccessToken(7L, "a@firm.nz", Role.AGENT, 1L, 10L, 0, null, 0))).isNull();
+    }
+
+    @Test
+    void rootHasNoSeatAndNeedsNone() throws Exception {
+        when(tokenStates.get(7L)).thenReturn(Optional.of(new TokenState(2, true)));
+
+        assertThat(run(jwt.generateAccessToken(7L, "root@amldock.com", Role.ROOT, null, null, 2, null, 0)))
+                .isNotNull();
     }
 }

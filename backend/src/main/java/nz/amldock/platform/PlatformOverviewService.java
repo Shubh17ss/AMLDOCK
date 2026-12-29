@@ -70,7 +70,10 @@ public class PlatformOverviewService {
                          WHERE s.real_estate_firm_id IS NULL)                                   AS session_assignments,
                        (SELECT count(*) FROM training_session_attendee t
                           JOIN training_session s ON s.id = t.training_session_id
-                         WHERE s.real_estate_firm_id IS NULL AND t.completed_at IS NOT NULL)     AS sessions_attended
+                         WHERE s.real_estate_firm_id IS NULL
+                           AND (t.completed_at IS NOT NULL
+                                OR EXISTS (SELECT 1 FROM training_session_firm_attendance f
+                                            WHERE f.attendee_id = t.id)))                       AS sessions_attended
                 """, NONE, (rs, i) -> new PlatformOverviewDto.Training(
                 rs.getLong("courses"), rs.getLong("sessions"),
                 rs.getLong("course_assignments"), rs.getLong("courses_passed"),

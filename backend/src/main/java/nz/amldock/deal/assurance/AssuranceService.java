@@ -25,6 +25,7 @@ import nz.amldock.firm.FirmBranchRepository;
 import nz.amldock.user.User;
 import nz.amldock.user.UserPrincipal;
 import nz.amldock.user.UserRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -55,6 +56,9 @@ public class AssuranceService {
     /** The statuses a deal has to be in for its versions to be assured. */
     private static final List<DealStatus> ASSURABLE = List.of(DealStatus.VERIFIED, DealStatus.CLOSED);
 
+    /** How much of each issue the audit entry quotes. The version keeps the whole text. */
+    private static final int AUDITED_ISSUE_LENGTH = 200;
+
     private final DealListService dealList;
     private final AssuranceQuery query;
     private final DealRepository deals;
@@ -64,11 +68,15 @@ public class AssuranceService {
     private final FirmBranchRepository branches;
     private final UserRepository users;
     private final AuditService audit;
+    private final int maxIssues;
 
     public AssuranceService(DealListService dealList, AssuranceQuery query, DealRepository deals, DealVersionRepository versions,
                             AssuranceIssueRepository issues,
                             DealLifecycleService lifecycle, FirmBranchRepository branches,
-                            UserRepository users, AuditService audit) {
+                            UserRepository users, AuditService audit,
+                            // The env variable is read directly too: application.yml is local to
+                            // each machine, and a copy without the entry must still honour it.
+                            @Value("${amldock.assurance.max-issues:${ASSURANCE_MAX_ISSUES:50}}") int maxIssues) {
         this.dealList = dealList;
         this.query = query;
         this.deals = deals;
@@ -78,6 +86,7 @@ public class AssuranceService {
         this.branches = branches;
         this.users = users;
         this.audit = audit;
+        this.maxIssues = maxIssues;
     }
 
     /**
@@ -138,6 +147,11 @@ public class AssuranceService {
      */
     @Transactional
     public AssuranceVersionDto update(Long dealId, Integer versionNo, UpdateAssuranceRequest req) {
+        // Each issue is a row and a line of the audit entry, so the list is bounded before anything
+        // is loaded (audit finding 36). Here and not a @Size, whose message the form cannot show.
+        if (req.issues() != null && req.issues().size() > maxIssues) {
+            throw new BadRequestException("An assurance can list at most " + maxIssues + " issues");
+        }
         Deal d = deals.findById(dealId)
                 .orElseThrow(() -> new NotFoundException("Deal " + dealId + " not found"));
         UserPrincipal actor = currentPrincipal();
@@ -148,6 +162,7 @@ public class AssuranceService {
             throw new ForbiddenException(
                     "Only a compliance officer, senior manager, branch admin or sales manager may assure a deal");
         }
+        lifecycle.assertBranchWritable(d);
         if (!ASSURABLE.contains(d.getStatus())) {
             throw new BadRequestException("Only a verified or closed deal can be assured");
         }
@@ -190,9 +205,14 @@ public class AssuranceService {
                             ? " marked passed"
                             : " marked action required: " + cleaned.size()
                               + (cleaned.size() == 1 ? " issue — " : " issues — ")
-                              + cleaned.stream().map(IssueDto::issue).collect(Collectors.joining("; "))));
+                              + cleaned.stream().map(i -> shorten(i.issue())).collect(Collectors.joining("; "))));
 
         return toDto(v, usersById(Stream.of(v.getVerifiedByUserId(), actor.id())), cleaned);
+    }
+
+    private static String shorten(String issue) {
+        return issue.length() <= AUDITED_ISSUE_LENGTH ? issue
+                : issue.substring(0, AUDITED_ISSUE_LENGTH) + "…";
     }
 
     private static String trim(String s) {

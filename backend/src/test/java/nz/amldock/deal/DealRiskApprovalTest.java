@@ -80,6 +80,7 @@ class DealRiskApprovalTest {
     @Mock nz.amldock.deal.version.DealVersionService versions;
     @Mock nz.amldock.deal.sale.DealSaleUnitRepository saleUnits;
 
+    final ScopeStatusGuard scope = mock(ScopeStatusGuard.class);
     DealService service;
     Deal deal;
 
@@ -91,7 +92,7 @@ class DealRiskApprovalTest {
     @BeforeEach
     void setUp() {
         service = new DealService(deals, properties, clients, branches, firms, users,
-                new DealLifecycleService(mock(DealUserRepository.class), mock(ScopeStatusGuard.class)),
+                new DealLifecycleService(mock(DealUserRepository.class), scope),
                 new DealNoteService(dealNotes, documents, users),
                 beneficialOwners, new DealRiskService(deals, structures, nodes, people, edges, audit),
                 ownership, audit, notifier, versions, saleUnits,
@@ -159,6 +160,23 @@ class DealRiskApprovalTest {
 
         assertThatThrownBy(() -> service.approveRisk(DEAL_ID))
                 .isInstanceOf(ForbiddenException.class);
+    }
+
+    /** Audit finding 32: a deactivated branch's records are read-only, its risk ratings included. */
+    @Test
+    void neitherApprovalNorOverrideOnADeactivatedBranchsDeal() {
+        answerEverything();
+        org.mockito.Mockito.doThrow(new nz.amldock.common.exception.ApiException(
+                org.springframework.http.HttpStatus.CONFLICT, "Branch A is deactivated")).when(scope).assertBranchWritable(BRANCH_ID);
+
+        assertThatThrownBy(() -> service.approveRisk(DEAL_ID)).hasMessageContaining("is deactivated");
+        assertThatThrownBy(() -> service.overrideRisk(DEAL_ID, RiskRating.HIGH, "Known PEP"))
+                .hasMessageContaining("is deactivated");
+
+        assertThat(deal.isRiskApproved()).isFalse();
+        assertThat(deal.getRiskRating()).isEqualTo(RiskRating.LOW);
+        assertThat(deal.getRiskOverriddenByUserId()).isNull();
+        org.mockito.Mockito.verifyNoInteractions(audit);
     }
 
     /* ---------- overriding ---------- */

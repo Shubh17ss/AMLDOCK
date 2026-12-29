@@ -314,6 +314,9 @@ class ManagementReportQuery {
                 + " OR (s.real_estate_firm_id IS NULL AND EXISTS (SELECT 1 FROM training_session_attendee t"
                 + "      JOIN firm_membership fm ON fm.app_user_id = t.user_id"
                 + "      WHERE t.training_session_id = s.id AND " + seatHere + ")))";
+        // Attendance on an AMLDOCK session is each entity's own record, so another entity's mark
+        // on someone who works for both never counts here.
+        String attendedAt = "CASE WHEN s.real_estate_firm_id IS NULL THEN fa.completed_at ELSE t.completed_at END";
         String sessionInWindow = "(s.session_date <= :toDate" + (w.from() != null ? " AND s.session_date >= :fromDate" : "") + ")";
 
         String sql = "WITH courses AS ("
@@ -332,12 +335,14 @@ class ManagementReportQuery {
                 + " ), sessions AS ("
                 + "   SELECT t.user_id,"
                 + "          count(*) FILTER (WHERE " + sessionInWindow + ") AS assigned,"
-                + "          count(*) FILTER (WHERE " + sessionInWindow + " AND t.completed_at IS NOT NULL) AS attended,"
+                + "          count(*) FILTER (WHERE " + sessionInWindow + " AND " + attendedAt + " IS NOT NULL) AS attended,"
                 + "          coalesce(sum(s.total_minutes) FILTER (WHERE " + sessionInWindow
-                + "                   AND t.completed_at IS NOT NULL), 0) AS minutes,"
-                + "          max(t.completed_at) AS last_at"
+                + "                   AND " + attendedAt + " IS NOT NULL), 0) AS minutes,"
+                + "          max(" + attendedAt + ") AS last_at"
                 + "     FROM training_session_attendee t"
                 + "     JOIN training_session s ON s.id = t.training_session_id"
+                + "     LEFT JOIN training_session_firm_attendance fa"
+                + "            ON fa.attendee_id = t.id AND fa.real_estate_firm_id = :firm"
                 + "    WHERE" + sessionScope
                 + "    GROUP BY t.user_id"
                 + " ), people AS ("

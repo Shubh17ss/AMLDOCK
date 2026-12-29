@@ -197,4 +197,12 @@ class NodeVerificationEndpointsWebTest {
                 .extracting(RecordComponent::getName)
                 .doesNotContain("verificationStatus", "verificationNotes");
     }
+
+    /** Agents may create owners but not verify them, so creating one cannot carry a verification. */
+    @Test
+    void creatingAnOwnerCarriesNoVerificationEither() {
+        assertThat(nz.amldock.ownership.dto.CreateNodeRequest.class.getRecordComponents())
+                .extracting(RecordComponent::getName)
+                .doesNotContain("verificationStatus", "verificationNotes");
+    }
 }

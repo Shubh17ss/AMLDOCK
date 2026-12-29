@@ -2,7 +2,9 @@ package nz.amldock.query;
 
 import nz.amldock.audit.AuditAction;
 import nz.amldock.audit.AuditService;
+import nz.amldock.common.exception.ApiException;
 import nz.amldock.common.exception.BadRequestException;
+import nz.amldock.common.ratelimit.SupportRequestLimit;
 import nz.amldock.email.EmailMessage;
 import nz.amldock.email.EmailService;
 import nz.amldock.email.EntityQueryEmail;
@@ -20,10 +22,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -37,6 +41,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** Change requests raised by an entity's staff and worked through by ROOT. */
@@ -57,7 +62,7 @@ class EntityQueryServiceTest {
     @BeforeEach
     void setUp() {
         service = new EntityQueryService(queries, firms, users, email,
-                new EntityQueryEmail("https://app.amldock.nz"), audit);
+                new EntityQueryEmail("https://app.amldock.nz"), audit, new SupportRequestLimit(5));
 
         firm = new RealEstateFirm();
         ReflectionTestUtils.setField(firm, "id", FIRM_ID);
@@ -68,7 +73,7 @@ class EntityQueryServiceTest {
         User co = new User();
         ReflectionTestUtils.setField(co, "id", 7L);
         ReflectionTestUtils.setField(co, "fullName", "Casey Officer");
-        lenient().when(users.findById(7L)).thenReturn(Optional.of(co));
+        lenient().when(users.findByIdForUpdate(7L)).thenReturn(Optional.of(co));
         lenient().when(queries.save(any())).thenAnswer(inv -> {
             EntityQuery q = inv.getArgument(0);
             ReflectionTestUtils.setField(q, "id", 900L);
@@ -109,6 +114,28 @@ class EntityQueryServiceTest {
     void refusesABlankRequest() {
         assertThatThrownBy(() -> service.raise("   ")).isInstanceOf(BadRequestException.class);
         verify(queries, never()).save(any());
+    }
+
+    @Test
+    void theLastOneWithinTheHourlyLimitIsAccepted() {
+        when(queries.countByRaisedByUserIdAndCreatedAtAfter(eq(7L), any(Instant.class))).thenReturn(4L);
+
+        service.raise("Change our NZBN");
+
+        verify(queries).save(any());
+    }
+
+    @Test
+    void pastTheHourlyLimitNothingIsSavedAuditedOrEmailed() {
+        when(queries.countByRaisedByUserIdAndCreatedAtAfter(eq(7L), any(Instant.class))).thenReturn(5L);
+
+        assertThatThrownBy(() -> service.raise("Change our NZBN"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS))
+                .hasMessage("You've sent 5 in the last hour. Try again later.");
+
+        verify(queries, never()).save(any());
+        verifyNoInteractions(audit, email);
     }
 
     @Test

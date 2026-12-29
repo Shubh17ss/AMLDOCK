@@ -46,7 +46,7 @@ import static org.mockito.Mockito.verify;
  *
  * <p>Four shapes of deleter: ROOT anywhere; level 1 (compliance officers, senior managers) within
  * their own firm; level 2 (branch admins, sales managers) within their own branch; and the agent
- * who filed it, while it is NEW or in review.
+ * who filed it, while it is NEW or in review. Once a deal has been signed off, only ROOT.
  */
 @ExtendWith(MockitoExtension.class)
 class DealDeleteAuthorizationTest {
@@ -131,7 +131,7 @@ class DealDeleteAuthorizationTest {
 
     @Test
     void aSeniorManagerDeletesWithinTheirOwnFirm() {
-        Deal d = dealIn(OWN_BRANCH, DealStatus.CLOSED, AUTHOR_ID);
+        Deal d = dealIn(OWN_BRANCH, DealStatus.ON_HOLD, AUTHOR_ID);
         signedInAs(Role.SENIOR_MANAGER, 1L, null, 40L);
 
         assertThatCode(() -> service.delete(1L)).doesNotThrowAnyException();
@@ -169,21 +169,69 @@ class DealDeleteAuthorizationTest {
         verify(deals).delete(d);
     }
 
+    /** On hold, the deciders have parked it: it must not disappear from under them. */
+    @Test
+    void theAuthorCannotDeleteADealOnHold() {
+        dealIn(OWN_BRANCH, DealStatus.ON_HOLD, AUTHOR_ID);
+        signedInAs(Role.AGENT, 1L, OWN_BRANCH, AUTHOR_ID);
+
+        assertThatThrownBy(() -> service.delete(1L))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("can no longer be deleted by its agent");
+        verify(deals, never()).delete(any());
+    }
+
+    /* ---------- signed off (audit finding 33) ---------- */
+
     /**
-     * On hold, the deciders have parked it: a deal they are holding must not disappear from under
-     * them. Verified or closed, it carries a sign-off.
+     * Its versions are the record of a compliance decision the firm must keep for years, and they go
+     * with the deal. Verified and closed say so by status, with or without a version; a reopened
+     * deal is back in review and says so only by its versions.
      */
     @Test
-    void theAuthorCannotDeleteADealOnHoldOrSignedOff() {
-        for (DealStatus s : java.util.EnumSet.of(DealStatus.ON_HOLD, DealStatus.VERIFIED, DealStatus.CLOSED)) {
-            dealIn(OWN_BRANCH, s, AUTHOR_ID);
-            signedInAs(Role.AGENT, 1L, OWN_BRANCH, AUTHOR_ID);
+    void onlyRootDeletesADealThatHasBeenSignedOff() {
+        record Case(DealStatus status, long signOffs) {}
+        for (Case c : java.util.List.of(new Case(DealStatus.VERIFIED, 1), new Case(DealStatus.CLOSED, 2),
+                new Case(DealStatus.VERIFIED, 0), new Case(DealStatus.REVIEW, 1), new Case(DealStatus.NEW, 1))) {
+            Deal d = dealIn(OWN_BRANCH, c.status(), AUTHOR_ID);
+            lenient().when(versions.countOf(1L)).thenReturn(c.signOffs());
 
-            assertThatThrownBy(() -> service.delete(1L)).as("author deleting a %s deal", s)
-                    .isInstanceOf(BadRequestException.class)
-                    .hasMessageContaining("can no longer be deleted by its agent");
+            for (Role role : java.util.EnumSet.of(Role.AML_COMPLIANCE_OFFICER, Role.AML_SUPPORT_OFFICER,
+                    Role.SENIOR_MANAGER, Role.ADMIN, Role.SALES_MANAGER, Role.AGENT, Role.AGENT_PA)) {
+                signedInAs(role, 1L, role.isFirmLevel() ? null : OWN_BRANCH, AUTHOR_ID);
+                assertThatThrownBy(() -> service.delete(1L)).as("%s deleting %s", role, c)
+                        .isInstanceOf(ForbiddenException.class)
+                        .hasMessageContaining("only the platform administrator");
+            }
+            verify(deals, never()).delete(d);
+            org.mockito.Mockito.verifyNoInteractions(audit);
+
+            signedInAs(Role.ROOT, null, null, 99L);
+            service.delete(1L);
+            verify(deals).delete(d);
+            org.mockito.Mockito.clearInvocations(audit);
         }
-        verify(deals, never()).delete(any());
+    }
+
+    @Test
+    void aDeletionIsRecordedBeforeTheRowGoes() {
+        Deal d = dealIn(OWN_BRANCH, DealStatus.CLOSED, AUTHOR_ID);
+        d.setPublicId("abcdefgh2345");
+        nz.amldock.property.Property p = new nz.amldock.property.Property();
+        p.setAddressLine1("1 Queen St");
+        lenient().when(properties.findById(2L)).thenReturn(Optional.of(p));
+        lenient().when(versions.countOf(1L)).thenReturn(2L);
+        signedInAs(Role.ROOT, null, null, 99L);
+
+        service.delete(1L);
+
+        var summary = org.mockito.ArgumentCaptor.forClass(String.class);
+        var order = org.mockito.Mockito.inOrder(audit, deals);
+        order.verify(audit).record(org.mockito.ArgumentMatchers.eq(nz.amldock.audit.AuditAction.DEAL_DELETED),
+                org.mockito.ArgumentMatchers.eq("Deal"), org.mockito.ArgumentMatchers.eq(1L), summary.capture());
+        order.verify(deals).delete(d);
+        org.assertj.core.api.Assertions.assertThat(summary.getValue())
+                .contains("abcdefgh2345", "1 Queen St", "CLOSED", "2 signed-off versions");
     }
 
     /** NV-07: authorship outlives a move to another firm; the right to delete does not. */
@@ -191,6 +239,16 @@ class DealDeleteAuthorizationTest {
     void anAuthorMovedToAnotherFirmCannotDeleteTheirOldDeal() {
         dealIn(OWN_BRANCH, DealStatus.NEW, AUTHOR_ID);
         signedInAs(Role.AGENT, 2L, OTHER_FIRM_BRANCH, AUTHOR_ID);
+
+        assertThatThrownBy(() -> service.delete(1L)).isInstanceOf(ForbiddenException.class);
+        verify(deals, never()).delete(any());
+    }
+
+    /** Audit finding 31: nor does it survive a move to another branch of the same firm. */
+    @Test
+    void anAuthorMovedToAnotherBranchCannotDeleteTheirOldDeal() {
+        dealIn(OWN_BRANCH, DealStatus.NEW, AUTHOR_ID);
+        signedInAs(Role.AGENT, 1L, SIBLING_BRANCH, AUTHOR_ID);
 
         assertThatThrownBy(() -> service.delete(1L)).isInstanceOf(ForbiddenException.class);
         verify(deals, never()).delete(any());
@@ -207,11 +265,11 @@ class DealDeleteAuthorizationTest {
 
     /* ---------- level 2 ---------- */
 
-    /** Branch admin and sales manager alike: any deal of their own branch, whatever its status. */
+    /** Branch admin and sales manager alike: any deal of their own branch not yet signed off. */
     @Test
     void aBranchManagerDeletesAnyDealOfTheirOwnBranch() {
         for (Role role : java.util.EnumSet.of(Role.SALES_MANAGER, Role.ADMIN)) {
-            Deal d = dealIn(OWN_BRANCH, DealStatus.VERIFIED, AUTHOR_ID);
+            Deal d = dealIn(OWN_BRANCH, DealStatus.ON_HOLD, AUTHOR_ID);
             signedInAs(role, 1L, OWN_BRANCH, 50L);
 
             assertThatCode(() -> service.delete(1L)).as(role.name()).doesNotThrowAnyException();
