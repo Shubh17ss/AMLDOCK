@@ -26,8 +26,7 @@ class TrustedProxyValveTest {
                 seen[0] = request.getRemoteAddr();
             }
         });
-        Request request = new Request(new org.apache.catalina.connector.Connector());
-        request.setCoyoteRequest(new org.apache.coyote.Request());
+        Request request = new Request(new org.apache.catalina.connector.Connector(), new org.apache.coyote.Request());
         request.setRemoteAddr(peer);
         request.setRemoteHost(peer);
         if (forwardedFor != null) {

@@ -1,8 +1,8 @@
 package nz.amldock.pep;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 import nz.amldock.audit.AuditAction;
 import nz.amldock.audit.AuditLogRepository;
 import nz.amldock.beneficialowner.BeneficialOwner;
@@ -410,7 +410,7 @@ public class PepCheckService {
         if (cached != null && cached.hasNonNull("statements")) return cached;
 
         JsonNode entity = cached == null ? fetchEntity(entityId, userId) : cached.get("entity");
-        String canonical = entity.path("id").asText(entityId);
+        String canonical = entity.path("id").asString(entityId);
 
         // Provenance is a bonus, not the record: without it the dossier still answers why the person
         // was flagged. So the paid half is kept either way, and the next look asks only for the rest.

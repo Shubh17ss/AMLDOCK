@@ -1,6 +1,6 @@
 package nz.amldock.pep;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import nz.amldock.audit.AuditAction;
 import nz.amldock.audit.AuditService;
 import nz.amldock.user.UserRepository;
@@ -80,11 +80,11 @@ class PepCheckWorkerTest {
         assertThat(c.getMatchCount()).isEqualTo(1);
         var matches = json.readTree(c.getMatches());
         assertThat(matches).hasSize(1);
-        assertThat(matches.get(0).path("id").asText()).isEqualTo("Q1");
-        assertThat(matches.get(0).path("topics").get(0).asText()).isEqualTo("role.pep");
+        assertThat(matches.get(0).path("id").asString()).isEqualTo("Q1");
+        assertThat(matches.get(0).path("topics").get(0).asString()).isEqualTo("role.pep");
         var explanations = matches.get(0).path("explanations");
-        assertThat(explanations.path("name_match").path("candidate").asText()).isEqualTo("SMITH, Anna");
-        assertThat(explanations.path("dob_year_disjoint").path("detail").asText()).isEqualTo("Birth year match: 1980");
+        assertThat(explanations.path("name_match").path("candidate").asString()).isEqualTo("SMITH, Anna");
+        assertThat(explanations.path("dob_year_disjoint").path("detail").asString()).isEqualTo("Birth year match: 1980");
         // Never fired and has nothing to say.
         assertThat(explanations.has("vessel_imo_match")).isFalse();
         assertThat(matches.get(0).has("features")).isFalse();

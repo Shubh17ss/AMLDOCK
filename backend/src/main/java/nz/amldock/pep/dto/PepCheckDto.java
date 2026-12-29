@@ -1,6 +1,6 @@
 package nz.amldock.pep.dto;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import nz.amldock.pep.PepCheckStatus;
 import nz.amldock.pep.PepTrigger;
 

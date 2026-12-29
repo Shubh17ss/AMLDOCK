@@ -1,6 +1,6 @@
 package nz.amldock.email;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import nz.amldock.email.ses.SesBulkEmailSender;
 import nz.amldock.email.ses.SesEmailService;
 import nz.amldock.email.ses.SesRateProperties;

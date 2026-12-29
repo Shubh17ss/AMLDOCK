@@ -3,7 +3,7 @@
 Real-estate AML/compliance web application for a single NZ-based compliance firm. Tracks deals from broker draft through compliance review to approval or rejection, with nested ownership-structure modelling and stubbed NZ verification integrations. See `C:\Users\Shubh Sharma\.claude\plans\let-s-plan-the-work-jaunty-whistle.md` for the full plan.
 
 ## Stack
-- Backend: Spring Boot 3.5 (Java 21+), PostgreSQL, Flyway
+- Backend: Spring Boot 4.2 (Java 21+), PostgreSQL, Flyway
 - Frontend: Vite + React + MUI (JavaScript)
 - Storage: AWS S3 (later milestones)
 - Auth: JWT in `httpOnly` cookies

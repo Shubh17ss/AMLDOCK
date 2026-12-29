@@ -5,9 +5,9 @@ import nz.amldock.user.Role;
 import nz.amldock.user.UserPrincipal;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
@@ -41,7 +41,7 @@ class PlatformIssueControllerWebTest {
     private static final String BODY = "{\"description\":\"Export hangs\",\"pagePath\":\"/dashboard\"}";
 
     @Autowired MockMvc mvc;
-    @MockBean PlatformIssueService issues;
+    @MockitoBean PlatformIssueService issues;
 
     /** A real UserPrincipal, so AuditReadOnlyFilter sees the role as it does in production. */
     private static RequestPostProcessor as(Role role) {

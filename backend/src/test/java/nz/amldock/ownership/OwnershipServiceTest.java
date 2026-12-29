@@ -1,6 +1,6 @@
 package nz.amldock.ownership;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import nz.amldock.beneficialowner.BeneficialOwner;
 import nz.amldock.beneficialowner.BeneficialOwnerRepository;
 import nz.amldock.beneficialowner.DealBeneficialOwner;

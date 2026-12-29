@@ -11,8 +11,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -57,8 +57,8 @@ class AdminLoginDbTest {
     @Autowired AuthService auth;
     @Autowired UserRepository users;
     @Autowired JdbcTemplate jdbc;
-    @SpyBean PasswordEncoder encoder;
-    @MockBean EmailService email;
+    @MockitoSpyBean PasswordEncoder encoder;
+    @MockitoBean EmailService email;
 
     final String tag = UUID.randomUUID().toString();
     final List<Long> seeded = new ArrayList<>();

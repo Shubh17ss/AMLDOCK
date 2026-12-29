@@ -1,6 +1,6 @@
 package nz.amldock.deal;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import nz.amldock.common.exception.BadRequestException;
 import nz.amldock.common.web.PageRequests;
 import nz.amldock.client.dto.ClientInput;
@@ -22,7 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -55,8 +55,8 @@ class PurchaserDealFlowDbTest {
     @Autowired nz.amldock.deal.readiness.VerificationReadinessService readiness;
     @Autowired DealRepository dealRepo;
     @Autowired NamedParameterJdbcTemplate jdbc;
-    @MockBean FileStorageService storage;
-    @MockBean EmailService email;
+    @MockitoBean FileStorageService storage;
+    @MockitoBean EmailService email;
 
     Long firm;
     Long branch;

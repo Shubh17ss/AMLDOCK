@@ -3,16 +3,16 @@ package nz.amldock.deal;
 import nz.amldock.deal.dto.RiskAssessmentDto;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import nz.amldock.deal.DealRefResolver;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 
 import java.time.Instant;
 import java.util.List;
@@ -47,7 +47,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class RiskEndpointsWebTest {
 
     // Deals are named by public id on the wire; this one stands for deal 1.
-    @SpyBean DealRefResolver dealRefs;
+    @MockitoSpyBean DealRefResolver dealRefs;
 
     @BeforeEach
     void namesDealOne() {
@@ -55,7 +55,7 @@ class RiskEndpointsWebTest {
     }
 
     @Autowired MockMvc mvc;
-    @MockBean DealService deals;
+    @MockitoBean DealService deals;
 
     private static final Instant OVERRIDDEN_AT = Instant.parse("2026-09-26T12:04:00Z");
 

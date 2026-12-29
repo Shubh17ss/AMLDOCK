@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.ActiveProfiles;
@@ -57,7 +57,7 @@ class OtpConcurrencyDbTest {
     @Autowired OtpCodeRepository codes;
     @Autowired UserRepository users;
     @Autowired AuthService auth;
-    @MockBean EmailService email;
+    @MockitoBean EmailService email;
 
     User user;
     /** From the last code {@link #issueAndCapture} asked for. */

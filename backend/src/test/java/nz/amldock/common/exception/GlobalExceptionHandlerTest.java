@@ -15,7 +15,7 @@ class GlobalExceptionHandlerTest {
     @Test
     void unknownPathIs404NotA500() {
         ResponseEntity<ApiError> res = handler.handleNotFound(
-                new NoResourceFoundException(HttpMethod.GET, "actuator/health"));
+                new NoResourceFoundException(HttpMethod.GET, "/actuator/health", "actuator/health"));
 
         assertThat(res.getStatusCode().value()).isEqualTo(404);
         assertThat(res.getBody().status()).isEqualTo(404);
