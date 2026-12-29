@@ -10,10 +10,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
@@ -46,10 +46,10 @@ class PastOwnerEndpointsWebTest {
 
     private static final String COPY = "/api/deals/abcdefghjkmn/ownership/nodes/copy";
 
-    @SpyBean DealRefResolver dealRefs;
+    @MockitoSpyBean DealRefResolver dealRefs;
     @Autowired MockMvc mvc;
-    @MockBean OwnershipService ownership;
-    @MockBean IndividualService individuals;
+    @MockitoBean OwnershipService ownership;
+    @MockitoBean IndividualService individuals;
 
     @BeforeEach
     void setUp() {

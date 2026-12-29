@@ -12,7 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -39,9 +39,9 @@ class AnnouncementServiceDbTest {
 
     @Autowired AnnouncementService service;
     @Autowired NamedParameterJdbcTemplate jdbc;
-    @MockBean FileStorageService storage;
-    @MockBean EmailService email;
-    @MockBean BulkEmailSender bulk;
+    @MockitoBean FileStorageService storage;
+    @MockitoBean EmailService email;
+    @MockitoBean BulkEmailSender bulk;
 
     Long root;
     Long activeUser;

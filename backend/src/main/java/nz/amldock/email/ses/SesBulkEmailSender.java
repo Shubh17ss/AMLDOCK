@@ -1,7 +1,7 @@
 package nz.amldock.email.ses;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import nz.amldock.email.BulkEmailSender;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -182,7 +182,7 @@ public class SesBulkEmailSender implements BulkEmailSender {
     private String toJson(java.util.Map<String, String> data) {
         try {
             return json.writeValueAsString(data);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("Could not serialise SES template data", e);
         }
     }

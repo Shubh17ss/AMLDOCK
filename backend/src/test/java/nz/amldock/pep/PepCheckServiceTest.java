@@ -1,6 +1,6 @@
 package nz.amldock.pep;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import nz.amldock.beneficialowner.BeneficialOwnerRepository;
 import nz.amldock.common.exception.ApiException;
 import nz.amldock.common.exception.BadRequestException;

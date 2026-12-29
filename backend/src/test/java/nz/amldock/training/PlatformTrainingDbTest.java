@@ -24,7 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -63,8 +63,8 @@ class PlatformTrainingDbTest {
     @Autowired UserRepository users;
     @Autowired nz.amldock.report.ManagementReportService reports;
     @Autowired NamedParameterJdbcTemplate jdbc;
-    @MockBean FileStorageService storage;
-    @MockBean EmailService email;
+    @MockitoBean FileStorageService storage;
+    @MockitoBean EmailService email;
 
     /** Firm A and B are active; C is switched off. */
     Long firmA, firmB, firmC, branchA, branchB, branchC;

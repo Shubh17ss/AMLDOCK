@@ -13,7 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -40,8 +40,8 @@ class SupportRequestLimitDbTest {
     @Autowired NamedParameterJdbcTemplate jdbc;
     @Autowired PlatformIssueService issues;
     @Autowired EntityQueryService queries;
-    @MockBean FileStorageService storage;
-    @MockBean EmailService email;
+    @MockitoBean FileStorageService storage;
+    @MockitoBean EmailService email;
 
     Long firm;
     Long officer;

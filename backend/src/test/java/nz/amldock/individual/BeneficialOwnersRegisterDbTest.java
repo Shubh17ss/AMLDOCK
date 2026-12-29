@@ -1,6 +1,6 @@
 package nz.amldock.individual;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import nz.amldock.client.dto.ClientInput;
 import nz.amldock.common.web.PageRequests;
 import nz.amldock.deal.Deal;
@@ -26,7 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -48,7 +48,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("dev")
 class BeneficialOwnersRegisterDbTest {
 
-    private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     @Autowired DealService deals;
     @Autowired DealRepository dealRows;
@@ -57,8 +57,8 @@ class BeneficialOwnersRegisterDbTest {
     @Autowired IndividualService individuals;
     @Autowired IndividualQuery query;
     @Autowired NamedParameterJdbcTemplate jdbc;
-    @MockBean FileStorageService storage;
-    @MockBean EmailService email;
+    @MockitoBean FileStorageService storage;
+    @MockitoBean EmailService email;
 
     final List<Long> firms = new java.util.ArrayList<>();
     Long firm;

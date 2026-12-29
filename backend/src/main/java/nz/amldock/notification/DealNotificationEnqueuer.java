@@ -1,7 +1,7 @@
 package nz.amldock.notification;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import nz.amldock.client.Client;
 import nz.amldock.client.ClientRepository;
 import nz.amldock.deal.Deal;
@@ -183,7 +183,7 @@ public class DealNotificationEnqueuer {
     private String serialise(DealNotificationPayload payload) {
         try {
             return json.writeValueAsString(payload);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             // A payload we cannot serialise is a programming error, not a transient fault. Failing
             // here rolls the deal back, which is loud but correct - see the class javadoc.
             throw new IllegalStateException("Could not serialise deal notification payload", e);

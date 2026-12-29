@@ -1,6 +1,6 @@
 package nz.amldock.notification;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import nz.amldock.audit.AuditService;
 import nz.amldock.email.BulkEmailSender;
 import org.junit.jupiter.api.BeforeEach;

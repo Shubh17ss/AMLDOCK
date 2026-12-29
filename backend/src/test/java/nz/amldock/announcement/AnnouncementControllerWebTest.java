@@ -5,9 +5,9 @@ import nz.amldock.user.Role;
 import nz.amldock.user.UserPrincipal;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
@@ -36,7 +36,7 @@ class AnnouncementControllerWebTest {
     private static final String BODY = "{\"title\":\"Maintenance\",\"message\":\"Down Saturday 9pm\"}";
 
     @Autowired MockMvc mvc;
-    @MockBean AnnouncementService announcements;
+    @MockitoBean AnnouncementService announcements;
 
     private static RequestPostProcessor as(Role role) {
         var p = new UserPrincipal(7L, "u@test.invalid", null, role,
