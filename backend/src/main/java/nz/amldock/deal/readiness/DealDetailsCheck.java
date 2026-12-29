@@ -13,14 +13,14 @@ import java.util.List;
  * Every field on the deal's Details tab is answered.
  *
  * <p>Mirrors {@code frontend/src/features/deal/review/DealDetailsForm.jsx}, which is where a
- * reviewer fills any gap this finds, and uses its labels so the list reads like the form. Two of
- * its fields are deliberately not required: the transaction purpose, which is the client's own
- * words and may honestly be "not given", and the key contact, which is a convenience rather than
- * evidence.
+ * reviewer fills any gap this finds, and uses its labels so the list reads like the form. Three
+ * of its fields are deliberately not required: the transaction purpose, which is the client's own
+ * words and may honestly be "not given", the key contact, which is a convenience rather than
+ * evidence, and a purchaser's source of funds, which is optional.
  *
- * <p>A purchase asks its own pair in place of the vendor's: the reason for purchase instead of the
- * reason for selling, and the source of funds instead of the ownership tenure - the same split as
- * {@code DealRiskService.scoreDeal}. Neither side is asked the other's.
+ * <p>A purchase requires the reason for purchase in place of the vendor's reason for selling and
+ * ownership tenure - the same split as {@code DealRiskService.scoreDeal}. Neither side is asked
+ * the other's.
  */
 @Component
 @Order(10)
@@ -42,9 +42,7 @@ public class DealDetailsCheck implements VerificationCheck {
         }
 
         if (d.getTrustInvolved() == null) out.add("Whether a trust is involved");
-        if (purchase) {
-            if (d.getSourceOfFunds() == null) out.add("Source of funds");
-        } else if (!d.isOwnershipTenureTbc()
+        if (!purchase && !d.isOwnershipTenureTbc()
                 && d.getOwnershipTenureYears() == null && d.getOwnershipTenureMonths() == null) {
             // Either box is enough, as on the form: "3 years" and "7 months" are both whole
             // answers. "To be confirmed" is an answer too.

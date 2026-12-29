@@ -247,7 +247,7 @@ export function DealDetailsForm({
             disabled={readOnly}
           />
           {form.clientRole === 'PURCHASER' ? (
-            <FormControl fullWidth required disabled={readOnly}>
+            <FormControl fullWidth disabled={readOnly}>
               <InputLabel id="deal-source-of-funds-label">Source of funds</InputLabel>
               <Select
                 labelId="deal-source-of-funds-label"

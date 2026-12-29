@@ -110,10 +110,10 @@ class PurchaserDealFlowDbTest {
         DealRiskService.RiskAssessment assessed = risk.assess(id);
         assertThat(assessed.unanswered()).isEmpty();
         assertThat(assessed.factors()).extracting(DealRiskService.RiskFactor::code)
-                .containsExactlyInAnyOrder("SOURCE_OF_FUNDS", "REASON_FOR_PURCHASE");
-        assertThat(assessed.value()).isEqualTo(10);
-        assertThat(assessed.rating()).isEqualTo(RiskRating.HIGH);
-        assertThat(column(id, "risk_rating")).isEqualTo("HIGH");
+                .containsExactly("REASON_FOR_PURCHASE");
+        assertThat(assessed.value()).isEqualTo(4);
+        assertThat(assessed.rating()).isEqualTo(RiskRating.MEDIUM);
+        assertThat(column(id, "risk_rating")).isEqualTo("MEDIUM");
 
         // Verifying asks for the purchase's own details, never the vendor's.
         List<String> missing = readiness.assess(dealRepo.findById(id).orElseThrow()).missing();
@@ -140,7 +140,7 @@ class PurchaserDealFlowDbTest {
         jdbc.update("UPDATE deal SET status = 'CLOSED', property_sold = true WHERE id = :d", Map.of("d", id));
         ownership.createNode(id, StructureSide.VENDOR, node(NodeType.INDIVIDUAL, "Val Vendor"));
         assertThat(sidesOf(id)).containsExactlyInAnyOrder("PURCHASER", "VENDOR");
-        assertThat(risk.assess(id).value()).isEqualTo(10);
+        assertThat(risk.assess(id).value()).isEqualTo(4);
     }
 
     @Test

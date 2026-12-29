@@ -1,9 +1,9 @@
 // The answers a purchase asks in place of the vendor's tenure and reason for selling.
 //
-// Codes mirror the backend enums SourceOfFunds and ReasonForPurchase (nz.amldock.deal), which
-// also hold the risk points. Labels live on both sides because the risk factor carries the
-// server's label and the dropdown carries this one; keep them the same. Codes are never renamed,
-// only added. Order is the order shown in each dropdown.
+// Codes mirror the backend enums SourceOfFunds and ReasonForPurchase (nz.amldock.deal). Only the
+// reason carries risk points; the source of funds is optional and never scored. Labels live on
+// both sides, and a risk factor shows the server's, so keep them the same. Codes are never
+// renamed, only added. Order is the order shown in each dropdown.
 
 export const SOURCES_OF_FUNDS = [
   { value: 'MORTGAGE', label: 'Bank mortgage / finance' },
