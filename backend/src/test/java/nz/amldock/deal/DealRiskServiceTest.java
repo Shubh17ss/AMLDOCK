@@ -125,7 +125,7 @@ class DealRiskServiceTest {
     /* ---------- a purchase's own answers ---------- */
 
     @Test
-    void aPurchaseAsksFundsAndPurposeInsteadOfTenure() {
+    void aPurchaseAsksItsPurposeInsteadOfTenure() {
         Deal blank = new Deal();
         ReflectionTestUtils.setField(blank, "id", DEAL_ID);
         blank.setTransactionType(TransactionType.PURCHASE);
@@ -133,8 +133,7 @@ class DealRiskServiceTest {
         RiskAssessment a = service.assess(blank);
 
         assertThat(a.unanswered()).extracting(DealRiskService.RiskGap::code)
-                .containsExactlyInAnyOrder("SOURCE_OF_FUNDS", "REASON_FOR_PURCHASE",
-                        "FACE_TO_FACE", "FOREIGN_EXPOSURE");
+                .containsExactlyInAnyOrder("REASON_FOR_PURCHASE", "FACE_TO_FACE", "FOREIGN_EXPOSURE");
     }
 
     @Test
@@ -153,28 +152,35 @@ class DealRiskServiceTest {
     }
 
     @Test
-    void aPurchaseScoresItsFundsAndPurpose() {
+    void aPurchaseScoresItsPurposeAndNotItsFunds() {
         deal.setTransactionType(TransactionType.PURCHASE);
         deal.setSourceOfFunds(SourceOfFunds.CASH);
         deal.setReasonForPurchase(ReasonForPurchase.ON_BEHALF_OF_ANOTHER);
 
         RiskAssessment a = service.assess(deal);
 
-        assertThat(a.value()).isEqualTo(SourceOfFunds.CASH.points() + ReasonForPurchase.ON_BEHALF_OF_ANOTHER.points());
-        assertThat(a.rating()).isEqualTo(RiskRating.HIGH);
+        assertThat(a.value()).isEqualTo(ReasonForPurchase.ON_BEHALF_OF_ANOTHER.points());
+        assertThat(a.rating()).isEqualTo(RiskRating.MEDIUM);
         assertThat(a.factors()).extracting(DealRiskService.RiskFactor::code)
-                .containsExactlyInAnyOrder("SOURCE_OF_FUNDS", "REASON_FOR_PURCHASE");
+                .containsExactly("REASON_FOR_PURCHASE");
     }
 
     @Test
-    void cashOverseasFundsAndAGiftAreHighOnTheirOwn() {
+    void theSourceOfFundsNeverBearsOnTheRisk() {
         deal.setTransactionType(TransactionType.PURCHASE);
         deal.setReasonForPurchase(ReasonForPurchase.OWNER_OCCUPIER);
-        for (SourceOfFunds funds : List.of(SourceOfFunds.CASH, SourceOfFunds.OVERSEAS, SourceOfFunds.GIFT)) {
+
+        // Left blank it is not a gap, so it cannot hold up an approval.
+        deal.setSourceOfFunds(null);
+        assertThat(service.assess(deal).value()).isZero();
+        assertThat(service.assess(deal).complete()).isTrue();
+
+        for (SourceOfFunds funds : SourceOfFunds.values()) {
             deal.setSourceOfFunds(funds);
             RiskAssessment a = service.assess(deal);
-            assertThat(a.value()).as(funds.name()).isEqualTo(6);
-            assertThat(a.rating()).as(funds.name()).isEqualTo(RiskRating.HIGH);
+            assertThat(a.value()).as(funds.name()).isZero();
+            assertThat(a.factors()).as(funds.name()).isEmpty();
+            assertThat(a.complete()).as(funds.name()).isTrue();
         }
     }
 

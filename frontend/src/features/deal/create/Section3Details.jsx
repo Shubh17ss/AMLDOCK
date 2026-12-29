@@ -17,8 +17,8 @@ import { tokens } from '../../../theme/theme.js';
  * person with their original IDs, and any foreign exposure.
  *
  * When the client is the purchaser, the two vendor-only questions swap out: the reason for
- * selling becomes the reason for purchase, and tenure becomes the source of funds. Both are
- * scored server-side (DealRiskService).
+ * selling becomes the reason for purchase, and tenure becomes the source of funds. The reason is
+ * scored server-side (DealRiskService); the source of funds is optional and never scored.
  *
  * <p>There is no running risk preview here any more. The rating is a score drawn from the whole
  * ownership structure as well as these answers, and the structure does not exist yet at this
@@ -130,7 +130,7 @@ export function Section3Details({ form, setNested, setField, voiceBlob, onVoiceC
         />
 
         {purchase ? (
-          <FormControl fullWidth required>
+          <FormControl fullWidth>
             <InputLabel id="source-of-funds-label">Source of funds</InputLabel>
             <Select
               labelId="source-of-funds-label"
