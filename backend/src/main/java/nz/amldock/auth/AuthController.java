@@ -9,6 +9,7 @@ import nz.amldock.auth.dto.LoginRequest;
 import nz.amldock.auth.dto.MobileAuthResponse;
 import nz.amldock.auth.dto.MobileLogoutRequest;
 import nz.amldock.auth.dto.MobileRefreshRequest;
+import nz.amldock.auth.dto.OtpChallengeResponse;
 import nz.amldock.auth.dto.OtpRequestRequest;
 import nz.amldock.auth.dto.OtpVerifyRequest;
 import nz.amldock.auth.dto.SwitchEntityRequest;
@@ -34,28 +35,26 @@ public class AuthController {
     /* ---------- email + OTP login (all roles except ROOT) ---------- */
 
     @PostMapping("/otp/request")
-    public ResponseEntity<Void> requestOtp(@Valid @RequestBody OtpRequestRequest req) {
-        // Always 204, whether or not the email has an account (see AuthService.requestLoginOtp).
-        auth.requestLoginOtp(req.email());
-        return ResponseEntity.noContent().build();
+    public OtpChallengeResponse requestOtp(@Valid @RequestBody OtpRequestRequest req, HttpServletRequest request) {
+        // The same answer whether or not the email has an account (see AuthService.requestLoginOtp).
+        return auth.requestLoginOtp(req.email(), request.getRemoteAddr());
     }
 
     @PostMapping("/otp/verify")
     public AuthResponse verifyOtp(@Valid @RequestBody OtpVerifyRequest req, HttpServletResponse response) {
-        return auth.verifyLoginOtp(req.email(), req.code(), response);
+        return auth.verifyLoginOtp(req.email(), req.code(), req.challenge(), response);
     }
 
     /* ---------- ROOT password + OTP login (dedicated route) ---------- */
 
     @PostMapping("/admin/login")
-    public ResponseEntity<Void> adminLogin(@Valid @RequestBody LoginRequest req) {
-        auth.adminLogin(req.email(), req.password());
-        return ResponseEntity.noContent().build();
+    public OtpChallengeResponse adminLogin(@Valid @RequestBody LoginRequest req, HttpServletRequest request) {
+        return auth.adminLogin(req.email(), req.password(), request.getRemoteAddr());
     }
 
     @PostMapping("/admin/verify")
     public AuthResponse adminVerify(@Valid @RequestBody OtpVerifyRequest req, HttpServletResponse response) {
-        return auth.adminVerify(req.email(), req.code(), response);
+        return auth.adminVerify(req.email(), req.code(), req.challenge(), response);
     }
 
     @PostMapping("/refresh")
@@ -94,7 +93,7 @@ public class AuthController {
 
     @PostMapping("/mobile/otp/verify")
     public MobileAuthResponse verifyOtpMobile(@Valid @RequestBody OtpVerifyRequest req) {
-        return auth.verifyLoginOtpMobile(req.email(), req.code());
+        return auth.verifyLoginOtpMobile(req.email(), req.code(), req.challenge());
     }
 
     @PostMapping("/mobile/refresh")

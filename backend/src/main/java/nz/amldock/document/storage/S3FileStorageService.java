@@ -1,5 +1,6 @@
 package nz.amldock.document.storage;
 
+import nz.amldock.common.exception.BadRequestException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,21 +29,25 @@ public class S3FileStorageService implements FileStorageService {
     private final S3Client client;
     private final S3Presigner presigner;
     private final String bucket;
+    private final long maxBytes;
 
     public S3FileStorageService(S3Client client,
                                 S3Presigner presigner,
-                                @Value("${amldock.s3.bucket:amldock-deals-documents}") String bucket) {
+                                @Value("${amldock.s3.bucket:amldock-deals-documents}") String bucket,
+                                @Value("${S3_MAX_BYTES:26214400}") long maxBytes) {
         this.client = client;
         this.presigner = presigner;
         this.bucket = bucket;
+        this.maxBytes = maxBytes;
     }
 
     @Override
-    public String presignIncomingUpload(String key, String contentType, Duration ttl) {
+    public String presignIncomingUpload(String key, String contentType, long sizeBytes, Duration ttl) {
         PutObjectRequest put = PutObjectRequest.builder()
                 .bucket(bucket)
                 .key(FileStorageService.incomingKey(key))
                 .contentType(contentType)
+                .contentLength(sizeBytes)
                 .build();
         PutObjectPresignRequest req = PutObjectPresignRequest.builder()
                 .signatureDuration(ttl)
@@ -69,6 +74,10 @@ public class S3FileStorageService implements FileStorageService {
         OptionalLong size = headSize(key);
         if (staged) {
             delete(incoming);
+        }
+        if (size.isPresent() && size.getAsLong() > maxBytes) {
+            delete(key);
+            throw new BadRequestException("File exceeds " + (maxBytes / 1024 / 1024) + " MB limit");
         }
         return size;
     }

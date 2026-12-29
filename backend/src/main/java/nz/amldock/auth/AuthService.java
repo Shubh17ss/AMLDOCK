@@ -7,6 +7,7 @@ import nz.amldock.audit.AuditService;
 import nz.amldock.auth.dto.AuthResponse;
 import nz.amldock.auth.dto.MembershipSummary;
 import nz.amldock.auth.dto.MobileAuthResponse;
+import nz.amldock.auth.dto.OtpChallengeResponse;
 import nz.amldock.auth.otp.OtpPurpose;
 import nz.amldock.auth.otp.OtpService;
 import nz.amldock.common.exception.ApiException;
@@ -102,25 +103,30 @@ public class AuthService {
      * reach would be the same oracle (security scan F5). Email delivery is {@code @Async}, so the
      * timing doesn't differ much either. Abuse is held back per IP by {@link LoginRateLimitFilter}.
      *
+     * <p>Every one of those answers carries a challenge, which {@link #verifyLoginOtp} needs back
+     * with the code. Where no code went out it is a random value that matches nothing.
+     *
      * <p>Not {@code @Transactional}: the throttle's 429 is thrown inside {@code OtpService.issue}'s
      * transaction, and swallowing it inside an outer one would leave that marked rollback-only and
      * fail at commit. Issue and audit each commit on their own, as in {@link #verifyLoginOtp}.
      */
-    public void requestLoginOtp(String email) {
+    public OtpChallengeResponse requestLoginOtp(String email, String remoteAddr) {
         User u = users.findActiveByEmail(email).orElse(null);
         if (u == null || u.getRole() == Role.ROOT || !u.isActive()) {
             log.info("Login OTP requested for an ineligible address; nothing sent");
-            return;
+            return new OtpChallengeResponse(OtpService.newChallenge());
         }
+        String challenge;
         try {
-            otp.issue(u, OtpPurpose.LOGIN);
+            challenge = otp.issueSignIn(u, OtpPurpose.LOGIN, RequesterKey.of(remoteAddr));
         } catch (ApiException ex) {
             if (ex.getStatus() != HttpStatus.TOO_MANY_REQUESTS) throw ex;
-            log.info("Login OTP for user {} not re-issued: per-user limit reached", u.getId());
-            return;
+            log.info("Login OTP for user {} not re-issued: limit reached", u.getId());
+            return new OtpChallengeResponse(OtpService.newChallenge());
         }
         audit.recordForUser(u.getId(), u.getEmail(), AuditAction.USER_OTP_REQUESTED, "User", u.getId(),
                 "Login OTP requested for " + u.getEmail());
+        return new OtpChallengeResponse(challenge);
     }
 
     /**
@@ -132,8 +138,8 @@ public class AuthService {
      * request in the app waited out the connection timeout. Without it, each step commits on its
      * own and a request holds at most one connection at a time.
      */
-    public AuthResponse verifyLoginOtp(String email, String code, HttpServletResponse response) {
-        User u = checkLoginOtp(email, code);
+    public AuthResponse verifyLoginOtp(String email, String code, String challenge, HttpServletResponse response) {
+        User u = checkLoginOtp(email, code, challenge);
         FirmMembership m = sessionStart(u);
         issueCookies(u, m, response);
         audit.recordForUser(u.getId(), u.getEmail(), AuditAction.USER_LOGIN, "User", u.getId(),
@@ -145,22 +151,21 @@ public class AuthService {
      * Step 2 for the native mobile app: same checks as {@link #verifyLoginOtp}, but the tokens go
      * back in the body instead of cookies. Not {@code @Transactional}, for the same reason.
      */
-    public MobileAuthResponse verifyLoginOtpMobile(String email, String code) {
-        User u = checkLoginOtp(email, code);
+    public MobileAuthResponse verifyLoginOtpMobile(String email, String code, String challenge) {
+        User u = checkLoginOtp(email, code, challenge);
         MobileAuthResponse tokens = mintMobileTokens(u, sessionStart(u));
         audit.recordForUser(u.getId(), u.getEmail(), AuditAction.USER_LOGIN, "User", u.getId(),
                 "User " + u.getEmail() + " logged in via OTP (mobile app)");
         return tokens;
     }
 
-    private User checkLoginOtp(String email, String code) {
+    private User checkLoginOtp(String email, String code, String challenge) {
         User u = activeNonRoot(email);
         try {
-            otp.verify(u, code, OtpPurpose.LOGIN);
+            otp.verifySignIn(u, code, OtpPurpose.LOGIN, challenge);
         } catch (RuntimeException ex) {
-            // recordFailure, not recordForUser: this method is @Transactional and is about to throw,
-            // which would roll an ordinary audit write back along with it. A failed sign-in attempt
-            // leaving no trace is precisely the wrong way round.
+            // recordFailure, which commits on its own: this is about to throw, and a failed sign-in
+            // attempt leaving no trace is precisely the wrong way round.
             audit.recordFailure(u.getId(), u.getEmail(), AuditAction.USER_OTP_FAILED, "User", u.getId(),
                     "Login OTP verification failed for " + u.getEmail());
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Invalid or expired code");
@@ -170,9 +175,15 @@ public class AuthService {
 
     /* ---------- ROOT password + OTP login (dedicated route) ---------- */
 
-    /** Step 1: verify the ROOT password, then email the second-factor code. */
-    @Transactional
-    public void adminLogin(String email, String rawPassword) {
+    /**
+     * Step 1: verify the ROOT password, then email the second-factor code. The challenge returned is
+     * the proof that this step was passed: {@link #adminVerify} cannot reach the code without it.
+     *
+     * <p>Not {@code @Transactional}, for the same reason as {@link #verifyLoginOtp}: anyone can send
+     * wrong passwords here, and each held one connection while its failure audit waited for another
+     * (audit finding 22).
+     */
+    public OtpChallengeResponse adminLogin(String email, String rawPassword, String remoteAddr) {
         User u;
         try {
             Authentication auth = authManager.authenticate(
@@ -183,10 +194,9 @@ public class AuthService {
                     ? users.findById(p.id()) : users.findActiveByEmail(auth.getName()))
                     .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "Invalid credentials"));
         } catch (BadCredentialsException ex) {
-            // recordFailure, not record: this method is @Transactional and is about to throw, so a
-            // row written in its transaction was rolled back with it, and password guessing on
-            // this route left no trail at all (C-10). No actor: nobody has proved who they are, so
-            // the address they typed goes in the summary, bounded because the caller chose it.
+            // recordFailure, which commits on its own whatever the caller does: password guessing on
+            // this route once left no trail at all (C-10). No actor: nobody has proved who they are,
+            // so the address they typed goes in the summary, bounded because the caller chose it.
             audit.recordFailure(null, null, AuditAction.USER_LOGIN_FAILED, "User", null,
                     "Failed admin login attempt for email " + boundedEmail(email));
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
@@ -203,23 +213,24 @@ public class AuthService {
                     "Admin login refused for " + u.getEmail() + ": account disabled");
             throw new ApiException(HttpStatus.FORBIDDEN, "User is disabled");
         }
-        otp.issue(u, OtpPurpose.ADMIN_LOGIN);
+        String challenge = otp.issueSignIn(u, OtpPurpose.ADMIN_LOGIN, RequesterKey.of(remoteAddr));
         audit.recordForUser(u.getId(), u.getEmail(), AuditAction.USER_OTP_REQUESTED, "User", u.getId(),
                 "Admin login OTP requested for " + u.getEmail());
+        return new OtpChallengeResponse(challenge);
     }
 
     /**
      * Step 2: verify the ROOT second-factor code and issue session cookies. Not
      * {@code @Transactional}, for the same reason as {@link #verifyLoginOtp}.
      */
-    public AuthResponse adminVerify(String email, String code, HttpServletResponse response) {
+    public AuthResponse adminVerify(String email, String code, String challenge, HttpServletResponse response) {
         User u = users.findActiveByEmail(email)
                 .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "Invalid or expired code"));
         if (u.getRole() != Role.ROOT || !u.isActive()) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Invalid or expired code");
         }
         try {
-            otp.verify(u, code, OtpPurpose.ADMIN_LOGIN);
+            otp.verifySignIn(u, code, OtpPurpose.ADMIN_LOGIN, challenge);
         } catch (RuntimeException ex) {
             audit.recordFailure(u.getId(), u.getEmail(), AuditAction.USER_OTP_FAILED, "User", u.getId(),
                     "Admin OTP verification failed for " + u.getEmail());
@@ -330,7 +341,7 @@ public class AuthService {
      * Validates and revokes a refresh token, returning its active owner and the entity the session
      * was in. Caller issues the new pair. A session whose membership has since been switched off
      * falls back to wherever a fresh sign-in would start — though switching one off also revokes
-     * every refresh token the account holds, so in practice that is a token older than V68.
+     * the refresh tokens of that seat, so in practice that is a token older than V68.
      */
     private Session rotateRefresh(String rawRefresh) {
         if (rawRefresh == null || rawRefresh.isBlank()) {
@@ -375,8 +386,9 @@ public class AuthService {
      * produced for up to the token's fifteen-minute life. Re-issuing costs one row in
      * {@code refresh_token} and keeps the trail honest.
      *
-     * <p>It also spares the user a forced sign-out: they changed an address, not a password, and
-     * being logged out for it would read as something having gone wrong.
+     * <p>An email or password change also ends every session the account holds
+     * ({@code UserService.endSessions}). Called after that, this keeps the browser the change was
+     * made in signed in, and only that one.
      */
     @Transactional
     public AuthResponse reissueSession(User u, UserPrincipal current, HttpServletResponse response) {
@@ -422,7 +434,7 @@ public class AuthService {
         Long firmId = m == null ? u.getRealEstateFirmId() : m.getRealEstateFirmId();
         Long branchId = m == null ? u.getFirmBranchId() : m.getFirmBranchId();
         String access = jwt.generateAccessToken(u.getId(), u.getEmail(), role, firmId, branchId,
-                u.getTokenVersion());
+                u.getTokenVersion(), m == null ? null : m.getId(), m == null ? 0 : m.getTokenVersion());
         String rawRefresh = newRandomToken();
         RefreshToken rt = new RefreshToken();
         rt.setUserId(u.getId());

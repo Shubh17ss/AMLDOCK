@@ -21,7 +21,7 @@ import { ReviewDialog } from '../../components/documents/ReviewDialog.jsx';
 import { useDashboardScope } from '../../dashboard/DashboardScope.jsx';
 import { useToast } from '../../components/ToastProvider.jsx';
 import { useAuth } from '../../auth/AuthContext.jsx';
-import { canDelete, canManageReview, canWrite } from '../../auth/roles.js';
+import { AUDIT_LOG_ROLES, canDelete, canManageReview, canWrite } from '../../auth/roles.js';
 import { PageHeader } from '../../components/PageHeader.jsx';
 import { tokens, fonts } from '../../theme/theme.js';
 
@@ -80,6 +80,7 @@ export function DocumentModulePage({ category, title, moduleKey }) {
   const mayReview = canManageReview(user?.role);
   // AUDIT reads the register and its history but files no revisions.
   const mayWrite = canWrite(user?.role);
+  const maySeeActivity = AUDIT_LOG_ROLES.includes(user?.role);
 
   // Review schedule for this module in the current scope (one row per module + scope).
   const reviewsQ = useQuery({
@@ -99,10 +100,11 @@ export function DocumentModulePage({ category, title, moduleKey }) {
   const latest = docs[0] ?? null;
 
   // Full activity trail — uploads, downloads and deletions (incl. of now-deleted versions).
+  // Audit log rows, so only for those who may read the audit log; the server enforces the same.
   const activityQ = useQuery({
     queryKey: ['complianceActivity', category, firm?.id ?? null, branch?.id ?? null],
     queryFn: () => listComplianceActivity(category, { firmId: firm?.id, branchId: branch?.id }),
-    enabled: tab === 'activity',
+    enabled: maySeeActivity && tab === 'activity',
   });
   const activity = activityQ.data ?? [];
 
@@ -142,7 +144,7 @@ export function DocumentModulePage({ category, title, moduleKey }) {
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
         <Tabs value={tab} onChange={(_, v) => setTab(v)}>
           <Tab label="Version history" value="versions" />
-          <Tab label="Activity log" value="activity" />
+          {maySeeActivity && <Tab label="Activity log" value="activity" />}
         </Tabs>
 
         <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
@@ -230,7 +232,7 @@ export function DocumentModulePage({ category, title, moduleKey }) {
         </TableContainer>
       )}
 
-      {tab === 'activity' && (
+      {maySeeActivity && tab === 'activity' && (
         <Paper sx={{ p: 2.5 }}>
           {activityQ.isError && <Alert severity="error" sx={{ mb: 1.5 }}>Failed to load activity. Refresh to try again.</Alert>}
           <Stack spacing={0}>
@@ -286,7 +288,7 @@ export function DocumentModulePage({ category, title, moduleKey }) {
           <Typography sx={{ fontSize: '0.9rem', color: tokens.ink }}>
             {toDelete && (
               <>Delete <Box component="span" sx={{ fontWeight: 700 }}>{toDelete.name}</Box>{' '}
-              (v{toDelete.versionNo})? This removes the file and is recorded in the activity log. It can’t be undone.</>
+              (v{toDelete.versionNo})? This removes the file and is recorded in the audit log. It can’t be undone.</>
             )}
           </Typography>
         </DialogContent>

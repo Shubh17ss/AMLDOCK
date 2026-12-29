@@ -1,4 +1,5 @@
 import { apiClient } from './client.js';
+import { path } from './path.js';
 
 // Past versions of a deal — what it looked like each time compliance signed it off.
 //
@@ -9,13 +10,13 @@ import { apiClient } from './client.js';
 
 /** Newest first. Empty for a deal that has never been verified. */
 export async function listDealVersions(dealId) {
-  const { data } = await apiClient.get(`/deals/${dealId}/versions`);
+  const { data } = await apiClient.get(path`/deals/${dealId}/versions`);
   return data;
 }
 
 /** One version, as the whole deal it was: { summary, deal, ownership, documents, beneficialOwners, notes }. */
 export async function getDealVersion(dealId, versionNo) {
-  const { data } = await apiClient.get(`/deals/${dealId}/versions/${versionNo}`);
+  const { data } = await apiClient.get(path`/deals/${dealId}/versions/${versionNo}`);
   return data;
 }
 
@@ -28,6 +29,6 @@ export async function getDealVersion(dealId, versionNo) {
  */
 export async function presignVersionDocumentDownload(dealId, versionNo, documentId) {
   const { data } = await apiClient.get(
-    `/deals/${dealId}/versions/${versionNo}/documents/${documentId}/download`);
+    path`/deals/${dealId}/versions/${versionNo}/documents/${documentId}/download`);
   return data;
 }

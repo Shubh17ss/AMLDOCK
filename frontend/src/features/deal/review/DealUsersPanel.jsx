@@ -94,6 +94,13 @@ export function DealUsersPanel({ dealId, readOnly = false }) {
                 {u.email}
               </Typography>
             </Box>
+            {u.inBranch === false && (
+              // Their place on the list is kept, but opens nothing until they are back in the branch.
+              <Tooltip title={`${u.fullName} can't open this deal unless they return to its branch`}>
+                <Chip size="small" color="warning" variant="outlined" label="No longer in this branch"
+                      sx={{ fontSize: '0.66rem', flexShrink: 0 }} />
+              </Tooltip>
+            )}
             <Chip size="small" variant="outlined" label={roleLabel(u.role)} sx={{ fontSize: '0.66rem', flexShrink: 0 }} />
             {u.creator ? (
               // Not a grant, so there is nothing to revoke — said out loud rather than shown as a

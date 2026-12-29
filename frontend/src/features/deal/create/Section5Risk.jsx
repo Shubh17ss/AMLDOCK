@@ -92,6 +92,7 @@ export function Section5Risk({
           label="Add relevant notes"
           value={form.notes}
           onChange={setField('notes')}
+          inputProps={{ maxLength: 4000 }}
           minRows={4}
           placeholder={form.clientRole === 'PURCHASER'
             ? "e.g. Purchaser's bank will confirm the loan approval by Friday."

@@ -20,11 +20,12 @@ import static org.mockito.Mockito.when;
 class TokenStateCacheTest {
 
     @Mock UserRepository users;
+    @Mock nz.amldock.user.FirmMembershipRepository seats;
 
     final AtomicLong now = new AtomicLong(1_000_000);
 
     TokenStateCache cache() {
-        return new TokenStateCache(users, Duration.ofSeconds(30), now::get);
+        return new TokenStateCache(users, seats, Duration.ofSeconds(30), now::get);
     }
 
     @Test
@@ -53,6 +54,24 @@ class TokenStateCacheTest {
         cache.evictAfterCommit(7L); // no transaction here, so it evicts at once
 
         assertThat(cache.get(7L)).contains(new TokenState(2, true));
+    }
+
+    /** User 7 and seat 7 are different things, and forgetting one leaves the other cached. */
+    @Test
+    void seatsAreCachedApartFromUsers() {
+        when(users.findTokenState(7L)).thenReturn(Optional.of(new TokenState(1, true)));
+        when(seats.findTokenState(7L))
+                .thenReturn(Optional.of(new TokenState(5, true)))
+                .thenReturn(Optional.of(new TokenState(6, true)));
+        TokenStateCache cache = cache();
+
+        assertThat(cache.get(7L)).contains(new TokenState(1, true));
+        assertThat(cache.getSeat(7L)).contains(new TokenState(5, true));
+        cache.evictSeatAfterCommit(7L);
+
+        assertThat(cache.getSeat(7L)).contains(new TokenState(6, true));
+        cache.get(7L);
+        verify(users, times(1)).findTokenState(7L);
     }
 
     @Test

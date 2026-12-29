@@ -6,6 +6,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 import nz.amldock.client.dto.ClientInput;
 import nz.amldock.deal.ReasonForPurchase;
 import nz.amldock.deal.SourceOfFunds;
@@ -23,16 +24,16 @@ public record CreateDealRequest(
         Long firmBranchId,
         @NotNull TransactionType transactionType,
         BigDecimal transactionValue,
-        String pocName,
-        String pocRole,
-        String pocPhone,
-        @Email String pocEmail,
+        @Size(max = 255) String pocName,
+        @Size(max = 128) String pocRole,
+        @Size(max = 64) String pocPhone,
+        @Size(max = 255) @Email String pocEmail,
         /** General broker notes captured in section 4. */
-        String notes,
+        @Size(max = 4000) String notes,
 
         /* ---------- section 2: transaction context ---------- */
 
-        String transactionPurpose,
+        @Size(max = 4000) String transactionPurpose,
         Boolean trustInvolved,
         /** How long the client has held the property. Months is the remainder beside years. */
         @PositiveOrZero @Max(200) Integer ownershipTenureYears,
@@ -59,7 +60,7 @@ public record CreateDealRequest(
         /* ---------- section 4: risk and valuation ---------- */
 
         Boolean redFlagPresent,
-        String redFlag,
+        @Size(max = 64) String redFlag,
         @PositiveOrZero BigDecimal valuationMin,
         @PositiveOrZero BigDecimal valuationMax,
 

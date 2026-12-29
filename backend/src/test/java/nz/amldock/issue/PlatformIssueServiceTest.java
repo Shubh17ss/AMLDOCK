@@ -2,7 +2,9 @@ package nz.amldock.issue;
 
 import nz.amldock.audit.AuditAction;
 import nz.amldock.audit.AuditService;
+import nz.amldock.common.exception.ApiException;
 import nz.amldock.common.exception.BadRequestException;
+import nz.amldock.common.ratelimit.SupportRequestLimit;
 import nz.amldock.email.EmailMessage;
 import nz.amldock.email.EmailService;
 import nz.amldock.email.PlatformIssueEmail;
@@ -22,10 +24,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -40,6 +44,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /** Issues reported by anyone, emailed to every ROOT and acknowledged to the reporter. */
@@ -61,7 +66,7 @@ class PlatformIssueServiceTest {
     @BeforeEach
     void setUp() {
         service = new PlatformIssueService(issues, firms, branches, users, email,
-                new PlatformIssueEmail("https://app.amldock.nz"), audit);
+                new PlatformIssueEmail("https://app.amldock.nz"), audit, new SupportRequestLimit(5));
 
         RealEstateFirm firm = new RealEstateFirm();
         ReflectionTestUtils.setField(firm, "id", FIRM_ID);
@@ -76,7 +81,7 @@ class PlatformIssueServiceTest {
         User agent = new User();
         ReflectionTestUtils.setField(agent, "id", 7L);
         ReflectionTestUtils.setField(agent, "fullName", "Aaron Agent");
-        lenient().when(users.findById(7L)).thenReturn(Optional.of(agent));
+        lenient().when(users.findByIdForUpdate(7L)).thenReturn(Optional.of(agent));
         lenient().when(issues.save(any())).thenAnswer(inv -> {
             PlatformIssue i = inv.getArgument(0);
             ReflectionTestUtils.setField(i, "id", 900L);
@@ -172,6 +177,28 @@ class PlatformIssueServiceTest {
         assertThatThrownBy(() -> service.raise("x".repeat(4001), "/x")).isInstanceOf(BadRequestException.class);
         verify(issues, never()).save(any());
         verify(email, never()).send(any());
+    }
+
+    @Test
+    void theLastOneWithinTheHourlyLimitIsAccepted() {
+        when(issues.countByRaisedByUserIdAndCreatedAtAfter(eq(7L), any(Instant.class))).thenReturn(4L);
+
+        service.raise("Export hangs", "/x");
+
+        verify(issues).save(any());
+    }
+
+    @Test
+    void pastTheHourlyLimitNothingIsSavedAuditedOrEmailed() {
+        when(issues.countByRaisedByUserIdAndCreatedAtAfter(eq(7L), any(Instant.class))).thenReturn(5L);
+
+        assertThatThrownBy(() -> service.raise("Export hangs", "/x"))
+                .isInstanceOfSatisfying(ApiException.class,
+                        e -> assertThat(e.getStatus()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS))
+                .hasMessage("You've sent 5 in the last hour. Try again later.");
+
+        verify(issues, never()).save(any());
+        verifyNoInteractions(audit, email);
     }
 
     @Test

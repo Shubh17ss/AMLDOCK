@@ -37,7 +37,7 @@ import static org.mockito.Mockito.verify;
  *   <li>down from firm level: the seat lands at a branch, which has to be named;</li>
  *   <li>a role held in one entity only can't be taken by someone still active in another;</li>
  *   <li>nobody changes their own, and level 2 changes nobody's;</li>
- *   <li>any change ends the person's sessions, because their access token claims the old role.</li>
+ *   <li>any change ends the sessions in that seat, because their access token claims the old role.</li>
  * </ul>
  * The real {@link MembershipService} runs over {@link MembershipFixture}, so these exercise the
  * seat rules rather than a stub of them.
@@ -58,6 +58,7 @@ class UserServiceRoleChangeTest {
     @Mock PasswordEncoder encoder;
     @Mock RefreshTokenRepository refreshTokens;
     @Mock TokenStateCache tokenStates;
+    @Mock nz.amldock.auth.otp.OtpCodeRepository otpCodes;
 
     UserService service;
     MembershipFixture memberships;
@@ -70,7 +71,7 @@ class UserServiceRoleChangeTest {
     @BeforeEach
     void setUp() {
         memberships = new MembershipFixture();
-        service = new UserService(users, firms, branches, encoder, refreshTokens, tokenStates,
+        service = new UserService(users, firms, branches, encoder, refreshTokens, tokenStates, otpCodes,
                 memberships.repo, new MembershipService(memberships.repo, users, firms));
         for (Long firmId : new Long[]{FIRM_A, FIRM_B}) {
             RealEstateFirm firm = new RealEstateFirm();
@@ -128,9 +129,11 @@ class UserServiceRoleChangeTest {
             assertThat(m.getFirmBranchId()).isEqualTo(BRANCH_10);
         });
         assertThat(agent.getRole()).isEqualTo(Role.FINANCE);
-        // Their token claims AGENT: every session ends at once.
-        assertThat(agent.getTokenVersion()).isEqualTo(1);
-        verify(refreshTokens).revokeAllForUser(eq(50L), any());
+        // Their token claims AGENT: every session in this seat ends at once.
+        FirmMembership seat = seats(50L, FIRM_A).get(0);
+        assertThat(seat.getTokenVersion()).isEqualTo(1);
+        verify(refreshTokens).revokeAllForMembership(eq(seat.getId()), any());
+        assertThat(agent.getTokenVersion()).isZero();
     }
 
     @Test

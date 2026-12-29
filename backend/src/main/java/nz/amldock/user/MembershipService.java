@@ -40,7 +40,7 @@ import java.util.Set;
  * role, firm and branch name the home membership, and its {@code is_active} means "active
  * somewhere". Every method here that changes a membership calls it, so callers need not.
  *
- * <p>Ending sessions is the caller's job (UserService.endSessions), because whether a change calls
+ * <p>Ending sessions is the caller's job (UserService.endSeatSessions), because whether a change calls
  * for it depends on what changed.
  */
 @Service
@@ -205,7 +205,7 @@ public class MembershipService {
      *
      * <p>Removing a seat touches nothing but the seat. Deals, sign-offs, documents, notes and the
      * audit trail name the account, not the membership, and the seat's refresh tokens cascade with
-     * it (V68) — the caller ends the account's sessions anyway.
+     * it (V68).
      */
     @Transactional
     public List<FirmMembership> change(User u, FirmMembership m, Role role, Long branchId, boolean revealEntity) {

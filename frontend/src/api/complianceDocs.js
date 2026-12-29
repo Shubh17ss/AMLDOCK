@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { apiClient } from './client.js';
+import { path } from './path.js';
 
 // Firm-level compliance documents (Risk Assessment / Compliance Programme / Annual
 // Report). Versioned per firm + category; same presigned S3 flow as deal documents.
@@ -28,7 +29,7 @@ export async function confirmComplianceUpload(documentId) {
 }
 
 export async function fetchComplianceDownloadUrl(id) {
-  const { data } = await apiClient.get(`/compliance-documents/${id}/download-url`);
+  const { data } = await apiClient.get(path`/compliance-documents/${id}/download-url`);
   return data;
 }
 
@@ -42,7 +43,7 @@ export async function listComplianceActivity(category, { firmId, branchId } = {}
 }
 
 export async function deleteComplianceDoc(id) {
-  await apiClient.delete(`/compliance-documents/${id}`);
+  await apiClient.delete(path`/compliance-documents/${id}`);
 }
 
 /**

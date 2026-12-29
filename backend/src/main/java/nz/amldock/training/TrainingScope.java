@@ -119,26 +119,26 @@ final class TrainingScope {
                 .collect(Collectors.toMap(User::getId, Function.identity()));
         for (Long userId : userIds) {
             User u = found.get(userId);
-            if (u == null) {
-                throw new BadRequestException("User " + userId + " not found");
-            }
             // Judged on their membership in this record's entity, not their account's home: an
             // officer serving two entities can be assigned training in either.
+            List<FirmMembership> everHere = firmId == null || u == null ? List.of()
+                    : memberships.findByUserIdAndRealEstateFirmIdOrderByIdAsc(userId, firmId);
+            // Nothing about an account that was never in this entity, not even whether it exists:
+            // ids are sequential, so naming it here would let an officer list every email on the
+            // platform. Past this point they are the entity's own people, and may be named.
+            if (everHere.isEmpty()) {
+                throw new BadRequestException("User " + userId + " is not in this reporting entity");
+            }
             // Their seat at this record's branch if they have one, else their firm-level seat, else
             // any seat in the entity (which the branch check below then refuses).
-            List<FirmMembership> seats = firmId == null ? List.of()
-                    : memberships.findByUserIdAndRealEstateFirmIdOrderByIdAsc(userId, firmId).stream()
-                            .filter(FirmMembership::isActive).toList();
+            List<FirmMembership> seats = everHere.stream().filter(FirmMembership::isActive).toList();
             FirmMembership m = seats.stream()
                     .filter(s -> branchId != null && branchId.equals(s.getFirmBranchId())).findFirst()
                     .or(() -> seats.stream().filter(s -> s.getFirmBranchId() == null).findFirst())
                     .or(() -> seats.stream().findFirst())
                     .orElse(null);
             if (m == null) {
-                if (!u.getRole().isBranchLevel() && !u.getRole().isFirmLevel()) {
-                    throw new BadRequestException(u.getEmail() + " cannot be assigned training");
-                }
-                throw new BadRequestException(u.getEmail() + " is not in this reporting entity");
+                throw new BadRequestException(u.getEmail() + " is no longer active in this reporting entity");
             }
             Role role = m.getRole();
             if (!role.isBranchLevel() && !role.isFirmLevel()) {

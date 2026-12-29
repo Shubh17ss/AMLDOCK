@@ -109,6 +109,12 @@ public class DocumentService {
             // Checked here, not only in the picker. A restriction that lives in a dropdown is a
             // suggestion — this is the point every upload has to pass through.
             assertAccepts(node, req.documentType());
+            // Filed on one owner while naming the person behind another, it would show as evidence
+            // on both.
+            if (req.beneficialOwnerId() != null
+                    && !req.beneficialOwnerId().equals(node.getBeneficialOwnerId())) {
+                throw new BadRequestException("That individual is not the owner this document is being filed on");
+            }
             nodeId = node.getId();
         }
 
@@ -139,21 +145,17 @@ public class DocumentService {
         d.setOcrStatus(OcrStatus.NOT_APPLICABLE);
         Document saved = documents.save(d);
 
-        String url = storage.presignIncomingUpload(key, req.contentType(), uploadTtl);
+        String url = storage.presignIncomingUpload(key, req.contentType(), req.sizeBytes(), uploadTtl);
         return new UploadUrlResponse(saved.getId(), key, url, req.contentType(), (int) uploadTtl.toSeconds());
     }
 
     @Transactional
     public DocumentDto confirmUpload(Long documentId) {
-        Document doc = documents.findById(documentId)
-                .orElseThrow(() -> new NotFoundException("Document " + documentId + " not found"));
         // Authorise before anything is returned: the ids are sequential, so the idempotent
         // ACTIVE return below must never hand a document to someone who could not read its
         // deal — the same scope GET /api/documents/{id} applies.
+        Document doc = mustLoadInScope(documentId);
         UserPrincipal actor = currentPrincipal();
-        if (doc.getDealId() != null) {
-            mustLoadDealForRead(doc.getDealId());
-        }
         if (doc.getStatus() == DocumentStatus.DELETED) {
             throw new BadRequestException("Document is deleted");
         }
@@ -286,8 +288,7 @@ public class DocumentService {
      */
     @Transactional
     public void delete(Long id) {
-        Document d = documents.findById(id)
-                .orElseThrow(() -> new NotFoundException("Document " + id + " not found"));
+        Document d = mustLoadInScope(id);
         assertMayChange(d);
         if (d.getStatus() == DocumentStatus.DELETED) return;
 
@@ -341,8 +342,7 @@ public class DocumentService {
      */
     @Transactional
     public DocumentDto move(Long id, Long targetNodeId, DocumentType newType, String newFilename) {
-        Document d = documents.findById(id)
-                .orElseThrow(() -> new NotFoundException("Document " + id + " not found"));
+        Document d = mustLoadInScope(id);
         if (d.getStatus() != DocumentStatus.ACTIVE) {
             throw new BadRequestException("Only an uploaded, live document can be moved");
         }
@@ -540,16 +540,31 @@ public class DocumentService {
         return deal;
     }
 
-    private Document mustLoadActiveForRead(Long id) {
-        Document d = documents.findById(id)
-                .orElseThrow(() -> new NotFoundException("Document " + id + " not found"));
-        if (d.getStatus() == DocumentStatus.DELETED) {
-            throw new NotFoundException("Document " + id + " not found");
-        }
+    /**
+     * A document on a deal the caller can open. Any other id, one on somebody else's deal
+     * included, gets the same 404: ids are sequential, and a different answer would show which
+     * exist and which were deleted. So this comes before any check on the document's own state.
+     */
+    private Document mustLoadInScope(Long id) {
+        Document d = documents.findById(id).orElseThrow(() -> notFound(id));
         if (d.getDealId() != null) {
-            mustLoadDealForRead(d.getDealId());
+            try {
+                mustLoadDealForRead(d.getDealId());
+            } catch (ForbiddenException | NotFoundException e) {
+                throw notFound(id);
+            }
         }
         return d;
+    }
+
+    private Document mustLoadActiveForRead(Long id) {
+        Document d = mustLoadInScope(id);
+        if (d.getStatus() == DocumentStatus.DELETED) throw notFound(id);
+        return d;
+    }
+
+    private static NotFoundException notFound(Long id) {
+        return new NotFoundException("Document " + id + " not found");
     }
 
     private DocumentDto toDto(Document d) {

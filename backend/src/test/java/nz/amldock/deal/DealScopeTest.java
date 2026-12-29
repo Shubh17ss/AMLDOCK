@@ -26,12 +26,13 @@ class DealScopeTest {
         assertThat(s.creatorId()).isEqualTo(7L);
     }
 
-    /** NV-07: an agent's list is also held to the firm they work for now, whatever they ask. */
+    /** NV-07, audit finding 31: held to the firm and branch they are working in, whatever they ask. */
     @Test
-    void anAgentsListIsPinnedToTheirCurrentFirm() {
-        assertThat(DealScope.forActor(user(Role.AGENT), OTHER_FIRM, null))
-                .isEqualTo(new DealScope(7L, FIRM, null));
-        assertThat(DealScope.forActor(user(Role.AGENT_PA), null, null).firmId()).isEqualTo(FIRM);
+    void anAgentsListIsPinnedToTheirCurrentFirmAndBranch() {
+        assertThat(DealScope.forActor(user(Role.AGENT), OTHER_FIRM, OTHER_BRANCH))
+                .isEqualTo(new DealScope(7L, FIRM, BRANCH));
+        assertThat(DealScope.forActor(user(Role.AGENT_PA), null, null))
+                .isEqualTo(new DealScope(7L, FIRM, BRANCH));
     }
 
     @Test

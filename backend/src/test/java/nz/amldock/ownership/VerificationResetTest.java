@@ -64,6 +64,24 @@ class VerificationResetTest {
         assertThat(n.getVerificationStatus()).isEqualTo(NodeVerificationStatus.NOT_STARTED);
     }
 
+    /** Filed on one owner, naming the person behind another: it is evidence on both. */
+    @Test
+    void aDocumentNamingBothANodeAndAPersonClearsBoth() {
+        OwnershipNode filedOn = verified(5L);
+        OwnershipNode named = verified(6L);
+        when(nodes.findById(5L)).thenReturn(Optional.of(filedOn));
+        when(nodes.findAllByBeneficialOwnerId(40L)).thenReturn(List.of(named));
+        Document d = new Document();
+        d.setOwnershipNodeId(5L);
+        d.setBeneficialOwnerId(40L);
+
+        reset.clearForDocument(d, "document removed");
+
+        assertThat(filedOn.getVerificationStatus()).isEqualTo(NodeVerificationStatus.NOT_STARTED);
+        assertThat(named.getVerificationStatus()).isEqualTo(NodeVerificationStatus.NOT_STARTED);
+        assertThat(named.getVerifiedByUserId()).isNull();
+    }
+
     @Test
     void anUnverifiedNodeIsLeftAlone() {
         OwnershipNode n = verified(7L);

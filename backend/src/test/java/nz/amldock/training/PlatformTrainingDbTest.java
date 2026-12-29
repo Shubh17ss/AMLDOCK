@@ -61,6 +61,7 @@ class PlatformTrainingDbTest {
     @Autowired MembershipService memberships;
     @Autowired nz.amldock.user.UserService userService;
     @Autowired UserRepository users;
+    @Autowired nz.amldock.report.ManagementReportService reports;
     @Autowired NamedParameterJdbcTemplate jdbc;
     @MockBean FileStorageService storage;
     @MockBean EmailService email;
@@ -222,7 +223,83 @@ class PlatformTrainingDbTest {
         assertThat(completedAt(agentB)).isFalse();
     }
 
+    /**
+     * Someone who works for two entities has one row on the session, which used to hold one date
+     * for both: either entity could set or clear what the other's register and report showed.
+     */
+    @Test
+    void oneEntitysAttendanceIsNeverAnothers() {
+        createSession();
+        Long both = seatedInBoth();
+        Long officerB = user("AML_COMPLIANCE_OFFICER", firmB, null, Seat.ON);
+        enrolment.enrolUser(both);
+
+        signIn(officerA, Role.AML_COMPLIANCE_OFFICER, firmA, null);
+        sessions.setAttendeeCompletion(sessionId, both, true);
+
+        assertThat(attended(both)).isTrue();
+        assertThat(listed(firmA, false).completedCount()).isEqualTo(1);
+        assertThat(attendedInReport(firmA, both)).isEqualTo(1);
+        signIn(officerB, Role.AML_COMPLIANCE_OFFICER, firmB, null);
+        assertThat(attended(both)).isFalse();
+        assertThat(listed(firmB, false).completedCount()).isZero();
+        assertThat(attendedInReport(firmB, both)).isZero();
+        // My Training answers for the entity they are signed in to.
+        signIn(both, Role.SENIOR_MANAGER, firmB, null);
+        assertThat(listed(null, true).myCompletedAt()).isNull();
+        signIn(both, Role.SENIOR_MANAGER, firmA, null);
+        assertThat(listed(null, true).myCompletedAt()).isNotNull();
+
+        // B records its own; A clearing A's leaves it alone.
+        signIn(officerB, Role.AML_COMPLIANCE_OFFICER, firmB, null);
+        sessions.setAttendeeCompletion(sessionId, both, true);
+        signIn(officerA, Role.AML_COMPLIANCE_OFFICER, firmA, null);
+        sessions.setAttendeeCompletion(sessionId, both, false);
+        assertThat(attended(both)).isFalse();
+        signIn(officerB, Role.AML_COMPLIANCE_OFFICER, firmB, null);
+        assertThat(attended(both)).isTrue();
+    }
+
+    @Test
+    void thePlatformAdministratorsMarkCoversEveryEntityThePersonWorksFor() {
+        createSession();
+        Long both = seatedInBoth();
+        enrolment.enrolUser(both);
+
+        TrainingSessionDto marked = sessions.setAttendeeCompletion(sessionId, both, true);
+        assertThat(marked.completedCount()).isEqualTo(1);
+        assertThat(firmsRecording(both)).containsExactlyInAnyOrder(firmA, firmB);
+        // Marking again changes nothing.
+        sessions.setAttendeeCompletion(sessionId, both, true);
+        assertThat(firmsRecording(both)).hasSize(2);
+
+        assertThat(sessions.setAttendeeCompletion(sessionId, both, false).completedCount()).isZero();
+        assertThat(firmsRecording(both)).isEmpty();
+    }
+
+    @Test
+    void someoneWithNoActiveSeatCannotBeMarked() {
+        createSession();
+        jdbc.update("UPDATE firm_membership SET is_active = false WHERE app_user_id = :u", Map.of("u", agentB));
+
+        assertThatThrownBy(() -> sessions.setAttendeeCompletion(sessionId, agentB, true))
+                .isInstanceOf(nz.amldock.common.exception.BadRequestException.class)
+                .hasMessageContaining("not active in any reporting entity");
+    }
+
     /* ---------- deleting an account ---------- */
+
+    @Test
+    void anAccountThatHasAttendedAnAmldockSessionIsKept() {
+        createSession();
+        sessions.setAttendeeCompletion(sessionId, agentB, true);
+        UserPrincipal rootPrincipal = new UserPrincipal(root, "root@test.invalid", null, Role.ROOT, null, null, true);
+
+        assertThatThrownBy(() -> userService.delete(rootPrincipal, agentB, firmB))
+                .isInstanceOf(nz.amldock.common.exception.BadRequestException.class)
+                .hasMessageContaining("deactivate them instead");
+        assertThat(firmsRecording(agentB)).containsExactly(firmB);
+    }
 
     /**
      * Everyone is enrolled in AMLDOCK training, so without clearing it no account could ever be
@@ -288,8 +365,42 @@ class PlatformTrainingDbTest {
     }
 
     private boolean completedAt(Long userId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT completed_at IS NOT NULL FROM training_session_attendee"
-                + " WHERE training_session_id = :s AND user_id = :u", Map.of("s", sessionId, "u", userId), Boolean.class));
+        return !firmsRecording(userId).isEmpty();
+    }
+
+    /** The entities with a record that this person attended the session. */
+    private List<Long> firmsRecording(Long userId) {
+        return jdbc.queryForList("SELECT f.real_estate_firm_id FROM training_session_firm_attendance f"
+                + " JOIN training_session_attendee t ON t.id = f.attendee_id"
+                + " WHERE t.training_session_id = :s AND t.user_id = :u", Map.of("s", sessionId, "u", userId), Long.class);
+    }
+
+    /** A senior manager of firm A who also serves firm B. */
+    private Long seatedInBoth() {
+        Long id = user("SENIOR_MANAGER", firmA, null, Seat.ON);
+        jdbc.update("INSERT INTO firm_membership (app_user_id, real_estate_firm_id, role, is_active)"
+                + " VALUES (:u, :f, 'SENIOR_MANAGER', true)", Map.of("u", id, "f", firmB));
+        return id;
+    }
+
+    /** The session as the signed-in user's list shows it. */
+    private TrainingSessionDto listed(Long firm, boolean mine) {
+        return sessions.list(firm, null, mine).stream()
+                .filter(s -> s.id().equals(sessionId)).findFirst().orElseThrow();
+    }
+
+    /** Whether the signed-in manager's register shows the person as having attended. */
+    private boolean attended(Long userId) {
+        return listed(null, false).attendees().stream()
+                .filter(a -> a.userId().equals(userId)).findFirst().orElseThrow().completedAt() != null;
+    }
+
+    /** Sessions attended, from the signed-in officer's management report. */
+    private long attendedInReport(Long firm, Long userId) {
+        var params = new nz.amldock.report.ReportParams(firm, null, LocalDate.now().minusDays(1).toString(),
+                LocalDate.now().plusDays(30).toString(), "Pacific/Auckland");
+        return reports.training(params).people().stream()
+                .filter(p -> p.userId().equals(userId)).findFirst().orElseThrow().sessionsAttended();
     }
 
     private void signIn(Long id, Role role, Long firm, Long branch) {

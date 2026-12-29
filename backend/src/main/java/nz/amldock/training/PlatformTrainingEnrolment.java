@@ -124,7 +124,8 @@ public class PlatformTrainingEnrolment {
      * Removes the account's AMLDOCK rows that hold nothing: enrolled automatically, never sat,
      * never attended. They are not a record of anything, and without this every account — all of
      * them enrolled — would be refused deletion for "owning training". A row with an attempt or a
-     * completion is evidence, and stays; the delete is then refused, as it is for firm training.
+     * completion (any entity's, for a session) is evidence, and stays; the delete is then refused,
+     * as it is for firm training.
      * Returns how many rows went.
      */
     @Transactional
@@ -136,7 +137,9 @@ public class PlatformTrainingEnrolment {
                 + " AND a.user_id = :user AND a.completed_at IS NULL AND a.attempt_count = 0", p);
         int sessions = jdbc.update("DELETE FROM training_session_attendee t USING training_session s"
                 + " WHERE s.id = t.training_session_id AND s.real_estate_firm_id IS NULL"
-                + " AND t.user_id = :user AND t.completed_at IS NULL", p);
+                + " AND t.user_id = :user AND t.completed_at IS NULL"
+                + " AND NOT EXISTS (SELECT 1 FROM training_session_firm_attendance f"
+                + "                  WHERE f.attendee_id = t.id)", p);
         return courses + sessions;
     }
 

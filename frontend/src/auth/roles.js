@@ -213,11 +213,11 @@ export const NOTIFICATION_ADMIN_ROLES = ['ROOT', 'AML_COMPLIANCE_OFFICER', 'AML_
 // Mirrors nz.amldock.notification.NotificationEligibility — keep the two in step. Everyone else
 // manages their own toggles on the Profile page, so this is about who has any to manage.
 //
-// ROOT is excluded: it belongs to no firm. AUDIT and FINANCE may opt in for their own branches,
-// but start with everything off (NotificationDefaults).
+// ROOT is excluded: it belongs to no firm. So is FINANCE: it may not open any deal. AUDIT may opt
+// in for its own branches, but starts with everything off (NotificationDefaults).
 export const NOTIFIABLE_ROLES = [
   'AGENT', 'AGENT_PA', 'ADMIN', 'SALES_MANAGER', 'AML_COMPLIANCE_OFFICER', 'AML_SUPPORT_OFFICER',
-  'SENIOR_MANAGER', 'AUDIT', 'FINANCE',
+  'SENIOR_MANAGER', 'AUDIT',
 ];
 export const canReceiveDealNotifications = (role) => NOTIFIABLE_ROLES.includes(role);
 /** Firm-level staff have no branch of their own, so they choose branch by branch. */
@@ -274,7 +274,8 @@ export const canManageUsers = (role) => USER_MANAGER_ROLES.includes(role);
  *
  * Mirrors `DealService.assertCanDelete`: ROOT deletes anything, level 1 within its own firm and
  * level 2 within its own branch, and the agent who filed it may discard it while it is NEW or in
- * review — not once it is on hold or signed off.
+ * review — not once it is on hold. A deal that has been signed off is ROOT's alone to delete. One
+ * reopened since then looks like any other here, so the server's refusal is what stops it.
  *
  * One half of the server's rule cannot be repeated here — a list row carries `firmBranchId`,
  * not the firm behind it, so the client cannot check "same firm". It does not need to: every
@@ -285,6 +286,7 @@ export const canManageUsers = (role) => USER_MANAGER_ROLES.includes(role);
 export const canDeleteDeal = (user, deal) => {
   if (!user || !deal) return false;
   if (user.role === 'ROOT') return true;
+  if (deal.status === 'VERIFIED' || deal.status === 'CLOSED') return false;
   if (isDealReviewer(user.role)) return true;
   // An agent discarding their own deal. NEW and REVIEW are the same as far as their rights go; on
   // hold, the deciders have parked it, and it must not disappear from under them.

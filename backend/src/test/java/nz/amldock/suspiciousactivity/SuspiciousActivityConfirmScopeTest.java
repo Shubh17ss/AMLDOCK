@@ -1,7 +1,7 @@
 package nz.amldock.suspiciousactivity;
 
 import nz.amldock.audit.AuditService;
-import nz.amldock.common.exception.ForbiddenException;
+import nz.amldock.common.exception.NotFoundException;
 import nz.amldock.document.DocumentStatus;
 import nz.amldock.document.storage.FileStorageService;
 import nz.amldock.firm.FirmBranchRepository;
@@ -9,6 +9,7 @@ import nz.amldock.suspiciousactivity.dto.SuspiciousActivityDto;
 import nz.amldock.user.Role;
 import nz.amldock.user.UserPrincipal;
 import nz.amldock.user.UserRepository;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -64,7 +66,7 @@ class SuspiciousActivityConfirmScopeTest {
         entry(OTHER_FIRM, DocumentStatus.ACTIVE, "sar/2/report.pdf");
         signedInAs(Role.AML_COMPLIANCE_OFFICER, OWN_FIRM);
 
-        assertThatThrownBy(() -> service.confirmUpload(ENTRY_ID)).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> service.confirmUpload(ENTRY_ID)).isInstanceOf(NotFoundException.class);
     }
 
     @Test
@@ -73,7 +75,7 @@ class SuspiciousActivityConfirmScopeTest {
         entry(OTHER_FIRM, null, null);
         signedInAs(Role.SENIOR_MANAGER, OWN_FIRM);
 
-        assertThatThrownBy(() -> service.confirmUpload(ENTRY_ID)).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> service.confirmUpload(ENTRY_ID)).isInstanceOf(NotFoundException.class);
         verify(storage, never()).promoteUpload(any());
     }
 
@@ -94,6 +96,38 @@ class SuspiciousActivityConfirmScopeTest {
         signedInAs(Role.ROOT, null);
 
         assertThat(service.confirmUpload(ENTRY_ID)).isNotNull();
+    }
+
+    /**
+     * Live, without a file or never there: from another firm every id gets one answer, so ids can't be
+     * walked to learn what other firms hold.
+     */
+    @Test
+    void everyIdOutOfReachGetsTheSameNotFound() {
+        signedInAs(Role.AML_COMPLIANCE_OFFICER, OWN_FIRM);
+        List<Runnable> rows = List.of(
+                () -> entry(OTHER_FIRM, DocumentStatus.ACTIVE, "sar/2/file.pdf"),
+                () -> entry(OTHER_FIRM, null, null),
+                () -> when(activities.findById(ENTRY_ID)).thenReturn(Optional.empty()));
+        for (Runnable row : rows) {
+            row.run();
+            List<ThrowingCallable> calls = List.of(() -> service.presignDownload(ENTRY_ID),
+                    () -> service.confirmUpload(ENTRY_ID), () -> service.delete(ENTRY_ID));
+            for (ThrowingCallable call : calls) {
+                assertThatThrownBy(call).isInstanceOf(NotFoundException.class)
+                        .hasMessage("Suspicious activity " + ENTRY_ID + " not found");
+            }
+        }
+        verifyNoInteractions(storage, audit);
+    }
+
+    @Test
+    void ownFirmsAttachmentStillDownloads() {
+        entry(OWN_FIRM, DocumentStatus.ACTIVE, "sar/1/report.pdf");
+        signedInAs(Role.AML_COMPLIANCE_OFFICER, OWN_FIRM);
+        when(storage.presignDownload(any(), any(), any())).thenReturn("https://s3.example/get");
+
+        assertThat(service.presignDownload(ENTRY_ID)).isNotNull();
     }
 
     /** F7: confirm reads the staged upload; with nothing staged the entry stays PENDING. */

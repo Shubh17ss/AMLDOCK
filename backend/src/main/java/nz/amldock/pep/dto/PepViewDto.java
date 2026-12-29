@@ -15,6 +15,11 @@ import java.util.List;
  *                      screened by then, but was removed from the deal since and the result went with
  *                      them. Only the audit log still has it. Without this, a missing result would
  *                      read as a check nobody did
+ * @param maxChecks     how many checks one owner may have
+ * @param limitReached  whether this owner has had them all, so no more will run
+ * @param outOfDate     whether {@code latest} asked about different details from the ones on record
+ *                      now. Normally a change queues a new run at once; at the limit it cannot, and
+ *                      an old pass must not read as covering the person as they now are
  */
 public record PepViewDto(
         boolean enabled,
@@ -22,5 +27,8 @@ public record PepViewDto(
         List<String> missingFields,
         PepCheckDto latest,
         List<PepCheckDto> history,
-        boolean resultRemoved) {
+        boolean resultRemoved,
+        int maxChecks,
+        boolean limitReached,
+        boolean outOfDate) {
 }

@@ -58,8 +58,13 @@ public class JwtService {
     /** Claim carrying the user's token version; see {@link JwtAuthenticationFilter}. */
     public static final String TOKEN_VERSION_CLAIM = "tv";
 
+    /** The seat ({@code firm_membership} row) the session is in, and that seat's token version. */
+    public static final String SEAT_CLAIM = "mid";
+    public static final String SEAT_VERSION_CLAIM = "mv";
+
+    /** {@code seatId} is null only for ROOT, who has no seat; {@code seatVersion} is then ignored. */
     public String generateAccessToken(Long userId, String email, Role role, Long firmId, Long branchId,
-                                      int tokenVersion) {
+                                      int tokenVersion, Long seatId, int seatVersion) {
         Instant now = Instant.now();
         var builder = Jwts.builder()
                 .subject(String.valueOf(userId))
@@ -69,6 +74,9 @@ public class JwtService {
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(accessTtl)))
                 .signWith(key, Jwts.SIG.HS256);
+        if (seatId != null) {
+            builder.claim(SEAT_CLAIM, seatId).claim(SEAT_VERSION_CLAIM, seatVersion);
+        }
         if (firmId != null) {
             builder.claim("firmId", firmId);
         }

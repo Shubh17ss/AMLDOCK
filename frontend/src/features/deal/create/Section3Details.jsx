@@ -107,6 +107,7 @@ export function Section3Details({ form, setNested, setField, voiceBlob, onVoiceC
           placeholder="transaction purpose"
           value={form.transactionPurpose}
           onChange={setField('transactionPurpose')}
+          inputProps={{ maxLength: 4000 }}
           multiline
           minRows={3}
           fullWidth

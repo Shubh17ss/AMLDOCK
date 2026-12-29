@@ -70,7 +70,7 @@ class AuthServiceMobileTest {
     }
 
     private void stubJwt() {
-        when(jwt.generateAccessToken(anyLong(), anyString(), any(), any(), any(), anyInt()))
+        when(jwt.generateAccessToken(anyLong(), anyString(), any(), any(), any(), anyInt(), any(), anyInt()))
                 .thenReturn("access-jwt");
         when(jwt.accessTtl()).thenReturn(Duration.ofMinutes(15));
     }
@@ -81,12 +81,13 @@ class AuthServiceMobileTest {
         when(users.findActiveByEmail("agent@firm.nz")).thenReturn(Optional.of(u));
         stubJwt();
 
-        MobileAuthResponse res = service.verifyLoginOtpMobile("agent@firm.nz", "123456");
+        MobileAuthResponse res = service.verifyLoginOtpMobile("agent@firm.nz", "123456", "chal");
 
         assertThat(res.accessToken()).isEqualTo("access-jwt");
         assertThat(res.refreshToken()).isNotBlank();
         assertThat(res.expiresIn()).isEqualTo(900);
         assertThat(res.user().role()).isEqualTo(Role.AGENT);
+        verify(otp).verifySignIn(u, "123456", OtpPurpose.LOGIN, "chal");
 
         // Only the hash is stored, never the raw token handed to the phone.
         ArgumentCaptor<RefreshToken> saved = ArgumentCaptor.forClass(RefreshToken.class);
@@ -100,9 +101,9 @@ class AuthServiceMobileTest {
     void wrongCodeIsRejectedAndAudited() {
         User u = agent();
         when(users.findActiveByEmail("agent@firm.nz")).thenReturn(Optional.of(u));
-        doThrow(new RuntimeException("bad")).when(otp).verify(u, "000000", OtpPurpose.LOGIN);
+        doThrow(new RuntimeException("bad")).when(otp).verifySignIn(u, "000000", OtpPurpose.LOGIN, "chal");
 
-        assertThatThrownBy(() -> service.verifyLoginOtpMobile("agent@firm.nz", "000000"))
+        assertThatThrownBy(() -> service.verifyLoginOtpMobile("agent@firm.nz", "000000", "chal"))
                 .isInstanceOf(ApiException.class);
         verify(refreshRepo, never()).save(any());
         verify(audit).recordFailure(eq(5L), eq("agent@firm.nz"), eq(AuditAction.USER_OTP_FAILED),
@@ -115,7 +116,7 @@ class AuthServiceMobileTest {
         u.setRole(Role.ROOT);
         when(users.findActiveByEmail("agent@firm.nz")).thenReturn(Optional.of(u));
 
-        assertThatThrownBy(() -> service.verifyLoginOtpMobile("agent@firm.nz", "123456"))
+        assertThatThrownBy(() -> service.verifyLoginOtpMobile("agent@firm.nz", "123456", "chal"))
                 .isInstanceOf(ApiException.class);
     }
 

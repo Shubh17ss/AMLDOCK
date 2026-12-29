@@ -20,10 +20,14 @@ public final class NotificationEligibility {
     /**
      * Whether this role can be a recipient.
      *
-     * <p>The one exclusion is a judgement, not a consequence of read scope — {@code
-     * assertCanRead} grants ROOT access to everything. ROOT is a firm-less platform account with no operational stake in any one deal: mailing it on
-     * every deal in the platform would be noise, not oversight. AUDIT and FINANCE are eligible for
-     * their own branches but default off — see {@link NotificationDefaults}.
+     * <p>FINANCE is out because {@code assertCanRead} refuses it every deal, and an email carries
+     * the client's name and the property.
+     *
+     * <p>ROOT's exclusion is a judgement, not a consequence of read scope — {@code assertCanRead}
+     * grants it access to everything. It is a firm-less platform account with no operational stake
+     * in any one deal: mailing it on every deal in the platform would be noise, not oversight.
+     *
+     * <p>AUDIT is eligible for its own branches but defaults off — see {@link NotificationDefaults}.
      *
      * <p>Note this cannot be inferred from the preference table's shape: {@code
      * deal_notification_preference.firm_branch_id} is NOT NULL, but so is a compliance officer's
@@ -34,9 +38,9 @@ public final class NotificationEligibility {
         return switch (role) {
             case AGENT, AGENT_PA, ADMIN, SALES_MANAGER, AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER,
                  SENIOR_MANAGER -> true;
-            // Branch specialists may opt in, but start off (NotificationDefaults).
-            case AUDIT, FINANCE -> true;
-            case ROOT -> false;
+            // May opt in, but starts off (NotificationDefaults).
+            case AUDIT -> true;
+            case ROOT, FINANCE -> false;
         };
     }
 

@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { apiClient } from './client.js';
+import { path } from './path.js';
 
 // AML Training > Staff Training. Providers and sessions are scoped to the firm and branch
 // selected in the sidebar; a session's roster may only contain branch-level staff of that
@@ -25,7 +26,7 @@ export async function createTrainingProvider({ name, email, realEstateFirmId, fi
 }
 
 export async function deleteTrainingProvider(id) {
-  await apiClient.delete(`/training-providers/${id}`);
+  await apiClient.delete(path`/training-providers/${id}`);
 }
 
 /* ---------- sessions ---------- */
@@ -70,7 +71,7 @@ export async function createTrainingSession({
 export async function updateTrainingSession(id, {
   name, description, location, url, trainingProviderId, sessionDate, totalMinutes, assigneeUserIds,
 }) {
-  const { data } = await apiClient.patch(`/training-sessions/${id}`, {
+  const { data } = await apiClient.patch(path`/training-sessions/${id}`, {
     name,
     description: description ?? '',
     location,
@@ -84,7 +85,7 @@ export async function updateTrainingSession(id, {
 }
 
 export async function deleteTrainingSession(id) {
-  await apiClient.delete(`/training-sessions/${id}`);
+  await apiClient.delete(path`/training-sessions/${id}`);
 }
 
 /**
@@ -95,7 +96,7 @@ export async function deleteTrainingSession(id) {
  */
 export async function setSessionAttendeeCompletion(sessionId, userId, completed) {
   const { data } = await apiClient.post(
-    `/training-sessions/${sessionId}/attendees/${userId}/completion`,
+    path`/training-sessions/${sessionId}/attendees/${userId}/completion`,
     null,
     { params: { completed } },
   );
@@ -137,7 +138,7 @@ export async function createTrainingCourse({
 export async function updateTrainingCourse(id, {
   name, description, dueDate, passMarkPercent, questions, assigneeUserIds,
 }) {
-  const { data } = await apiClient.patch(`/training-courses/${id}`, {
+  const { data } = await apiClient.patch(path`/training-courses/${id}`, {
     name,
     description: description ?? '',
     dueDate: dueDate || null,
@@ -149,7 +150,7 @@ export async function updateTrainingCourse(id, {
 }
 
 export async function deleteTrainingCourse(id) {
-  await apiClient.delete(`/training-courses/${id}`);
+  await apiClient.delete(path`/training-courses/${id}`);
 }
 
 /**
@@ -160,7 +161,7 @@ export async function deleteTrainingCourse(id) {
  * with an empty list; that is the "mark as done" path.
  */
 export async function submitCourseAttempt(courseId, answers = []) {
-  const { data } = await apiClient.post(`/training-courses/${courseId}/attempt`, { answers });
+  const { data } = await apiClient.post(path`/training-courses/${courseId}/attempt`, { answers });
   return data;
 }
 
@@ -173,7 +174,7 @@ export async function submitCourseAttempt(courseId, answers = []) {
  */
 export async function checkCourseAnswer(courseId, questionId, selectedOptionIds = []) {
   const { data } = await apiClient.post(
-    `/training-courses/${courseId}/questions/${questionId}/check`,
+    path`/training-courses/${courseId}/questions/${questionId}/check`,
     { selectedOptionIds },
   );
   return data;
@@ -182,24 +183,24 @@ export async function checkCourseAnswer(courseId, questionId, selectedOptionIds 
 /* ---------- course content files ---------- */
 
 export async function requestCourseFileUploadUrl(courseId, { filename, contentType, sizeBytes }) {
-  const { data } = await apiClient.post(`/training-courses/${courseId}/files/upload-url`, {
+  const { data } = await apiClient.post(path`/training-courses/${courseId}/files/upload-url`, {
     filename, contentType, sizeBytes,
   });
   return data;
 }
 
 export async function confirmCourseFileUpload(courseId, fileId) {
-  const { data } = await apiClient.post(`/training-courses/${courseId}/files/${fileId}/confirm`);
+  const { data } = await apiClient.post(path`/training-courses/${courseId}/files/${fileId}/confirm`);
   return data;
 }
 
 export async function fetchCourseFileDownloadUrl(courseId, fileId) {
-  const { data } = await apiClient.get(`/training-courses/${courseId}/files/${fileId}/download-url`);
+  const { data } = await apiClient.get(path`/training-courses/${courseId}/files/${fileId}/download-url`);
   return data;
 }
 
 export async function deleteCourseFile(courseId, fileId) {
-  await apiClient.delete(`/training-courses/${courseId}/files/${fileId}`);
+  await apiClient.delete(path`/training-courses/${courseId}/files/${fileId}`);
 }
 
 /**

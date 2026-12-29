@@ -30,7 +30,7 @@ class NotificationDefaultsTest {
      */
     @Test
     void ineligibleRolesAreOffWhateverTheEvent() {
-        for (Role role : new Role[]{Role.ROOT}) {
+        for (Role role : new Role[]{Role.ROOT, Role.FINANCE}) {
             for (DealNotificationEvent event : DealNotificationEvent.values()) {
                 assertThat(NotificationDefaults.defaultEnabled(role, event))
                         .as("%s / %s must be off", role, event)
@@ -39,15 +39,13 @@ class NotificationDefaultsTest {
         }
     }
 
-    /** Auditors and finance are told only if they ask: eligible, but every event starts off. */
+    /** Auditors are told only if they ask: eligible, but every event starts off. */
     @Test
-    void branchSpecialistsStartOff() {
-        for (Role role : new Role[]{Role.AUDIT, Role.FINANCE}) {
-            for (DealNotificationEvent event : DealNotificationEvent.values()) {
-                assertThat(NotificationDefaults.defaultEnabled(role, event))
-                        .as("%s / %s should default off", role, event)
-                        .isFalse();
-            }
+    void auditorsStartOff() {
+        for (DealNotificationEvent event : DealNotificationEvent.values()) {
+            assertThat(NotificationDefaults.defaultEnabled(Role.AUDIT, event))
+                    .as("AUDIT / %s should default off", event)
+                    .isFalse();
         }
     }
 

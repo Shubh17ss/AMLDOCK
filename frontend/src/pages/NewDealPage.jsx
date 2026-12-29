@@ -7,6 +7,8 @@ import {
 } from '@mui/material';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { deleteDeal, submitDealForReview } from '../api/deals.js';
+import { isDealId } from '../api/path.js';
+import { DealNotFound } from './DealNotFound.jsx';
 import { ID_DOCUMENT_TYPES, listDealDocuments, uploadToS3 } from '../api/documents.js';
 import { LoadingOverlay } from '../components/LoadingOverlay.jsx';
 import { PageHeader } from '../components/PageHeader.jsx';
@@ -69,16 +71,21 @@ const FIRST_EDIT_SECTION = 2;
 const ID_DOCUMENT_TYPE_VALUES = new Set(ID_DOCUMENT_TYPES.map((t) => t.value));
 
 export function NewDealPage() {
-  const navigate = useNavigate();
-  const { showToast } = useToast();
-  const queryClient = useQueryClient();
-  const { user } = useAuth();
   const { id: routeDealId } = useParams();
   const [params] = useSearchParams();
   // Either entry point resumes the same way. The route param is the real one; the query form is
   // kept because it costs nothing and is a valid way to link to a half-finished deal.
   const resumeDealId = routeDealId ?? params.get('dealId');
-  const isEditMode = Boolean(routeDealId);
+  // From the address, so checked before any request is built from it. See api/path.js.
+  if (resumeDealId && !isDealId(resumeDealId)) return <DealNotFound />;
+  return <DealForm resumeDealId={resumeDealId} isEditMode={Boolean(routeDealId)} />;
+}
+
+function DealForm({ resumeDealId, isEditMode }) {
+  const navigate = useNavigate();
+  const { showToast } = useToast();
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
 
   const draft = useDealDraft({ resumeDealId });
   const { form, setField, setNested, setGroup, dealId, deal, saveState, error, setError } = draft;

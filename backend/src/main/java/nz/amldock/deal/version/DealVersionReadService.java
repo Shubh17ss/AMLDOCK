@@ -17,6 +17,8 @@ import nz.amldock.document.storage.FileStorageService;
 import nz.amldock.document.dto.DownloadUrlResponse;
 import nz.amldock.firm.FirmBranch;
 import nz.amldock.firm.FirmBranchRepository;
+import nz.amldock.audit.AuditAction;
+import nz.amldock.audit.AuditService;
 import nz.amldock.firm.RealEstateFirm;
 import nz.amldock.firm.RealEstateFirmRepository;
 import nz.amldock.ownership.dto.EdgeDto;
@@ -70,6 +72,7 @@ public class DealVersionReadService {
     private final RealEstateFirmRepository firms;
     private final UserRepository users;
     private final FileStorageService storage;
+    private final AuditService audit;
     private final Duration downloadTtl;
 
     public DealVersionReadService(DealVersionRepository versions,
@@ -87,6 +90,7 @@ public class DealVersionReadService {
                                   RealEstateFirmRepository firms,
                                   UserRepository users,
                                   FileStorageService storage,
+                                  AuditService audit,
                                   @Value("${S3_DOWNLOAD_TTL_MINUTES:5}") long downloadTtlMinutes) {
         this.versions = versions;
         this.versionProperties = versionProperties;
@@ -103,6 +107,7 @@ public class DealVersionReadService {
         this.firms = firms;
         this.users = users;
         this.storage = storage;
+        this.audit = audit;
         this.downloadTtl = Duration.ofMinutes(downloadTtlMinutes);
     }
 
@@ -161,9 +166,10 @@ public class DealVersionReadService {
      * <p>Reached only through a version the caller may read, and answered from the version's own
      * copy of the key rather than the live row, which may be gone.
      */
-    @Transactional(readOnly = true)
+    // Not readOnly — writes a DOCUMENT_DOWNLOADED audit row.
+    @Transactional
     public DownloadUrlResponse presignDownload(Long dealId, Integer versionNo, Long documentId) {
-        mustReadDeal(dealId);
+        Deal live = mustReadDeal(dealId);
         DealVersion v = mustFind(dealId, versionNo);
         DealVersionDocument d = versionDocuments
                 .findByDealVersionIdAndSourceDocumentId(v.getId(), documentId)
@@ -171,6 +177,9 @@ public class DealVersionReadService {
                         "Document " + documentId + " is not part of version " + versionNo));
 
         String url = storage.presignDownload(d.getS3Key(), d.getOriginalFilename(), downloadTtl);
+        audit.record(AuditAction.DOCUMENT_DOWNLOADED, "Document", documentId,
+                "Download URL issued for " + d.getOriginalFilename() + " from version " + versionNo
+                        + " of deal " + live.getPublicId());
         return new DownloadUrlResponse(url, (int) downloadTtl.toSeconds());
     }
 

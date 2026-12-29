@@ -6,7 +6,6 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import nz.amldock.ownership.NodeType;
-import nz.amldock.ownership.NodeVerificationStatus;
 import nz.amldock.ownership.NomineeStatus;
 import nz.amldock.ownership.TrustHoldingComplexity;
 import nz.amldock.ownership.TrustType;
@@ -68,17 +67,9 @@ public record CreateNodeRequest(
          *  V34 the request had nowhere to put it and it was silently discarded. */
         String notes,
 
-        /**
-         * Where verification stands the moment the node is created. Null leaves the column at its
-         * default, which is what every caller but one wants.
-         *
-         * <p>The owner picker used to send it when copying an individual already cleared on another
-         * deal. It now copies them through {@code /nodes/copy}, which also carries who verified them
-         * and when; a status given here has neither. No new
-         * privilege — {@code UpdateNodeRequest} has always carried this field, and the roles allowed
-         * to create a node are exactly the roles allowed to patch it.
-         */
-        NodeVerificationStatus verificationStatus,
+        // No verification status, on purpose. Agents may create owners but not verify them, so a
+        // status taken from here would be a sign-off nobody gave. It is set by verifying the owner,
+        // or read off the source by /nodes/copy.
 
         /**
          * Copy the documents of this existing individual onto the new node.

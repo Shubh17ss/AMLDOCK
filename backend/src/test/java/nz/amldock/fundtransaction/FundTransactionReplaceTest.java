@@ -3,6 +3,7 @@ package nz.amldock.fundtransaction;
 import nz.amldock.audit.AuditAction;
 import nz.amldock.audit.AuditService;
 import nz.amldock.common.exception.ForbiddenException;
+import nz.amldock.common.exception.NotFoundException;
 import nz.amldock.document.DocumentStatus;
 import nz.amldock.document.storage.FileStorageService;
 import nz.amldock.firm.FirmBranchRepository;
@@ -26,6 +27,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -82,7 +84,7 @@ class FundTransactionReplaceTest {
                 .isInstanceOf(ForbiddenException.class)
                 .hasMessageContaining("delete rights");
         verify(storage, never()).delete(any());
-        verify(storage, never()).presignIncomingUpload(any(), any(), any());
+        verify(storage, never()).presignIncomingUpload(any(), any(), anyLong(), any());
         verifyNoInteractions(audit);
         assertThat(entry.getS3Key()).isEqualTo(OLD_KEY);
         assertThat(entry.getDocumentStatus()).isEqualTo(DocumentStatus.ACTIVE);
@@ -92,7 +94,7 @@ class FundTransactionReplaceTest {
     void aDeleterMayReplaceItAndTheReplaceIsAudited() {
         entry(DocumentStatus.ACTIVE, OLD_KEY);
         signedInAs(Role.SENIOR_MANAGER);
-        when(storage.presignIncomingUpload(anyString(), anyString(), any())).thenReturn("https://s3/put");
+        when(storage.presignIncomingUpload(anyString(), anyString(), anyLong(), any())).thenReturn("https://s3/put");
 
         service.presignUpload(ENTRY_ID, req);
 
@@ -105,7 +107,7 @@ class FundTransactionReplaceTest {
     void financeMayReplaceTheConfirmedDocumentOfItsOwnBranchsEntry() {
         entry(DocumentStatus.ACTIVE, OLD_KEY, BRANCH);
         signedInAs(Role.FINANCE, BRANCH);
-        when(storage.presignIncomingUpload(anyString(), anyString(), any())).thenReturn("https://s3/put");
+        when(storage.presignIncomingUpload(anyString(), anyString(), anyLong(), any())).thenReturn("https://s3/put");
 
         service.presignUpload(ENTRY_ID, req);
 
@@ -117,7 +119,7 @@ class FundTransactionReplaceTest {
     void financeMayRestartAnUnconfirmedUpload() {
         entry(DocumentStatus.PENDING, OLD_KEY);
         signedInAs(Role.FINANCE, BRANCH);
-        when(storage.presignIncomingUpload(anyString(), anyString(), any())).thenReturn("https://s3/put");
+        when(storage.presignIncomingUpload(anyString(), anyString(), anyLong(), any())).thenReturn("https://s3/put");
 
         service.presignUpload(ENTRY_ID, req);
 
@@ -129,7 +131,7 @@ class FundTransactionReplaceTest {
     void financeMayAttachTheFirstDocument() {
         entry(null, null);
         signedInAs(Role.FINANCE, BRANCH);
-        when(storage.presignIncomingUpload(anyString(), anyString(), any())).thenReturn("https://s3/put");
+        when(storage.presignIncomingUpload(anyString(), anyString(), anyLong(), any())).thenReturn("https://s3/put");
 
         assertThat(service.presignUpload(ENTRY_ID, req)).isNotNull();
         verify(storage, never()).delete(any());
@@ -154,7 +156,7 @@ class FundTransactionReplaceTest {
         entry(DocumentStatus.ACTIVE, OLD_KEY, OTHER_BRANCH);
         signedInAs(Role.FINANCE, BRANCH);
 
-        assertThatThrownBy(() -> service.delete(ENTRY_ID)).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> service.delete(ENTRY_ID)).isInstanceOf(NotFoundException.class);
         verify(transactions, never()).delete(any());
     }
 

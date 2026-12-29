@@ -97,7 +97,7 @@ class AuthServiceSwitchEntityTest {
             ids.forEach(id -> out.add(firms.findById(id).orElseThrow()));
             return out;
         });
-        lenient().when(jwt.generateAccessToken(anyLong(), anyString(), any(), any(), any(), anyInt()))
+        lenient().when(jwt.generateAccessToken(anyLong(), anyString(), any(), any(), any(), anyInt(), any(), anyInt()))
                 .thenReturn("access-jwt");
         lenient().when(jwt.accessTtl()).thenReturn(Duration.ofMinutes(15));
     }
@@ -112,7 +112,7 @@ class AuthServiceSwitchEntityTest {
                 sessionIn(FIRM_A, Role.AML_COMPLIANCE_OFFICER), inB.getId(), null);
 
         verify(jwt).generateAccessToken(eq(5L), eq("officer@x.nz"), eq(Role.SENIOR_MANAGER),
-                eq(FIRM_B), eq(null), anyInt());
+                eq(FIRM_B), eq(null), anyInt(), eq(inB.getId()), eq(0));
         assertThat(res.user().role()).isEqualTo(Role.SENIOR_MANAGER);
         assertThat(res.user().realEstateFirmId()).isEqualTo(FIRM_B);
         assertThat(res.user().activeMembershipId()).isEqualTo(inB.getId());
@@ -188,7 +188,7 @@ class AuthServiceSwitchEntityTest {
 
         MobileAuthResponse res = service.refreshMobile("raw");
 
-        verify(jwt).generateAccessToken(eq(5L), any(), eq(Role.AML_COMPLIANCE_OFFICER), eq(FIRM_A), any(), anyInt());
+        verify(jwt).generateAccessToken(eq(5L), any(), eq(Role.AML_COMPLIANCE_OFFICER), eq(FIRM_A), any(), anyInt(), eq(inA.getId()), eq(0));
         assertThat(res.user().realEstateFirmId()).isEqualTo(FIRM_A);
     }
 

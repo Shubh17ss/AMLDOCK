@@ -45,6 +45,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** Moving a document from one owner to one other owner on the same deal. */
 @ExtendWith(MockitoExtension.class)
@@ -64,7 +65,8 @@ class DocumentMoveTest {
     @Mock OwnershipStructureRepository structures;
     @Mock UserRepository users;
     @Mock FileStorageService storage;
-    final DealLifecycleService lifecycle = new DealLifecycleService(mock(DealUserRepository.class), mock(ScopeStatusGuard.class));
+    final DealUserRepository dealUsers = mock(DealUserRepository.class);
+    final DealLifecycleService lifecycle = new DealLifecycleService(dealUsers, mock(ScopeStatusGuard.class));
     @Mock BeneficialOwnerService beneficialOwners;
     @Mock AuditService audit;
     @Mock nz.amldock.deal.version.DealVersionDocumentRepository versionDocuments;
@@ -247,6 +249,7 @@ class DocumentMoveTest {
     @Test
     void refusesSomeoneElsesDocumentWithoutAnElevatedRole() {
         actAs(Role.AGENT, 8L);
+        when(dealUsers.existsByDealIdAndUserId(DEAL_ID, 8L)).thenReturn(true);   // may open the deal
         Document d = doc(DocumentType.OTHER, anna.getId());   // uploaded by user 7
         assertThatThrownBy(() -> service.move(d.getId(), ben.getId()))
                 .isInstanceOf(ForbiddenException.class);

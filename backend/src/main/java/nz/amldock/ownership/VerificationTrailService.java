@@ -40,7 +40,8 @@ import java.util.stream.Collectors;
  * source's, a node entered by hand starts its own. While they are on a deal, its current record
  * speaks for it, and an unverified one means no row. Once they are gone from it, the newest verified
  * version that has them does. Confined to the deal's firm — a person record never crosses reporting
- * entities.
+ * entities — and within it to the deals the viewer may open: a row names the property, the branch
+ * and who verified, which is the deal's own information.
  *
  * <p>Its own service rather than more of {@link OwnershipService}, which needs nothing it reads.
  */
@@ -121,6 +122,7 @@ public class VerificationTrailService {
                     FirmBranch b = branchById.get(d.getFirmBranchId());
                     // Same reporting entity only, whatever the key says.
                     if (b == null || !Objects.equals(b.getRealEstateFirmId(), firmId)) return null;
+                    if (!canRead(d, actor, firmId)) return null;
                     return new VerificationTrailEntryDto(
                             v.nodeId(),
                             d.getPublicId(),
@@ -132,7 +134,6 @@ public class VerificationTrailService {
                             n.getVerifiedAt(),
                             n.getVerifiedByUserId() == null ? null : nameByUser.get(n.getVerifiedByUserId()),
                             d.getId().equals(dealId),
-                            canRead(d, actor, firmId),
                             v.versionNo());
                 })
                 .filter(Objects::nonNull)

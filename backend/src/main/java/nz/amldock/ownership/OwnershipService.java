@@ -198,9 +198,8 @@ public class OwnershipService {
         n.setReference(req.reference());
         n.setNotes(req.notes());
         n.setPropertyPercentage(normalisePercentage(req.propertyPercentage()));
-        // Null leaves the entity default in place. Never a byline with it: who verified an owner is
-        // set by verifying them, or read off the source by copyOwner, not claimed by a caller.
-        if (req.verificationStatus() != null) n.setVerificationStatus(req.verificationStatus());
+        // Verification stays at the entity's unverified default: it is granted by verifyNode, or
+        // read off the source by copyOwner, never claimed by a caller.
         applyNodeFields(n, req.dateOfBirth(), req.idDocumentType(), req.idDocumentNumber(), req.idDocumentCountry(),
                 req.businessNumber(), req.companyNumber(), req.incorporationDate(), req.registeredOffice(),
                 req.trustName(), req.trustDeedDocumentId(), req.settlorName(), req.extraJson());

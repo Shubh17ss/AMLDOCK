@@ -1,11 +1,15 @@
 package nz.amldock.document.storage;
 
+import nz.amldock.common.exception.BadRequestException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
@@ -21,6 +25,7 @@ import java.time.Duration;
 import java.util.OptionalLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
@@ -35,6 +40,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class S3FileStorageServiceTest {
 
+    static final long MAX = 26214400L;
     static final String KEY = "deals/1/abc-passport.jpg";
     static final String INCOMING = "incoming/deals/1/abc-passport.jpg";
 
@@ -45,7 +51,7 @@ class S3FileStorageServiceTest {
 
     @BeforeEach
     void setUp() {
-        storage = new S3FileStorageService(client, presigner, "bucket");
+        storage = new S3FileStorageService(client, presigner, "bucket", MAX);
     }
 
     private void headReturns(String key, long size) {
@@ -65,7 +71,7 @@ class S3FileStorageServiceTest {
         ArgumentCaptor<PutObjectPresignRequest> captor = ArgumentCaptor.forClass(PutObjectPresignRequest.class);
         when(presigner.presignPutObject(captor.capture())).thenReturn(signed);
 
-        storage.presignIncomingUpload(KEY, "image/jpeg", Duration.ofMinutes(5));
+        storage.presignIncomingUpload(KEY, "image/jpeg", 1234L, Duration.ofMinutes(5));
 
         assertThat(captor.getValue().putObjectRequest().key()).isEqualTo(INCOMING);
     }
@@ -97,5 +103,37 @@ class S3FileStorageServiceTest {
         headMissing(KEY);
 
         assertThat(storage.promoteUpload(KEY)).isEmpty();
+    }
+
+    /** The real signer, offline: S3 checks every signed header, so this pins the body's length. */
+    @Test
+    void theUploadUrlIsSignedForTheExactSize() {
+        try (S3Presigner real = S3Presigner.builder().region(Region.AP_SOUTHEAST_2)
+                .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create("id", "secret")))
+                .build()) {
+            String url = new S3FileStorageService(client, real, "bucket", MAX)
+                    .presignIncomingUpload(KEY, "image/jpeg", 1234L, Duration.ofMinutes(5));
+
+            assertThat(url).contains("X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost");
+        }
+    }
+
+    @Test
+    void anObjectOverTheLimitIsDeletedAndRefused() {
+        headReturns(KEY, MAX + 1);
+
+        assertThatThrownBy(() -> storage.promoteUpload(KEY))
+                .isInstanceOf(BadRequestException.class).hasMessage("File exceeds 25 MB limit");
+
+        verify(client).deleteObject(argThat((DeleteObjectRequest r) -> INCOMING.equals(r.key())));
+        verify(client).deleteObject(argThat((DeleteObjectRequest r) -> KEY.equals(r.key())));
+    }
+
+    @Test
+    void anObjectExactlyAtTheLimitIsAccepted() {
+        headReturns(KEY, MAX);
+
+        assertThat(storage.promoteUpload(KEY)).hasValue(MAX);
+        verify(client, never()).deleteObject(argThat((DeleteObjectRequest r) -> KEY.equals(r.key())));
     }
 }

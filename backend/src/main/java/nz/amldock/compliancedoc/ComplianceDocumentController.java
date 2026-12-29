@@ -47,7 +47,9 @@ public class ComplianceDocumentController {
         return documents.list(category, firmId, branchId);
     }
 
+    /** Raw audit rows, IP addresses included, so ROOT only, like {@code /api/audit}. */
     @GetMapping("/activity")
+    @PreAuthorize("hasRole('ROOT')")
     public List<AuditLogDto> activity(@RequestParam ComplianceDocCategory category,
                                       @RequestParam(required = false) Long firmId,
                                       @RequestParam(required = false) Long branchId) {

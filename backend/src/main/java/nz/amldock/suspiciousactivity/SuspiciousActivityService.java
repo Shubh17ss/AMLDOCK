@@ -126,8 +126,7 @@ public class SuspiciousActivityService {
         if (!pdfContentType || !pdfExtension) {
             throw new BadRequestException("Only PDF files can be uploaded");
         }
-        SuspiciousActivity s = activities.findById(id)
-                .orElseThrow(() -> new NotFoundException("Suspicious activity " + id + " not found"));
+        SuspiciousActivity s = activities.findById(id).orElseThrow(() -> notFound(id));
         UserPrincipal actor = currentPrincipal();
         assertSameScope(actor, s);
         scope.assertWritable(s.getRealEstateFirmId(), s.getFirmBranchId());
@@ -152,14 +151,13 @@ public class SuspiciousActivityService {
         s.setSizeBytes(req.sizeBytes());
         s.setDocumentStatus(DocumentStatus.PENDING);
 
-        String url = storage.presignIncomingUpload(key, req.contentType(), uploadTtl);
+        String url = storage.presignIncomingUpload(key, req.contentType(), req.sizeBytes(), uploadTtl);
         return new UploadUrlResponse(s.getId(), key, url, req.contentType(), (int) uploadTtl.toSeconds());
     }
 
     @Transactional
     public SuspiciousActivityDto confirmUpload(Long id) {
-        SuspiciousActivity s = activities.findById(id)
-                .orElseThrow(() -> new NotFoundException("Suspicious activity " + id + " not found"));
+        SuspiciousActivity s = activities.findById(id).orElseThrow(() -> notFound(id));
         // Scope first: the idempotent return below must not hand another firm's entry back.
         UserPrincipal actor = currentPrincipal();
         assertSameScope(actor, s);
@@ -188,12 +186,11 @@ public class SuspiciousActivityService {
     // Not readOnly — writes a DOCUMENT_DOWNLOADED audit row.
     @Transactional
     public DownloadUrlResponse presignDownload(Long id) {
-        SuspiciousActivity s = activities.findById(id)
-                .orElseThrow(() -> new NotFoundException("Suspicious activity " + id + " not found"));
+        SuspiciousActivity s = activities.findById(id).orElseThrow(() -> notFound(id));
+        assertSameScope(currentPrincipal(), s);
         if (s.getDocumentStatus() != DocumentStatus.ACTIVE || s.getS3Key() == null) {
             throw new NotFoundException("Suspicious activity " + id + " has no attached document");
         }
-        assertSameScope(currentPrincipal(), s);
         String url = storage.presignDownload(s.getS3Key(), s.getOriginalFilename(), downloadTtl);
         audit.record(AuditAction.DOCUMENT_DOWNLOADED, ENTITY_TYPE, s.getId(),
                 "Download URL issued for " + s.getOriginalFilename());
@@ -203,8 +200,7 @@ public class SuspiciousActivityService {
     /** Deletes are gated by Role.canDeleteRecords() — and by @PreAuthorize on the controller. */
     @Transactional
     public void delete(Long id) {
-        SuspiciousActivity s = activities.findById(id)
-                .orElseThrow(() -> new NotFoundException("Suspicious activity " + id + " not found"));
+        SuspiciousActivity s = activities.findById(id).orElseThrow(() -> notFound(id));
         UserPrincipal actor = currentPrincipal();
         if (!actor.role().canDeleteRecords()) {
             throw new ForbiddenException(
@@ -258,17 +254,21 @@ public class SuspiciousActivityService {
         return branch.getId();
     }
 
-    /** A user may only touch entries in their own firm's register (ROOT: any, incl. the firm-less one). */
+    private static NotFoundException notFound(Long id) {
+        return new NotFoundException("Suspicious activity " + id + " not found");
+    }
+
+    /**
+     * A user may only touch entries in their own firm's register (ROOT: any). Anything else
+     * answers exactly as an id that doesn't exist: ids are sequential, and a different answer
+     * would show which ones other firms have. So this comes before any check on the row's state.
+     */
     private static void assertSameScope(UserPrincipal actor, SuspiciousActivity s) {
         boolean sameFirm = actor.realEstateFirmId() == null
                 ? s.getRealEstateFirmId() == null
                 : actor.realEstateFirmId().equals(s.getRealEstateFirmId());
-        if (!sameFirm && !actor.role().seesAllFirms()) {
-            throw new ForbiddenException("This entry belongs to another firm");
-        }
-        if (!actor.reachesBranch(s.getFirmBranchId())) {
-            throw new ForbiddenException("This entry belongs to another branch");
-        }
+        if (!sameFirm && !actor.role().seesAllFirms()) throw notFound(s.getId());
+        if (!actor.reachesBranch(s.getFirmBranchId())) throw notFound(s.getId());
     }
 
     private SuspiciousActivityDto toDto(SuspiciousActivity s) {

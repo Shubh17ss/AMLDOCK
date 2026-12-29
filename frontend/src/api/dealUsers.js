@@ -1,4 +1,5 @@
 import { apiClient } from './client.js';
+import { path } from './path.js';
 
 /**
  * Who can open one deal.
@@ -10,7 +11,7 @@ import { apiClient } from './client.js';
 
 /** The deal's author plus everyone added to it. Branch managers and compliance are not listed. */
 export async function listDealUsers(dealId) {
-  const { data } = await apiClient.get(`/deals/${dealId}/users`);
+  const { data } = await apiClient.get(path`/deals/${dealId}/users`);
   return data;
 }
 
@@ -21,16 +22,16 @@ export async function listDealUsers(dealId) {
  * share their own deal.
  */
 export async function listDealUserCandidates(dealId) {
-  const { data } = await apiClient.get(`/deals/${dealId}/users/candidates`);
+  const { data } = await apiClient.get(path`/deals/${dealId}/users/candidates`);
   return data;
 }
 
 /** Adds several at once and returns the whole list back, so callers need no second request. */
 export async function addDealUsers(dealId, userIds) {
-  const { data } = await apiClient.post(`/deals/${dealId}/users`, { userIds });
+  const { data } = await apiClient.post(path`/deals/${dealId}/users`, { userIds });
   return data;
 }
 
 export async function removeDealUser(dealId, userId) {
-  await apiClient.delete(`/deals/${dealId}/users/${userId}`);
+  await apiClient.delete(path`/deals/${dealId}/users/${userId}`);
 }

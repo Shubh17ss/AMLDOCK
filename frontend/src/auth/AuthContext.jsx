@@ -89,18 +89,19 @@ export function AuthProvider({ children }) {
     return me;
   }, []);
 
-  // Email + OTP (non-ROOT): step 1 requests a code, step 2 verifies and starts the session.
+  // Email + OTP (non-ROOT): step 1 requests a code and resolves to its challenge, step 2 sends both
+  // back and starts the session.
   const requestOtp = useCallback((email) => apiRequestOtp(email), []);
-  const verifyOtp = useCallback(async (email, code) => {
-    const me = await apiVerifyOtp(email, code);
+  const verifyOtp = useCallback(async (email, code, challenge) => {
+    const me = await apiVerifyOtp(email, code, challenge);
     queryClient.clear();
     return adoptSession(me);
   }, [adoptSession, queryClient]);
 
-  // ROOT password + OTP: step 1 checks password & sends a code, step 2 verifies it.
+  // ROOT password + OTP: step 1 checks password & sends a code, step 2 verifies it. Same challenge.
   const adminLogin = useCallback((email, password) => apiAdminLogin(email, password), []);
-  const adminVerify = useCallback(async (email, code) => {
-    const me = await apiAdminVerify(email, code);
+  const adminVerify = useCallback(async (email, code, challenge) => {
+    const me = await apiAdminVerify(email, code, challenge);
     queryClient.clear();
     return adoptSession(me);
   }, [adoptSession, queryClient]);

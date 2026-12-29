@@ -18,14 +18,19 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Per-IP throttle on the public sign-in endpoints (security scan F5).
+ * Per-network throttle on the public sign-in endpoints (security scan F5).
  *
  * <p>{@code /otp/request} now answers the same way for every email, so this is what stops one
  * client from mass-probing addresses, flooding inboxes or guessing codes across many accounts. The
  * answer is the same 429 whatever email was sent, so it is no oracle itself.
  *
- * <p>A fixed one-minute window per {@code getRemoteAddr()}, which {@code TrustedProxyConfig} has
- * already resolved to the real client behind a trusted proxy. In memory and per instance: a
+ * <p>A fixed one-minute window per {@link RequesterKey}: one IPv4 address, or one IPv6 /64, because
+ * an IPv6 client can use a new address for every request (audit finding 23). A /48 gets
+ * {@value #SITE_FACTOR} times as much in all, so holding many /64s does not help for long either.
+ * There is no limit across everybody: filling one would lock every firm out of signing in.
+ *
+ * <p>The address is {@code getRemoteAddr()}, which {@code TrustedProxyConfig} has already resolved
+ * to the real client behind a trusted proxy. In memory and per instance: a
  * throttle, not an exact quota. Paths are the decoded servlet path, matched exactly.
  *
  * <p>The public contact form ({@link #CONTACT_PATH}) is throttled here too, in a bucket of its own
@@ -41,6 +46,7 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
     static final String CONTACT_PATH = "/api/contact";
 
     private static final long WINDOW_MILLIS = 60_000;
+    private static final int SITE_FACTOR = 5;
 
     private final int limitPerMinute;
     private final int contactLimitPerMinute;
@@ -89,14 +95,20 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
     }
 
     boolean tryAcquire(String ip, long now) {
-        return acquire(ip == null ? "unknown" : ip, now, limitPerMinute);
+        return acquire("", ip, now, limitPerMinute);
     }
 
     boolean tryAcquireContact(String ip, long now) {
-        return acquire("contact:" + (ip == null ? "unknown" : ip), now, contactLimitPerMinute);
+        return acquire("contact:", ip, now, contactLimitPerMinute);
     }
 
-    private boolean acquire(String key, long now, int limit) {
+    private boolean acquire(String bucket, String ip, long now, int limit) {
+        if (!count(bucket + RequesterKey.of(ip), now, limit)) return false;
+        String site = RequesterKey.site(ip);
+        return site == null || count(bucket + site, now, limit * SITE_FACTOR);
+    }
+
+    private boolean count(String key, long now, int limit) {
         Window w = windows.compute(key, (k, cur) ->
                 cur == null || now - cur.startedAt() >= WINDOW_MILLIS
                         ? new Window(now, new AtomicInteger())

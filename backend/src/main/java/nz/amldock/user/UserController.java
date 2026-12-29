@@ -144,8 +144,7 @@ public class UserController {
     public UserDto update(@AuthenticationPrincipal UserPrincipal principal,
                           @PathVariable Long id, @RequestParam(required = false) Long firmId,
                           @RequestParam(required = false) Long membershipId,
-                          @RequestBody UpdateUserRequest req,
-                          HttpServletResponse response) {
+                          @RequestBody UpdateUserRequest req) {
         // Read before the update, because the service mutates the managed entities in place —
         // after the call these would report the new values and every comparison below would be false.
         UserService.Member existing = users.findVisibleById(principal, id,
@@ -157,16 +156,9 @@ public class UserController {
         Set<Long> seatsBefore = seatIds(id, existing.firmId());
         boolean wasActive = existing.active();
         String previousEmail = existing.user().getEmail();
-        int tokenVersionBefore = existing.user().getTokenVersion();
 
         UserService.Member m = users.update(principal, id, firmId, membershipId, req);
         User u = m.user();
-        // The edit ended the user's sessions (role or branch changed). If that user is the caller,
-        // which only ROOT editing themselves can reach, give this browser a fresh session rather
-        // than signing them out.
-        if (u.getTokenVersion() != tokenVersionBefore && id.equals(principal.id())) {
-            auth.reissueSession(u, principal, response);
-        }
         audit.record(AuditAction.USER_UPDATED, "User", u.getId(),
                 "Updated user " + MembershipService.label(u));
         if (m.role() != before || !Objects.equals(m.branchId(), branchBefore)) {
@@ -221,15 +213,10 @@ public class UserController {
     @PreAuthorize("hasRole('ROOT')")
     public ResponseEntity<Void> resetPassword(@AuthenticationPrincipal UserPrincipal principal,
                                               @PathVariable Long id,
-                                              @Valid @RequestBody ResetPasswordRequest req,
-                                              HttpServletResponse response) {
-        // Revokes every refresh token the target holds (see UserService.resetPassword).
-        users.resetPassword(id, req.newPassword());
+                                              @Valid @RequestBody ResetPasswordRequest req) {
+        // Ends every session the target holds, and refuses the caller's own account.
+        users.resetPassword(principal, id, req.newPassword());
         audit.record(AuditAction.USER_PASSWORD_RESET, "User", id, "Password reset by admin");
-        if (id.equals(principal.id())) {
-            // Resetting your own account: keep this browser signed in on a fresh session.
-            auth.reissueSession(users.findById(id), principal, response);
-        }
         return ResponseEntity.noContent().build();
     }
 
@@ -269,7 +256,8 @@ public class UserController {
     }
 
     /**
-     * Asks to move to a new email address. Sends a code there and changes nothing yet.
+     * Asks to move to a new email address. Sends a code there and another to the current address,
+     * and changes nothing yet.
      *
      * <p>204 whether or not the address is reachable — we have no way to know at this point, and
      * saying more would turn this into an oracle for which addresses exist elsewhere.
@@ -282,16 +270,16 @@ public class UserController {
     }
 
     /**
-     * Confirms the code from the new address and completes the move.
+     * Confirms the codes from both addresses and completes the move, which ends every session.
      *
-     * <p>The session is re-issued because the account's identity has just changed underneath the
-     * token the caller is holding — see {@code AuthService.reissueSession}.
+     * <p>This browser's session is re-issued: it ended with the rest, and the account's identity has
+     * just changed underneath the token the caller is holding — see {@code AuthService.reissueSession}.
      */
     @PostMapping("/me/email-change/verify")
     public AuthResponse verifyEmailChange(@AuthenticationPrincipal UserPrincipal principal,
                                           @Valid @RequestBody EmailChangeVerifyRequest req,
                                           HttpServletResponse response) {
-        User u = profile.verifyEmailChange(principal.id(), req.code());
+        User u = profile.verifyEmailChange(principal.id(), req.currentCode(), req.code());
         return auth.reissueSession(u, principal, response);
     }
 }

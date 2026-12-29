@@ -225,6 +225,15 @@ public class OwnershipController {
     public TreeDto setRoot(@DealRef Long dealId,
                            @RequestParam(required = false) StructureSide side,
                            @RequestBody SetRootRequest req) {
-        return ownership.setRoot(dealId, side, req.nodeId());
+        TreeDto tree = ownership.setRoot(dealId, side, req.nodeId());
+        String where = " of deal " + dealId + (side == StructureSide.PURCHASER ? " (purchaser)" : "");
+        audit.record(AuditAction.STRUCTURE_ROOT_CHANGED, "OwnershipStructure", tree.ownershipStructureId(),
+                req.nodeId() == null
+                        ? "Cleared the root of the ownership structure" + where
+                        : "Set node " + req.nodeId() + tree.nodes().stream()
+                                .filter(n -> n.id().equals(req.nodeId())).findFirst()
+                                .map(n -> " \"" + n.displayName() + "\"").orElse("")
+                                + " as the root of the ownership structure" + where);
+        return tree;
     }
 }
