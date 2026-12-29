@@ -6,6 +6,8 @@ import nz.amldock.common.exception.ApiException;
 import nz.amldock.common.exception.BadRequestException;
 import nz.amldock.common.exception.ForbiddenException;
 import nz.amldock.common.exception.NotFoundException;
+import nz.amldock.common.ratelimit.BilledCall;
+import nz.amldock.common.ratelimit.BilledUsageLimit;
 import nz.amldock.deal.Deal;
 import nz.amldock.deal.DealLifecycleService;
 import nz.amldock.deal.DealRepository;
@@ -47,6 +49,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -72,6 +75,9 @@ class PepCheckServiceTest {
     @Mock nz.amldock.deal.version.DealVersionPepCheckRepository versionPepChecks;
     @Mock nz.amldock.audit.AuditLogRepository auditLog;
 
+    @Mock PepQueryCacheRepository queryCache;
+    @Mock BilledUsageLimit billedUsage;
+
     final ObjectMapper json = new ObjectMapper();
     OwnershipNode node;
     Deal deal;
@@ -80,7 +86,8 @@ class PepCheckServiceTest {
         return new PepCheckService(checks, entityCache, client, settings(enabled), nodes, structures, owners,
                 deals, branches, lifecycle, users, json,
                 // Real, but switched off: no catalog to fetch, so dataset codes stand as they are.
-                new PepReferenceData(client, settings(false)), versions, versionNodes, versionPepChecks, auditLog);
+                new PepReferenceData(client, settings(false)), versions, versionNodes, versionPepChecks, auditLog,
+                queryCache, billedUsage);
     }
 
     @BeforeEach
@@ -99,6 +106,8 @@ class PepCheckServiceTest {
         when(branches.findById(5L)).thenReturn(Optional.of(branch));
         when(nodes.findById(NODE_ID)).thenReturn(Optional.of(node));
         when(owners.findById(900L)).thenReturn(Optional.of(person("NZ")));
+        when(billedUsage.tryUse(any(), any())).thenReturn(true);
+        when(billedUsage.perDay(any())).thenReturn(200);
         when(checks.save(any(PepCheck.class))).thenAnswer(inv -> inv.getArgument(0));
         when(checks.findAllByOwnershipNodeIdAndStatus(NODE_ID, PepCheckStatus.PENDING)).thenReturn(List.of());
         when(checks.findAllByOwnershipNodeIdAndStatusNotOrderByIdDesc(NODE_ID, PepCheckStatus.SUPERSEDED))
@@ -219,6 +228,48 @@ class PepCheckServiceTest {
         node.setDisplayName("Anna Smith");
         when(owners.findById(900L)).thenReturn(Optional.of(person(null)));
         assertThat(service(true).view(DEAL_ID, NODE_ID).outOfDate()).isTrue();
+    }
+
+    /* ---------- the limit per person per day ---------- */
+
+    @Test
+    void pastTheDailyLimitTheDetailsSaveAndNothingIsQueued() {
+        when(billedUsage.tryUse(7L, BilledCall.PEP_CHECK)).thenReturn(false);
+
+        // Returns quietly: the owner's details must still save.
+        service(true).onDetailsSaved(node, person("NZ"));
+        assertThatThrownBy(() -> service(true).runManual(DEAL_ID, NODE_ID)).isInstanceOf(ApiException.class)
+                .hasMessageContaining("You've run 200 PEP checks today")
+                .satisfies(e -> assertThat(((ApiException) e).getStatus().value()).isEqualTo(429));
+
+        verify(checks, never()).save(any());
+    }
+
+    @Test
+    void anAnswerAlreadyHereUsesNoneOfTheDay() {
+        PepQueryCache answer = new PepQueryCache();
+        ReflectionTestUtils.setField(answer, "fetchedAt", java.time.Instant.now().minusSeconds(60));
+        when(queryCache.findByQueryKey(anyString())).thenReturn(Optional.of(answer));
+
+        service(true).onDetailsSaved(node, person("NZ"));
+        service(true).runManual(DEAL_ID, NODE_ID);
+
+        verify(checks, times(2)).save(any());
+        verify(billedUsage, never()).tryUse(any(), any());
+
+        ReflectionTestUtils.setField(answer, "fetchedAt", java.time.Instant.now().minus(java.time.Duration.ofDays(2)));
+        service(true).onDetailsSaved(node, person("NZ"));
+        verify(billedUsage).tryUse(7L, BilledCall.PEP_CHECK);
+    }
+
+    @Test
+    void aCheckTheScanCausedIsNobodys() {
+        SecurityContextHolder.clearContext();
+
+        service(true).onDetailsSaved(node, person("NZ"));
+
+        verify(checks).save(any(PepCheck.class));
+        verify(billedUsage, never()).tryUse(any(), any());
     }
 
     /* ---------- manual run ---------- */
@@ -342,7 +393,7 @@ class PepCheckServiceTest {
     }
 
     @Test
-    void aRecordWhoseStatementsCannotBeFetchedIsShownButNotCached() throws Exception {
+    void aRecordWhoseStatementsCannotBeFetchedIsKeptSoItIsNotPaidForAgain() throws Exception {
         PepCheck failed = check(50L, "Anna Smith", DOB, "NZ", PepCheckStatus.FAILED);
         failed.setMatches("[{\"id\":\"Q123\"}]");
         when(checks.findAllByOwnershipNodeIdAndStatusNotOrderByIdDesc(NODE_ID, PepCheckStatus.SUPERSEDED))
@@ -351,8 +402,91 @@ class PepCheckServiceTest {
         when(client.entity("Q123")).thenReturn(json.readTree("{\"id\":\"Q123\",\"caption\":\"Anna Smith\"}"));
         when(client.statements("Q123")).thenThrow(new OpenSanctionsException("HTTP 503", true, null));
 
-        assertThat(service(true).entity(DEAL_ID, NODE_ID, "Q123").provenance()).isEmpty();
-        verify(entityCache, never()).upsert(anyString(), anyString(), anyString(), any());
+        PepCheckService service = service(true);
+        assertThat(service.entity(DEAL_ID, NODE_ID, "Q123").provenance()).isEmpty();
+
+        ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<java.time.Instant> fetchedAt = ArgumentCaptor.forClass(java.time.Instant.class);
+        verify(entityCache).upsert(eq("Q123"), eq("Q123"), payload.capture(), fetchedAt.capture());
+        PepEntityCache row = new PepEntityCache();
+        ReflectionTestUtils.setField(row, "payload", payload.getValue());
+        ReflectionTestUtils.setField(row, "fetchedAt", fetchedAt.getValue());
+        when(entityCache.findById("Q123")).thenReturn(Optional.of(row));
+
+        // Still failing: the record shows, and only the free half is asked for.
+        assertThat(service.entity(DEAL_ID, NODE_ID, "Q123").caption()).isEqualTo("Anna Smith");
+        // Working again: they are added, and the record is no younger for it.
+        org.mockito.Mockito.doReturn(json.readTree("[]")).when(client).statements("Q123");
+        service.entity(DEAL_ID, NODE_ID, "Q123");
+
+        verify(client, times(1)).entity("Q123");
+        verify(client, times(3)).statements("Q123");
+        verify(billedUsage, times(1)).tryUse(7L, BilledCall.PEP_LOOKUP);
+        verify(entityCache, times(2)).upsert(eq("Q123"), eq("Q123"), anyString(), eq(fetchedAt.getValue()));
+    }
+
+    private void ownerMatched(String recordId) {
+        PepCheck failed = check(50L, "Anna Smith", DOB, "NZ", PepCheckStatus.FAILED);
+        failed.setMatches("[{\"id\":\"" + recordId + "\"}]");
+        when(checks.findAllByOwnershipNodeIdAndStatusNotOrderByIdDesc(NODE_ID, PepCheckStatus.SUPERSEDED))
+                .thenReturn(List.of(failed));
+    }
+
+    /** Audit finding 69: requests that arrive together used to pay once each. */
+    @Test
+    void requestsForOneRecordAtTheSameMomentShareOneFetch() throws Exception {
+        ownerMatched("Q123");
+        java.util.concurrent.atomic.AtomicReference<PepEntityCache> stored = new java.util.concurrent.atomic.AtomicReference<>();
+        when(entityCache.findById("Q123")).thenAnswer(inv -> Optional.ofNullable(stored.get()));
+        org.mockito.Mockito.doAnswer(inv -> {
+            PepEntityCache row = new PepEntityCache();
+            ReflectionTestUtils.setField(row, "payload", inv.getArgument(2));
+            ReflectionTestUtils.setField(row, "fetchedAt", inv.getArgument(3));
+            stored.set(row);
+            return null;
+        }).when(entityCache).upsert(anyString(), anyString(), anyString(), any());
+        when(client.entity("Q123")).thenAnswer(inv -> {
+            Thread.sleep(300);
+            return json.readTree("{\"id\":\"Q123\",\"caption\":\"Anna Smith\"}");
+        });
+        when(client.statements("Q123")).thenReturn(json.readTree("[]"));
+        PepCheckService service = service(true);
+        var caller = SecurityContextHolder.getContext().getAuthentication();
+
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(20)) {
+            var start = new java.util.concurrent.CountDownLatch(1);
+            List<java.util.concurrent.Future<String>> answers = new java.util.ArrayList<>();
+            for (int i = 0; i < 20; i++) {
+                answers.add(pool.submit(() -> {
+                    SecurityContextHolder.getContext().setAuthentication(caller);
+                    start.await();
+                    return service.entity(DEAL_ID, NODE_ID, "Q123").caption();
+                }));
+            }
+            start.countDown();
+            for (var a : answers) assertThat(a.get()).isEqualTo("Anna Smith");
+        }
+
+        verify(client, times(1)).entity("Q123");
+        verify(billedUsage, times(1)).tryUse(7L, BilledCall.PEP_LOOKUP);
+    }
+
+    @Test
+    void aRecordPastTheDailyLimitIsNotFetchedButASavedOneStillOpens() {
+        ownerMatched("Q123");
+        when(billedUsage.tryUse(7L, BilledCall.PEP_LOOKUP)).thenReturn(false);
+        when(entityCache.findById("Q123")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service(true).entity(DEAL_ID, NODE_ID, "Q123")).isInstanceOf(ApiException.class)
+                .hasMessage("You've opened 200 PEP records today. Try again tomorrow.")
+                .satisfies(e -> assertThat(((ApiException) e).getStatus().value()).isEqualTo(429));
+        verify(client, never()).entity(anyString());
+
+        PepEntityCache row = new PepEntityCache();
+        ReflectionTestUtils.setField(row, "payload", "{\"entity\":{\"id\":\"Q123\",\"caption\":\"Anna\"},\"statements\":[]}");
+        ReflectionTestUtils.setField(row, "fetchedAt", java.time.Instant.now().minusSeconds(60));
+        when(entityCache.findById("Q123")).thenReturn(Optional.of(row));
+        assertThat(service(true).entity(DEAL_ID, NODE_ID, "Q123").caption()).isEqualTo("Anna");
     }
 
     @Test

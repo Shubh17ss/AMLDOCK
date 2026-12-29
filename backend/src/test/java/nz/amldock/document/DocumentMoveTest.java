@@ -81,7 +81,7 @@ class DocumentMoveTest {
     void setUp() {
         service = new DocumentService(documents, deals, branches, nodes, structures,
                 users, storage, lifecycle, beneficialOwners, audit, versionDocuments,
-                new VerificationReset(nodes, audit), 26214400L, 5L, 5L);
+                new VerificationReset(nodes, audit), org.mockito.Mockito.mock(nz.amldock.common.ratelimit.BilledUsageLimit.class), 26214400L, 5L, 5L);
 
         Deal deal = new Deal();
         ReflectionTestUtils.setField(deal, "id", DEAL_ID);
