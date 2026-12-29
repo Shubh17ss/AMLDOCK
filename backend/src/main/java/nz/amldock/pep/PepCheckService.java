@@ -10,6 +10,8 @@ import nz.amldock.beneficialowner.BeneficialOwnerRepository;
 import nz.amldock.common.exception.ApiException;
 import nz.amldock.common.exception.BadRequestException;
 import nz.amldock.common.exception.NotFoundException;
+import nz.amldock.common.ratelimit.BilledCall;
+import nz.amldock.common.ratelimit.BilledUsageLimit;
 import nz.amldock.deal.Deal;
 import nz.amldock.deal.DealLifecycleService;
 import nz.amldock.deal.DealRepository;
@@ -45,6 +47,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.stream.Collectors;
 
 /**
@@ -81,6 +87,10 @@ public class PepCheckService {
     private final DealVersionNodeRepository versionNodes;
     private final DealVersionPepCheckRepository versionPepChecks;
     private final AuditLogRepository auditLog;
+    private final PepQueryCacheRepository queryCache;
+    private final BilledUsageLimit billedUsage;
+    /** Records being fetched now, by the id asked for. See {@link #recordFor}. */
+    private final ConcurrentMap<String, CompletableFuture<JsonNode>> fetching = new ConcurrentHashMap<>();
 
     public PepCheckService(PepCheckRepository checks,
                            PepEntityCacheRepository entityCache,
@@ -98,7 +108,9 @@ public class PepCheckService {
                            DealVersionRepository versions,
                            DealVersionNodeRepository versionNodes,
                            DealVersionPepCheckRepository versionPepChecks,
-                           AuditLogRepository auditLog) {
+                           AuditLogRepository auditLog,
+                           PepQueryCacheRepository queryCache,
+                           BilledUsageLimit billedUsage) {
         this.checks = checks;
         this.entityCache = entityCache;
         this.client = client;
@@ -116,6 +128,8 @@ public class PepCheckService {
         this.versionNodes = versionNodes;
         this.versionPepChecks = versionPepChecks;
         this.auditLog = auditLog;
+        this.queryCache = queryCache;
+        this.billedUsage = billedUsage;
     }
 
     /* ---------- the automatic trigger ---------- */
@@ -134,8 +148,9 @@ public class PepCheckService {
      * only the phone number asks nothing new; a scan that fills in a date of birth the form left
      * blank does, even though the node's own field was the one that changed.
      *
-     * <p>An owner who has had {@code max-checks-per-owner} runs gets no more. The save itself still
-     * goes through; the PEP tab says the result on show is for earlier details.
+     * <p>An owner who has had {@code max-checks-per-owner} runs gets no more, and nor does anyone's
+     * once the person saving has used up their paid checks for the day. The save itself still goes
+     * through; the PEP tab says the result on show is for earlier details.
      */
     @Transactional
     public void onDetailsSaved(OwnershipNode node, BeneficialOwner person) {
@@ -154,7 +169,13 @@ public class PepCheckService {
                     node.getId(), settings.maxChecksPerOwner());
             return;
         }
-        enqueue(dealId, node, subject.get(), PepTrigger.AUTO, currentUserIdOrNull());
+        // No user means the OCR worker, whose checks the limit on ID scans already bounds.
+        Long userId = currentUserIdOrNull();
+        if (userId != null && !mayAsk(userId, subject.get())) {
+            log.warn("PEP check not queued for owner {}: user {} has none left today", node.getId(), userId);
+            return;
+        }
+        enqueue(dealId, node, subject.get(), PepTrigger.AUTO, userId);
     }
 
     /**
@@ -164,6 +185,14 @@ public class PepCheckService {
     private boolean limitReached(Long nodeId) {
         return checks.countByOwnershipNodeIdAndStatusNotIn(nodeId,
                 List.of(PepCheckStatus.SUPERSEDED, PepCheckStatus.PENDING)) >= settings.maxChecksPerOwner();
+    }
+
+    /** Takes one from the person's paid checks for the day, unless the answer is already here and free. */
+    private boolean mayAsk(Long userId, PepSubject subject) {
+        Instant freshAfter = Instant.now().minus(settings.cacheTtl());
+        return queryCache.findByQueryKey(subject.cacheKey(settings))
+                .filter(q -> q.getFetchedAt().isAfter(freshAfter)).isPresent()
+                || billedUsage.tryUse(userId, BilledCall.PEP_CHECK);
     }
 
     /**
@@ -252,7 +281,14 @@ public class PepCheckService {
             throw new BadRequestException("This owner has had all " + settings.maxChecksPerOwner()
                     + " PEP checks it can have");
         }
-        if (!inFlight) enqueue(deal.getId(), node, subject, PepTrigger.MANUAL, actor.id());
+        if (!inFlight) {
+            if (!mayAsk(actor.id(), subject)) {
+                throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "You've run "
+                        + billedUsage.perDay(BilledCall.PEP_CHECK)
+                        + " PEP checks today. Try again tomorrow, or ask a colleague to run this one.");
+            }
+            enqueue(deal.getId(), node, subject, PepTrigger.MANUAL, actor.id());
+        }
         return viewOf(node);
     }
 
@@ -307,49 +343,107 @@ public class PepCheckService {
                 .anyMatch(c -> PepMatches.names(c.getMatches(), entityId, json));
         if (!matched) throw new NotFoundException("Record " + entityId + " is not one of this owner's matches");
 
-        PepDossierBuilder builder = new PepDossierBuilder(reference, LocalDate.now());
+        JsonNode record = recordFor(entityId, currentPrincipal().id());
+        return new PepDossierBuilder(reference, LocalDate.now()).build(record.get("entity"),
+                record.hasNonNull("statements") ? record.get("statements") : null);
+    }
 
-        // The cache holds what came over the wire ({entity, statements}), not the dossier, so a
-        // change to how the dossier is put together, or a fresher dataset catalog, applies at once.
-        // A row from before statements were fetched has no "entity" key and is fetched again.
-        Instant freshAfter = Instant.now().minus(settings.cacheTtl());
-        Optional<PepEntityCache> cached = entityCache.findById(entityId)
-                .filter(e -> e.getFetchedAt().isAfter(freshAfter));
-        if (cached.isPresent()) {
+    /**
+     * The record as it came over the wire: {@code {entity, statements}}, with null statements when
+     * they could not be fetched. Not the dossier, so a change to how that is put together, or a
+     * fresher dataset catalog, applies at once.
+     *
+     * <p>Fetching {@code entity} is paid for, so requests for one record that arrive together share
+     * one fetch, and only the first counts against anyone's day (audit finding 69).
+     */
+    private JsonNode recordFor(String entityId, Long userId) {
+        while (true) {
+            JsonNode cached = cachedRecord(entityId);
+            if (cached != null && cached.hasNonNull("statements")) return cached;
+
+            CompletableFuture<JsonNode> mine = new CompletableFuture<>();
+            CompletableFuture<JsonNode> theirs = fetching.putIfAbsent(entityId, mine);
+            if (theirs == null) {
+                try {
+                    JsonNode record = fetchRecord(entityId, userId);
+                    mine.complete(record);
+                    return record;
+                } catch (RuntimeException | Error e) {
+                    mine.completeExceptionally(e);
+                    throw e;
+                } finally {
+                    fetching.remove(entityId, mine);
+                }
+            }
             try {
-                JsonNode payload = json.readTree(cached.get().getPayload());
-                if (payload.has("entity")) return builder.build(payload.get("entity"), payload.get("statements"));
-            } catch (Exception e) {
-                log.warn("Unreadable cached PEP entity {}; fetching again", entityId, e);
+                return theirs.join();
+            } catch (CompletionException e) {
+                // Whoever went first had none left today. That says nothing about this person.
+                if (e.getCause() instanceof ApiException a && a.getStatus() == HttpStatus.TOO_MANY_REQUESTS) continue;
+                if (e.getCause() instanceof RuntimeException r) throw r;
+                throw e;
             }
         }
+    }
 
-        JsonNode entity;
-        try {
-            entity = client.entity(entityId);
-        } catch (OpenSanctionsException e) {
-            log.warn("Could not fetch OpenSanctions entity {}: {}", entityId, e.getMessage());
-            throw new ApiException(HttpStatus.BAD_GATEWAY, "Internal error while loading this record. Try again.");
-        }
+    /** A record younger than the cache window, or null. */
+    private JsonNode cachedRecord(String entityId) {
+        Instant freshAfter = Instant.now().minus(settings.cacheTtl());
+        return entityCache.findById(entityId)
+                .filter(e -> e.getFetchedAt().isAfter(freshAfter))
+                .map(e -> {
+                    try {
+                        JsonNode payload = json.readTree(e.getPayload());
+                        // A row from before statements were fetched has no "entity" key.
+                        return payload.has("entity") ? payload : null;
+                    } catch (Exception ex) {
+                        log.warn("Unreadable cached PEP entity {}; fetching again", entityId, ex);
+                        return null;
+                    }
+                })
+                .orElse(null);
+    }
+
+    private JsonNode fetchRecord(String entityId, Long userId) {
+        // Again, now that nobody else is fetching it: they may have finished a moment ago.
+        JsonNode cached = cachedRecord(entityId);
+        if (cached != null && cached.hasNonNull("statements")) return cached;
+
+        JsonNode entity = cached == null ? fetchEntity(entityId, userId) : cached.get("entity");
         String canonical = entity.path("id").asText(entityId);
 
-        // Provenance is a bonus, not the record. Without it the dossier still answers why the
-        // person was flagged; it is just not cached, so the next look tries for it again.
-        JsonNode statements;
+        // Provenance is a bonus, not the record: without it the dossier still answers why the person
+        // was flagged. So the paid half is kept either way, and the next look asks only for the rest.
+        JsonNode statements = null;
         try {
             statements = client.statements(canonical);
         } catch (OpenSanctionsException e) {
             log.warn("Could not fetch OpenSanctions statements for {}: {}", canonical, e.getMessage());
-            return builder.build(entity, null);
+            if (cached != null) return cached;
         }
 
         ObjectNode payload = json.createObjectNode();
         payload.set("entity", entity);
         payload.set("statements", statements);
-        Instant now = Instant.now();
-        entityCache.upsert(entityId, canonical, payload.toString(), now);
-        if (!canonical.equals(entityId)) entityCache.upsert(canonical, canonical, payload.toString(), now);
-        return builder.build(entity, statements);
+        // The age is the entity's. Filling in its statements later must not make it look newer.
+        Instant fetchedAt = cached == null ? Instant.now()
+                : entityCache.findById(entityId).map(PepEntityCache::getFetchedAt).orElseGet(Instant::now);
+        entityCache.upsert(entityId, canonical, payload.toString(), fetchedAt);
+        if (!canonical.equals(entityId)) entityCache.upsert(canonical, canonical, payload.toString(), fetchedAt);
+        return payload;
+    }
+
+    private JsonNode fetchEntity(String entityId, Long userId) {
+        if (!billedUsage.tryUse(userId, BilledCall.PEP_LOOKUP)) {
+            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "You've opened "
+                    + billedUsage.perDay(BilledCall.PEP_LOOKUP) + " PEP records today. Try again tomorrow.");
+        }
+        try {
+            return client.entity(entityId);
+        } catch (OpenSanctionsException e) {
+            log.warn("Could not fetch OpenSanctions entity {}: {}", entityId, e.getMessage());
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "Internal error while loading this record. Try again.");
+        }
     }
 
     /* ---------- assembling the view ---------- */
