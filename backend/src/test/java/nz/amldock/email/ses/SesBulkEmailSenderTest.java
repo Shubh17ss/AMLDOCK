@@ -1,6 +1,6 @@
 package nz.amldock.email.ses;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import nz.amldock.email.BulkEmailSender.BulkRecipient;
 import nz.amldock.email.BulkEmailSender.BulkSendOutcome;
 import org.junit.jupiter.api.Test;

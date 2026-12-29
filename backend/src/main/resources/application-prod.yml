@@ -4,6 +4,14 @@
 spring:
   application:
     name: AMLDOCK
+  servlet:
+    multipart:
+      # Files go from the browser straight to S3; nothing here takes an upload.
+      enabled: false
+  web:
+    error:
+      include-message: always
+      include-binding-errors: always
   datasource:
     url: ${DB_URL}
     username: ${DB_USER}
@@ -39,9 +47,10 @@ server:
     # socket Tomcat already closed (shows up as random dropped requests / 502s).
     keep-alive-timeout: 75s
     connection-timeout: 20s
-  error:
-    include-message: always
-    include-binding-errors: always
+
+# The most one request body may hold. Read by RequestSizeLimitFilter; a REQUEST_MAX_BYTES env var
+# still overrides this (env outranks profile files).
+REQUEST_MAX_BYTES: 1048576
 
 # Caddy runs on the same box and proxies over loopback, so only loopback may set X-Forwarded-For /
 # X-Forwarded-Proto. Read by TrustedProxyConfig (a Java regex); deliberately not

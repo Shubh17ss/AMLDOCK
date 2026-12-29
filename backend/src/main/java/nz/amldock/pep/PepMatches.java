@@ -1,11 +1,10 @@
 package nz.amldock.pep;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
-import java.util.Iterator;
 import java.util.Map;
 
 /**
@@ -34,13 +33,13 @@ final class PepMatches {
         for (JsonNode r : answer.path("results")) {
             if (!r.path("match").asBoolean(false)) continue;
             ObjectNode m = out.addObject();
-            m.put("id", r.path("id").asText());
-            m.put("caption", r.path("caption").asText(null));
-            m.put("schema", r.path("schema").asText(null));
+            m.put("id", r.path("id").asString(""));
+            m.put("caption", r.path("caption").asString(null));
+            m.put("schema", r.path("schema").asString(null));
             m.put("score", r.path("score").asDouble());
             m.set("datasets", capped(r.path("datasets"), json));
-            m.put("firstSeen", r.path("first_seen").asText(null));
-            m.put("lastChange", r.path("last_change").asText(null));
+            m.put("firstSeen", r.path("first_seen").asString(null));
+            m.put("lastChange", r.path("last_change").asString(null));
             JsonNode props = r.path("properties");
             m.set("topics", capped(props.path("topics"), json));
             m.set("birthDate", capped(props.path("birthDate"), json));
@@ -56,8 +55,7 @@ final class PepMatches {
     private static ObjectNode explanations(JsonNode source, ObjectMapper json) {
         ObjectNode out = json.createObjectNode();
         if (!source.isObject()) return out;
-        for (Iterator<Map.Entry<String, JsonNode>> it = source.fields(); it.hasNext(); ) {
-            Map.Entry<String, JsonNode> f = it.next();
+        for (Map.Entry<String, JsonNode> f : source.properties()) {
             JsonNode e = f.getValue();
             double score = e.path("score").asDouble(0);
             String detail = textOrNull(e.path("detail"));
@@ -73,7 +71,7 @@ final class PepMatches {
 
     private static String textOrNull(JsonNode n) {
         if (n == null || n.isNull() || n.isMissingNode()) return null;
-        String s = n.isValueNode() ? n.asText() : n.toString();
+        String s = n.isValueNode() ? n.asString() : n.toString();
         return s.isBlank() ? null : s;
     }
 
@@ -83,7 +81,7 @@ final class PepMatches {
         for (int i = 0; i < list.size() && i < LIST_CAP; i++) {
             JsonNode v = list.get(i);
             // Plain values only. A nested entity has no place in a summary row.
-            if (v.isValueNode()) out.add(v.asText());
+            if (v.isValueNode()) out.add(v.asString());
         }
         return out;
     }
@@ -93,7 +91,7 @@ final class PepMatches {
         if (matchesJson == null || entityId == null) return false;
         try {
             for (JsonNode m : json.readTree(matchesJson)) {
-                if (entityId.equals(m.path("id").asText())) return true;
+                if (entityId.equals(m.path("id").asString(""))) return true;
             }
             return false;
         } catch (Exception e) {

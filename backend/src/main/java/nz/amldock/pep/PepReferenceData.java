@@ -1,6 +1,6 @@
 package nz.amldock.pep;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -69,7 +69,7 @@ public class PepReferenceData {
         try {
             Map<String, DatasetInfo> out = new HashMap<>();
             for (JsonNode d : client.catalog().path("datasets")) {
-                String name = d.path("name").asText(null);
+                String name = d.path("name").asString(null);
                 if (name == null) continue;
                 JsonNode pub = d.path("publisher");
                 out.put(name, new DatasetInfo(name,
@@ -98,7 +98,7 @@ public class PepReferenceData {
 
     private static String text(JsonNode n, String field) {
         JsonNode v = n.path(field);
-        return v.isValueNode() && !v.asText().isBlank() ? v.asText() : null;
+        return v.isValueNode() && !v.asString().isBlank() ? v.asString() : null;
     }
 
     private static String firstText(JsonNode n, String... fields) {

@@ -1,5 +1,6 @@
 package nz.amldock.auth;
 
+import nz.amldock.common.web.RequestSizeLimitFilter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -30,17 +31,20 @@ public class SecurityConfig {
     private final AuditReadOnlyFilter auditReadOnlyFilter;
     private final InactiveScopeReadOnlyFilter inactiveScopeReadOnlyFilter;
     private final LoginRateLimitFilter loginRateLimitFilter;
+    private final RequestSizeLimitFilter requestSizeLimitFilter;
 
     @Value("${CORS_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,https://amldock.com,https://dev.amldock.com}")
     private String allowedOrigins;
 
     public SecurityConfig(JwtAuthenticationFilter jwtFilter, AuditReadOnlyFilter auditReadOnlyFilter,
                           InactiveScopeReadOnlyFilter inactiveScopeReadOnlyFilter,
-                          LoginRateLimitFilter loginRateLimitFilter) {
+                          LoginRateLimitFilter loginRateLimitFilter,
+                          RequestSizeLimitFilter requestSizeLimitFilter) {
         this.jwtFilter = jwtFilter;
         this.auditReadOnlyFilter = auditReadOnlyFilter;
         this.inactiveScopeReadOnlyFilter = inactiveScopeReadOnlyFilter;
         this.loginRateLimitFilter = loginRateLimitFilter;
+        this.requestSizeLimitFilter = requestSizeLimitFilter;
     }
 
     @Bean
@@ -96,6 +100,7 @@ public class SecurityConfig {
                         .hasAnyRole("ROOT", "AML_COMPLIANCE_OFFICER", "AML_SUPPORT_OFFICER", "SENIOR_MANAGER", "AUDIT")
                         .anyRequest().authenticated()
                 )
+                .addFilterBefore(requestSizeLimitFilter, UsernamePasswordAuthenticationFilter.class)
                 // Throttle the public sign-in endpoints before anything else touches the request.
                 .addFilterBefore(loginRateLimitFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)

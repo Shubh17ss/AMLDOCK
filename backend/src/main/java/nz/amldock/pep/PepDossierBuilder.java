@@ -1,6 +1,6 @@
 package nz.amldock.pep;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import nz.amldock.pep.dto.PepDossierDto;
 import nz.amldock.pep.dto.PepDossierDto.Identity;
 import nz.amldock.pep.dto.PepDossierDto.Link;
@@ -51,7 +51,7 @@ final class PepDossierBuilder {
 
     PepDossierDto build(JsonNode entity, JsonNode statements) {
         JsonNode p = entity.path("properties");
-        String id = entity.path("id").asText();
+        String id = entity.path("id").asString("");
 
         Identity identity = new Identity(
                 values(p, "name"), cap(concat(values(p, "alias"), values(p, "weakAlias"))),
@@ -67,8 +67,8 @@ final class PepDossierBuilder {
             sources.add(new Source(d, info.title(), info.publisher(), info.summary(), safeUrl(info.url())));
         }
 
-        String caption = entity.path("caption").asText(null);
-        String schema = entity.path("schema").asText(null);
+        String caption = entity.path("caption").asString(null);
+        String schema = entity.path("schema").asString(null);
         List<Position> positions = positions(p);
         List<Sanction> sanctions = sanctions(p);
         List<Relation> relations = relations(p, id);
@@ -80,8 +80,8 @@ final class PepDossierBuilder {
                 id, caption, schema, identity, positions, sanctions, relations, sources,
                 provenance(statements),
                 links(p, id),
-                entity.path("first_seen").asText(null),
-                entity.path("last_change").asText(null),
+                entity.path("first_seen").asString(null),
+                entity.path("last_change").asString(null),
                 summary);
     }
 
@@ -94,7 +94,7 @@ final class PepDossierBuilder {
             JsonNode post = entities(op.path("post")).stream().findFirst().orElse(null);
             JsonNode pp = post == null ? null : post.path("properties");
             String title = pp == null ? null : first(pp, "name");
-            if (title == null) title = post == null ? null : post.path("caption").asText(null);
+            if (title == null) title = post == null ? null : post.path("caption").asString(null);
             String start = first(op, "startDate");
             String end = first(op, "endDate");
             String status = first(op, "status");
@@ -183,10 +183,10 @@ final class PepDossierBuilder {
                 JsonNode lp = link.path("properties");
                 for (String side : List.of("relative", "person", "associate")) {
                     for (JsonNode other : lp.path(side)) {
-                        if (!other.isObject() || selfId.equals(other.path("id").asText())) continue;
+                        if (!other.isObject() || selfId.equals(other.path("id").asString(""))) continue;
                         out.add(new Relation(
                                 first(lp, "relationship"),
-                                other.path("caption").asText(first(other.path("properties"), "name")),
+                                other.path("caption").asString(first(other.path("properties"), "name")),
                                 values(other.path("properties"), "topics")));
                     }
                 }
@@ -207,14 +207,14 @@ final class PepDossierBuilder {
         Map<String, Map<String, String>> firstSeen = new LinkedHashMap<>();
         if (statements != null) {
             for (JsonNode s : statements) {
-                String prop = s.path("prop").asText();
+                String prop = s.path("prop").asString("");
                 if (!PROVENANCE_PROPS.contains(prop)) continue;
-                String value = s.path("value").asText(null);
-                String dataset = s.path("dataset").asText(null);
+                String value = s.path("value").asString(null);
+                String dataset = s.path("dataset").asString(null);
                 if (value == null || dataset == null) continue;
                 datasetsByValue.computeIfAbsent(prop, k -> new LinkedHashMap<>())
                         .computeIfAbsent(value, k -> new LinkedHashSet<>()).add(dataset);
-                String seen = s.path("first_seen").asText(null);
+                String seen = s.path("first_seen").asString(null);
                 if (seen != null) {
                     firstSeen.computeIfAbsent(prop, k -> new LinkedHashMap<>())
                             .merge(value, seen, (a, b) -> a.compareTo(b) <= 0 ? a : b);
@@ -265,7 +265,7 @@ final class PepDossierBuilder {
         LinkedHashSet<String> out = new LinkedHashSet<>();
         if (list.isArray()) {
             for (JsonNode v : list) {
-                if (v.isValueNode() && !v.asText().isBlank()) out.add(v.asText());
+                if (v.isValueNode() && !v.asString().isBlank()) out.add(v.asString());
             }
         }
         return new ArrayList<>(out);
@@ -287,10 +287,10 @@ final class PepDossierBuilder {
     private static String firstName(JsonNode list) {
         for (JsonNode v : list) {
             if (v.isObject()) {
-                String c = v.path("caption").asText(null);
+                String c = v.path("caption").asString(null);
                 return c != null ? c : first(v.path("properties"), "name");
             }
-            if (v.isValueNode() && !v.asText().isBlank()) return v.asText();
+            if (v.isValueNode() && !v.asString().isBlank()) return v.asString();
         }
         return null;
     }

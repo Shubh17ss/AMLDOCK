@@ -1,6 +1,6 @@
 package nz.amldock.pep;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import nz.amldock.client.dto.ClientInput;
 import nz.amldock.deal.DealService;
@@ -28,7 +28,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -65,7 +65,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("dev")
 class PepCheckDbTest {
 
-    private static final ObjectMapper JSON = new ObjectMapper().findAndRegisterModules();
+    private static final ObjectMapper JSON = new ObjectMapper();
     private static final HttpServer STUB;
     private static final AtomicInteger MATCH_CALLS = new AtomicInteger();
     private static final AtomicInteger ENTITY_CALLS = new AtomicInteger();
@@ -135,8 +135,8 @@ class PepCheckDbTest {
     @Autowired PepSettings settings;
     @Autowired NamedParameterJdbcTemplate jdbc;
     @Autowired IndividualService individuals;
-    @MockBean FileStorageService storage;
-    @MockBean EmailService email;
+    @MockitoBean FileStorageService storage;
+    @MockitoBean EmailService email;
 
     final List<Long> firms = new ArrayList<>();
     final List<String> cacheKeys = new ArrayList<>();
@@ -192,13 +192,13 @@ class PepCheckDbTest {
         PepViewDto view = pep.view(deal, n.id());
         assertThat(view.latest().status()).isEqualTo(PepCheckStatus.FAILED);
         assertThat(view.latest().matchCount()).isEqualTo(1);
-        assertThat(view.latest().matches().get(0).path("id").asText()).isEqualTo("Q-PEP-1");
+        assertThat(view.latest().matches().get(0).path("id").asString()).isEqualTo("Q-PEP-1");
         assertThat(view.latest().cacheHit()).isFalse();
         assertThat(view.latest().requestedBy()).isEqualTo("Pep test");
 
         // The matcher's explanation is kept with the run, for the record, though not shown.
         var nameMatch = view.latest().matches().get(0).path("explanations").path("name_match");
-        assertThat(nameMatch.path("candidate").asText()).isEqualTo("EXPOSED, Pepper");
+        assertThat(nameMatch.path("candidate").asString()).isEqualTo("EXPOSED, Pepper");
 
         // The full record: the office held, titled by its source, then served from the cache.
         jdbc.update("DELETE FROM pep_entity_cache WHERE entity_id = 'Q-PEP-1'", Map.of());
@@ -328,7 +328,7 @@ class PepCheckDbTest {
         assertThat(v1.latest().status()).isEqualTo(PepCheckStatus.OVERRIDDEN);
         assertThat(v1.latest().overrideBy()).isEqualTo("Pep test");
         assertThat(v1.latest().overrideNote()).isEqualTo("Different person, DOB differs");
-        assertThat(v1.latest().matches().get(0).path("id").asText()).isEqualTo("Q-PEP-1");
+        assertThat(v1.latest().matches().get(0).path("id").asString()).isEqualTo("Q-PEP-1");
 
         // A later screen is the next version's, not this one's.
         run(owner, "PASSED");
@@ -341,7 +341,7 @@ class PepCheckDbTest {
         // record is today's, so it is not to be had once the owner is off the deal.
         ownership.deleteNode(deal, owner, true);
         assertThat(pep.viewInVersion(deal, 1, owner).latest()).isEqualTo(v1.latest());
-        assertThat(pep.viewInVersion(deal, 1, owner).latest().matches().get(0).path("caption").asText())
+        assertThat(pep.viewInVersion(deal, 1, owner).latest().matches().get(0).path("caption").asString())
                 .isEqualTo("Pepper Exposed");
         assertNotFound(() -> pep.entity(deal, owner, "Q-PEP-1"));
     }

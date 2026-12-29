@@ -12,7 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -45,7 +45,7 @@ class SeatSessionsDbTest {
     @Autowired JwtAuthenticationFilter filter;
     @Autowired NamedParameterJdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
-    @MockBean EmailService email;
+    @MockitoBean EmailService email;
 
     Long firmA, firmB, shared, officerA;
     UserPrincipal actorA;

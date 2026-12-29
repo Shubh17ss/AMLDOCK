@@ -1,7 +1,7 @@
 package nz.amldock.pep;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -62,15 +62,15 @@ class OpenSanctionsClientTest {
 
         JsonNode answer = client().match(new PepSubject("Anna Smith", DOB, "NZ"));
 
-        assertThat(answer.path("results").get(0).path("id").asText()).isEqualTo("Q1");
+        assertThat(answer.path("results").get(0).path("id").asString()).isEqualTo("Q1");
         assertThat(lastPath.get()).isEqualTo("/match/default");
         assertThat(lastQuery.get()).contains("algorithm=logic-v2").contains("threshold=0.7").contains("limit=5");
         assertThat(lastAuth.get()).isEqualTo("ApiKey test-key");
         JsonNode q = json.readTree(lastBody.get()).path("queries").path("q");
-        assertThat(q.path("schema").asText()).isEqualTo("Person");
-        assertThat(q.path("properties").path("name").get(0).asText()).isEqualTo("Anna Smith");
-        assertThat(q.path("properties").path("birthDate").get(0).asText()).isEqualTo("1980-07-26");
-        assertThat(q.path("properties").path("country").get(0).asText()).isEqualTo("nz");
+        assertThat(q.path("schema").asString()).isEqualTo("Person");
+        assertThat(q.path("properties").path("name").get(0).asString()).isEqualTo("Anna Smith");
+        assertThat(q.path("properties").path("birthDate").get(0).asString()).isEqualTo("1980-07-26");
+        assertThat(q.path("properties").path("country").get(0).asString()).isEqualTo("nz");
     }
 
     @Test
@@ -94,7 +94,7 @@ class OpenSanctionsClientTest {
     void entityAsksForTheNestedRecord() {
         reply = "{\"id\":\"Q1\",\"caption\":\"Anna Smith\"}";
 
-        assertThat(client().entity("Q1").path("caption").asText()).isEqualTo("Anna Smith");
+        assertThat(client().entity("Q1").path("caption").asString()).isEqualTo("Anna Smith");
         assertThat(lastPath.get()).isEqualTo("/entities/Q1");
         assertThat(lastQuery.get()).contains("nested=true");
     }

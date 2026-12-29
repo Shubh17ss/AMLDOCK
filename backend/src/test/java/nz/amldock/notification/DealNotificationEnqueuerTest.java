@@ -1,6 +1,6 @@
 package nz.amldock.notification;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import nz.amldock.client.ClientRepository;
 import nz.amldock.deal.Deal;
 import nz.amldock.deal.DealStatus;

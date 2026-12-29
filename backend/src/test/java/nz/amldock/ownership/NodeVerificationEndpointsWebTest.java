@@ -4,12 +4,12 @@ import nz.amldock.ownership.dto.NodeDto;
 import nz.amldock.ownership.dto.UpdateNodeRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import nz.amldock.deal.DealRefResolver;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
@@ -48,7 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class NodeVerificationEndpointsWebTest {
 
     // Deals are named by public id on the wire; this one stands for deal 1.
-    @SpyBean DealRefResolver dealRefs;
+    @MockitoSpyBean DealRefResolver dealRefs;
 
     @BeforeEach
     void namesDealOne() {
@@ -56,7 +56,7 @@ class NodeVerificationEndpointsWebTest {
     }
 
     @Autowired MockMvc mvc;
-    @MockBean OwnershipService ownership;
+    @MockitoBean OwnershipService ownership;
 
     private static final Instant VERIFIED_AT = Instant.parse("2026-09-27T09:15:00Z");
     private static final String ROUTE = "/api/deals/abcdefghjkmn/ownership/nodes/42/verification";
