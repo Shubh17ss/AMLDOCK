@@ -77,6 +77,16 @@ export function NodePepTab({ dealId, node, canAct = false, versionNo = null }) {
         </Alert>
       )}
 
+      {/* A change is normally checked at once. When it wasn't, because whoever made it had no checks
+          left that day, an old pass must not read as covering the person as they are now. */}
+      {!past && !pepInFlight(view) && view.outOfDate && !view.limitReached && missing.length === 0 && (
+        <Alert severity="warning" variant="outlined">
+          This person&apos;s details changed after their last PEP check and haven&apos;t been checked
+          since. The result below does not cover them as they are now.
+          {canAct && view.enabled && ' Run a new check from the button below.'}
+        </Alert>
+      )}
+
       {/* At the limit a change of details cannot be screened, so an old pass has to say so. */}
       {!past && !pepInFlight(view) && view.limitReached && (
         <Alert severity="warning" variant="outlined">

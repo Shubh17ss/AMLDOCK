@@ -6,6 +6,8 @@ import nz.amldock.beneficialowner.BeneficialOwnerService;
 import nz.amldock.common.exception.BadRequestException;
 import nz.amldock.common.exception.ForbiddenException;
 import nz.amldock.common.exception.NotFoundException;
+import nz.amldock.common.ratelimit.BilledCall;
+import nz.amldock.common.ratelimit.BilledUsageLimit;
 import nz.amldock.deal.Deal;
 import nz.amldock.deal.DealLifecycleService;
 import nz.amldock.deal.DealRepository;
@@ -53,6 +55,7 @@ public class DocumentService {
     /** Asked before an S3 object is removed: is a verified version still pointing at it? */
     private final DealVersionDocumentRepository versionDocuments;
     private final VerificationReset verificationReset;
+    private final BilledUsageLimit billedUsage;
     private final long maxBytes;
     private final Duration uploadTtl;
     private final Duration downloadTtl;
@@ -69,6 +72,7 @@ public class DocumentService {
                            AuditService audit,
                            DealVersionDocumentRepository versionDocuments,
                            VerificationReset verificationReset,
+                           BilledUsageLimit billedUsage,
                            @Value("${S3_MAX_BYTES:26214400}") long maxBytes,
                            @Value("${S3_UPLOAD_TTL_MINUTES:5}") long uploadTtlMinutes,
                            @Value("${S3_DOWNLOAD_TTL_MINUTES:5}") long downloadTtlMinutes) {
@@ -84,6 +88,7 @@ public class DocumentService {
         this.audit = audit;
         this.versionDocuments = versionDocuments;
         this.verificationReset = verificationReset;
+        this.billedUsage = billedUsage;
         this.maxBytes = maxBytes;
         this.uploadTtl = Duration.ofMinutes(uploadTtlMinutes);
         this.downloadTtl = Duration.ofMinutes(downloadTtlMinutes);
@@ -199,9 +204,14 @@ public class DocumentService {
         boolean filedAgainstNode = doc.getOwnershipNodeId() != null;
 
         if (doc.getDocumentType().isOcrEligible() && !filedAgainstNode) {
-            doc.setOcrStatus(OcrStatus.PENDING);
-            // Due now. Never NULL while claimable: the claim's index orders by this (V60).
-            doc.setOcrNextAttemptAt(Instant.now());
+            // Past the day's limit the scan is still evidence, and still a person; it is only not read.
+            if (billedUsage.tryUse(actor.id(), BilledCall.ID_SCAN)) {
+                doc.setOcrStatus(OcrStatus.PENDING);
+                // Due now. Never NULL while claimable: the claim's index orders by this (V60).
+                doc.setOcrNextAttemptAt(Instant.now());
+            } else {
+                doc.setOcrStatus(OcrStatus.SKIPPED);
+            }
 
             // The individual exists from here, not from a successful extraction. A broker who
             // scans an ID sees a person appear straight away, and still does when Textract

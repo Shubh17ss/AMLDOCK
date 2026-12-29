@@ -84,13 +84,15 @@ class DocumentServiceNodeScopeTest {
     @Mock AuditService audit;
     @Mock nz.amldock.deal.version.DealVersionDocumentRepository versionDocuments;
 
+    @Mock nz.amldock.common.ratelimit.BilledUsageLimit billedUsage;
+
     DocumentService service;
 
     @BeforeEach
     void setUp() {
         service = new DocumentService(documents, deals, branches, ownershipNodes, ownershipStructures,
                 users, storage, lifecycle, beneficialOwners, audit, versionDocuments,
-                new nz.amldock.ownership.VerificationReset(ownershipNodes, audit), 26214400L, 5L, 5L);
+                new nz.amldock.ownership.VerificationReset(ownershipNodes, audit), billedUsage, 26214400L, 5L, 5L);
 
         Deal deal = new Deal();
         ReflectionTestUtils.setField(deal, "id", DEAL_ID);
@@ -181,6 +183,44 @@ class DocumentServiceNodeScopeTest {
         // No person to write into, so a Textract call would be spend with nowhere to land.
         assertThat(doc.getOcrStatus()).isEqualTo(OcrStatus.NOT_APPLICABLE);
         assertThat(doc.getStatus()).isEqualTo(DocumentStatus.ACTIVE);
+        org.mockito.Mockito.verifyNoInteractions(billedUsage);
+    }
+
+    @Test
+    void aDocumentThatIsNoIdUsesNoScan() {
+        Document doc = doc(9L, "agreement.pdf", Instant.now());
+        doc.setDocumentType(DocumentType.OTHER);
+        doc.setStatus(DocumentStatus.PENDING);
+        doc.setUploadedByUserId(USER_ID);
+        when(documents.findById(9L)).thenReturn(Optional.of(doc));
+        when(storage.promoteUpload(any())).thenReturn(java.util.OptionalLong.of(doc.getSizeBytes()));
+
+        service.confirmUpload(9L);
+
+        assertThat(doc.getOcrStatus()).isEqualTo(OcrStatus.NOT_APPLICABLE);
+        org.mockito.Mockito.verifyNoInteractions(billedUsage);
+    }
+
+    /** Audit finding 65: past the day's scans the ID is kept and its person added, but not read. */
+    @Test
+    void anIdPastTheDailyLimitIsFiledButNotQueued() {
+        Document doc = doc(9L, "licence-front.jpg", Instant.now());
+        doc.setDocumentType(DocumentType.NZ_DRIVER_LICENCE);
+        doc.setStatus(DocumentStatus.PENDING);
+        doc.setUploadedByUserId(USER_ID);
+        when(documents.findById(9L)).thenReturn(Optional.of(doc));
+        when(storage.promoteUpload(any())).thenReturn(java.util.OptionalLong.of(doc.getSizeBytes()));
+        nz.amldock.beneficialowner.BeneficialOwner person = new nz.amldock.beneficialowner.BeneficialOwner();
+        ReflectionTestUtils.setField(person, "id", PERSON_ID);
+        when(beneficialOwners.createProvisional(doc)).thenReturn(person);
+        when(billedUsage.tryUse(USER_ID, nz.amldock.common.ratelimit.BilledCall.ID_SCAN)).thenReturn(false);
+
+        service.confirmUpload(9L);
+
+        assertThat(doc.getStatus()).isEqualTo(DocumentStatus.ACTIVE);
+        assertThat(doc.getBeneficialOwnerId()).isEqualTo(PERSON_ID);
+        assertThat(doc.getOcrStatus()).isEqualTo(OcrStatus.SKIPPED);
+        assertThat(doc.getOcrNextAttemptAt()).isNull();
     }
 
     /** F7: confirm reads the staged upload; with nothing staged the document stays PENDING. */
@@ -211,9 +251,13 @@ class DocumentServiceNodeScopeTest {
         nz.amldock.beneficialowner.BeneficialOwner person = new nz.amldock.beneficialowner.BeneficialOwner();
         ReflectionTestUtils.setField(person, "id", PERSON_ID);
         when(beneficialOwners.createProvisional(doc)).thenReturn(person);
+        when(billedUsage.tryUse(USER_ID, nz.amldock.common.ratelimit.BilledCall.ID_SCAN)).thenReturn(true);
 
         service.confirmUpload(9L);
+        service.confirmUpload(9L);
 
+        // Confirming again is harmless, and is not a second scan.
+        verify(billedUsage, org.mockito.Mockito.times(1)).tryUse(any(), any());
         assertThat(doc.getBeneficialOwnerId()).isEqualTo(PERSON_ID);
         assertThat(doc.getOcrStatus()).isEqualTo(OcrStatus.PENDING);
         // Due straight away, and never NULL while claimable: the claim's index orders by it (V60).

@@ -94,6 +94,8 @@ amldock:
     max-bytes: 26214400
   ocr:
     enabled: ${OCR_ENABLED:true}
+    # ID scans one person may have read in a day (New Zealand time). Textract is billed per page.
+    scans-per-day: ${OCR_SCANS_PER_DAY:200}
     poll-ms: 5000
     batch-size: 4
     lease-minutes: 10
@@ -112,6 +114,9 @@ amldock:
     cache-retention: ${PEP_CACHE_RETENTION:P7D}
     # Checks one owner on one deal may have over its life, automatic and manual together.
     max-checks-per-owner: ${PEP_MAX_CHECKS_PER_OWNER:15}
+    # Paid checks, and separately paid record lookups, one person may cause in a day.
+    checks-per-day: ${PEP_CHECKS_PER_DAY:200}
+    lookups-per-day: ${PEP_LOOKUPS_PER_DAY:200}
     poll-ms: 2000
     batch-size: 8
     threads: ${PEP_THREADS:2}

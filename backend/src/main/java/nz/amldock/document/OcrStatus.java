@@ -9,5 +9,7 @@ public enum OcrStatus {
     IN_PROGRESS,
     DONE,
     /** Gave up — either a permanent error, or the retry ladder ran out. Reason in ocr_error. */
-    FAILED
+    FAILED,
+    /** Never queued: the uploader had used up the day's scans. The details are typed in by hand. */
+    SKIPPED
 }

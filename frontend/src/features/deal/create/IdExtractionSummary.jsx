@@ -48,6 +48,15 @@ export function IdExtractionSummary({ document: doc }) {
     );
   }
 
+  if (status === 'SKIPPED') {
+    return (
+      <Typography variant="caption" sx={{ color: tokens.muted }}>
+        Not read automatically, because the daily limit for ID scans had been reached. The details
+        can still be entered by hand.
+      </Typography>
+    );
+  }
+
   const parsed = parseFields(doc.ocrFields);
 
   return (
