@@ -261,17 +261,15 @@ export function sectionGaps(section, form) {
     const p = form.property;
     const purchase = form.clientRole === 'PURCHASER';
     if (!p.propertyType) gaps.push('Property type');
-    // A purchase asks why they are buying and where the money is from; a sale asks why they are
-    // selling and how long they have held it. Neither is asked of the other.
+    // A purchase asks why they are buying; a sale asks why they are selling and how long they have
+    // held it. Neither is asked of the other. A purchase's source of funds is asked but optional.
     if (purchase) {
       if (!form.reasonForPurchase) gaps.push('Reason for purchase');
     } else if (!p.reasonForSelling) {
       gaps.push('Reason for selling');
     }
     if (form.trustInvolved == null) gaps.push('Whether a trust is involved in beneficial ownership');
-    if (purchase) {
-      if (!form.sourceOfFunds) gaps.push('Source of funds');
-    } else {
+    if (!purchase) {
       // One box is enough: four years is answered by leaving months blank, and demanding a zero
       // there would hold up a save over a complete answer.
       // "To be confirmed" is an answer too.

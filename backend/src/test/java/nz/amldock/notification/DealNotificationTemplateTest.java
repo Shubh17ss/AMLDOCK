@@ -66,7 +66,7 @@ class DealNotificationTemplateTest {
                 // Derived from dealUrl rather than stored on the payload.
                 .filter(n -> !n.equals("logoUrl"))
                 // Worded from toStatus.
-                .filter(n -> !n.equals("toStatusLabel") && !n.equals("statusSentence"))
+                .filter(n -> !Set.of("toStatusLabel", "statusMessage", "statusSentence").contains(n))
                 .collect(Collectors.toSet());
         assertThat(escapedNames).containsExactlyInAnyOrderElementsOf(components);
     }
@@ -179,7 +179,6 @@ class DealNotificationTemplateTest {
     @CsvSource({
             "REVIEW,   In Review, has been submitted for review",
             "ON_HOLD,  On Hold,   has been placed on hold",
-            "VERIFIED, Verified,  has been verified",
             "NEW,      New,       has been returned to New for changes",
     })
     void eachStatusEmailReadsAsAgreed(String status, String label, String sentence) {
@@ -190,17 +189,40 @@ class DealNotificationTemplateTest {
                         + sentence + ".");
     }
 
+    @Test
+    void theVerifiedEmailReadsAsAgreed() {
+        assertEmail(DealNotificationEvent.DEAL_STATUS_CHANGED, "REVIEW", "VERIFIED",
+                "Transaction Status Update (Verified) Harbour & Co (Branch: Ponsonby) - '1 High St, Ponsonby'",
+                "This notification is to advise that AML Client Due Diligence for transaction"
+                        + " '1 High St, Ponsonby' has now been completed & the agent may now proceed"
+                        + " with the listing.");
+    }
+
+    /** Undoing a closure lands on Verified too, but nothing has just been completed. */
+    @Test
+    void theClosedBackToVerifiedEmailReadsAsAgreed() {
+        assertEmail(DealNotificationEvent.DEAL_STATUS_CHANGED, "CLOSED", "VERIFIED",
+                "Transaction Status Update (Verified) Harbour & Co (Branch: Ponsonby) - '1 High St, Ponsonby'",
+                "This notification is to advise that transaction '1 High St, Ponsonby' has been moved"
+                        + " back from closed state to verified state.");
+    }
+
     private void assertEmail(DealNotificationEvent event, String toStatus,
+                             String subject, String sentence) {
+        assertEmail(event, null, toStatus, subject, sentence);
+    }
+
+    private void assertEmail(DealNotificationEvent event, String fromStatus, String toStatus,
                              String subject, String sentence) {
         Map<String, String> data = new DealNotificationPayload(
                 1L, "DEAL-2026-0001", "Ponsonby", "Harbour & Co", "1 High St, Ponsonby", "Client",
-                null, toStatus, "Ada Officer", "Recipient", "http://x/deals/1").toTemplateData();
+                fromStatus, toStatus, "Ada Officer", "Recipient", "http://x/deals/1").toTemplateData();
         EmailTemplateStore.EmailTemplate t = templates.get(event.templateName());
 
         assertThat(EmailTemplateStore.render(t.subject(), data)).isEqualTo(subject);
         assertThat(EmailTemplateStore.render(t.text(), data)).startsWith(sentence + "\n");
         assertThat(EmailTemplateStore.render(t.html(), data))
-                .contains(">" + sentence + "</p>")
+                .contains(">" + sentence.replace("&", "&amp;") + "</p>")
                 .contains("href=\"http://x/deals/1\"");
     }
 

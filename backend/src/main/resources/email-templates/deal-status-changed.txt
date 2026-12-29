@@ -1,4 +1,4 @@
-This notification is to advise that the transaction '{{propertyAddress_plain}}' {{statusSentence_plain}}.
+This notification is to advise that {{statusMessage_plain}}.
 
 Open the transaction: {{dealUrl}}
 

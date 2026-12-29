@@ -108,7 +108,7 @@ class VerificationReadinessServiceTest {
                 "Minimum appraised value", "Maximum appraised value");
     }
 
-    /* ---------- a purchase asks its own pair ---------- */
+    /* ---------- a purchase asks its own questions ---------- */
 
     @Test
     void aPurchaseAsksForItsOwnAnswersNotTheVendors() {
@@ -117,8 +117,7 @@ class VerificationReadinessServiceTest {
         property.setReasonForSelling(null);
         deal.setOwnershipTenureYears(null);
 
-        assertThat(service.assess(deal).missing()).containsExactly(
-                "Reason for purchase", "Source of funds");
+        assertThat(service.assess(deal).missing()).containsExactly("Reason for purchase");
     }
 
     @Test
@@ -127,7 +126,8 @@ class VerificationReadinessServiceTest {
         property.setReasonForSelling(null);
         deal.setOwnershipTenureYears(null);
         deal.setReasonForPurchase(nz.amldock.deal.ReasonForPurchase.OWNER_OCCUPIER);
-        deal.setSourceOfFunds(nz.amldock.deal.SourceOfFunds.MORTGAGE);
+        // Optional: a purchase is ready without it.
+        deal.setSourceOfFunds(null);
 
         Readiness r = service.assess(deal);
         assertThat(r.ready()).isTrue();

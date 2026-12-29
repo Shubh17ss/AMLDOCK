@@ -42,7 +42,6 @@ import java.util.stream.Collectors;
  * THE DEAL
  *   ownership tenure     0-18 months +6, 19-35 +2, 36 and over nothing, to be confirmed +3
  *                        (a sale only: the vendor's hold)
- *   source of funds      the scale on SourceOfFunds          (a purchase only, in place of tenure)
  *   reason for purchase  the scale on ReasonForPurchase      (a purchase only; placeholder points)
  *   met face to face and sighted original IDs?   No +2
  *   foreign exposure     the country scale (CountryRisk)
@@ -298,12 +297,11 @@ public class DealRiskService {
     private static final String TENURE = "Ownership tenure";
     private static final String FACE_TO_FACE = "Met face to face, original IDs verified";
     private static final String FOREIGN_EXPOSURE = "Foreign exposure";
-    private static final String SOURCE_OF_FUNDS = "Source of funds";
     private static final String REASON_FOR_PURCHASE = "Reason for purchase";
 
     private static void scoreDeal(Deal deal, List<RiskFactor> factors, List<RiskGap> gaps) {
-        // What the client's own hold of the money or the property says: the vendor's tenure on a
-        // sale, the purchaser's funds and purpose on a purchase. The rest is asked of both.
+        // What the client's own side of the deal says: the vendor's tenure on a sale, the
+        // purchaser's purpose on a purchase. The rest is asked of both.
         if (deal.getTransactionType() == TransactionType.PURCHASE) {
             scorePurchase(deal, factors, gaps);
         } else {
@@ -331,18 +329,13 @@ public class DealRiskService {
     }
 
     /**
-     * A purchase's two answers. Each is a factor only when it scores - a mortgage-funded owner
-     * occupier adds nothing, the same way a long tenure adds nothing on a sale - and a gap until
-     * it is answered.
+     * A purchase's reason. A factor only when it scores - an owner occupier adds nothing, the
+     * same way a long tenure adds nothing on a sale - and a gap until it is answered.
+     *
+     * <p>The source of funds is deliberately not read here: it is optional, recorded for the file,
+     * and bears on neither the score nor whether the risk can be approved.
      */
     private static void scorePurchase(Deal deal, List<RiskFactor> factors, List<RiskGap> gaps) {
-        SourceOfFunds funds = deal.getSourceOfFunds();
-        if (funds == null) {
-            gaps.add(RiskGap.deal("SOURCE_OF_FUNDS", SOURCE_OF_FUNDS));
-        } else if (funds.points() > 0) {
-            factors.add(RiskFactor.deal("SOURCE_OF_FUNDS", SOURCE_OF_FUNDS, funds.label(), funds.points()));
-        }
-
         ReasonForPurchase reason = deal.getReasonForPurchase();
         if (reason == null) {
             gaps.add(RiskGap.deal("REASON_FOR_PURCHASE", REASON_FOR_PURCHASE));

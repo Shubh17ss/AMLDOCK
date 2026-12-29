@@ -64,6 +64,8 @@ public record DealNotificationPayload(
         // Worded from toStatus here rather than stored, so rows already queued get them too.
         DealStatus to = toStatus == null ? null : DealStatus.valueOf(toStatus);
         put(data, "toStatusLabel", to == null ? null : label(to));
+        put(data, "statusMessage", to == null ? null : message(fromStatus, to, propertyAddress));
+        // Not in the templates any more; still supplied for SES's older copy, like logoUrl below.
         put(data, "statusSentence", to == null ? null : sentence(to));
         put(data, "actorName", actorName);
         put(data, "recipientName", recipientName);
@@ -84,6 +86,24 @@ public record DealNotificationPayload(
             case VERIFIED -> "Verified";
             case CLOSED -> "Closed";
         };
+    }
+
+    /**
+     * The body's one line, completing "This notification is to advise that …". Verified has its own
+     * wording, because it tells the agent what they may do next; the rest only report the move.
+     * Undoing a closure also lands on Verified, but completes nothing, so it says what it is.
+     */
+    private static String message(String fromStatus, DealStatus status, String propertyAddress) {
+        String address = propertyAddress == null ? "" : propertyAddress;
+        if (status == DealStatus.VERIFIED && DealStatus.CLOSED.name().equals(fromStatus)) {
+            return "transaction '" + address
+                    + "' has been moved back from closed state to verified state";
+        }
+        if (status == DealStatus.VERIFIED) {
+            return "AML Client Due Diligence for transaction '" + address + "' has now been completed"
+                    + " & the agent may now proceed with the listing";
+        }
+        return "the transaction '" + address + "' " + sentence(status);
     }
 
     /** What happened to the transaction, completing "the transaction '…' …". */
