@@ -18,6 +18,9 @@ public interface PepCheckRepository extends JpaRepository<PepCheck, Long> {
 
     List<PepCheck> findAllByOwnershipNodeIdAndStatus(Long nodeId, PepCheckStatus status);
 
+    /** How many runs an owner has had, leaving out the given statuses. */
+    long countByOwnershipNodeIdAndStatusNotIn(Long nodeId, java.util.Collection<PepCheckStatus> excluded);
+
     /**
      * Each owner's latest run that answered something (PASSED, FAILED or OVERRIDDEN), for a page of
      * the PEPs register. Owners with no such run are absent from the result.

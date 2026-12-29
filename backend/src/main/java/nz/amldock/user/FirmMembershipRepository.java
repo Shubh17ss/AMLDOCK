@@ -1,6 +1,8 @@
 package nz.amldock.user;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
@@ -8,6 +10,10 @@ import java.util.Objects;
 import java.util.Optional;
 
 public interface FirmMembershipRepository extends JpaRepository<FirmMembership, Long> {
+
+    /** What JwtAuthenticationFilter checks a token's seat against: two columns by primary key. */
+    @Query("SELECT new nz.amldock.user.TokenState(m.tokenVersion, m.active) FROM FirmMembership m WHERE m.id = :id")
+    Optional<TokenState> findTokenState(@Param("id") Long id);
 
     List<FirmMembership> findByUserIdOrderByIdAsc(Long userId);
     List<FirmMembership> findByUserIdAndActiveTrueOrderByIdAsc(Long userId);

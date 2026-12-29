@@ -57,8 +57,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 // An empty context means 401; the client's refresh then fails too, because the
                 // same change revoked the refresh tokens.
                 Optional<TokenState> current = tokenStates.get(userId);
-                if (current.isPresent() && current.get().active()
-                        && current.get().tokenVersion() == tokenVersion) {
+                if (holds(current, tokenVersion) && seatHolds(claims, role)) {
                     UserPrincipal principal =
                             new UserPrincipal(userId, email, null, role, firmId, branchId, true);
                     UsernamePasswordAuthenticationToken auth =
@@ -71,6 +70,24 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
         }
         chain.doFilter(request, response);
+    }
+
+    /**
+     * Whether the seat the session is in still stands (audit finding 18). Kept apart from the
+     * account's own version so that one entity changing its seat ends the sessions in that seat and
+     * no others. ROOT has no seat. A token from before the claim existed is refused, and the
+     * client's refresh, which is still good, brings one that has it.
+     */
+    private boolean seatHolds(Claims claims, Role role) {
+        if (role.seesAllFirms()) return true;
+        Number seatId = claims.get(JwtService.SEAT_CLAIM, Number.class);
+        Number seatVersion = claims.get(JwtService.SEAT_VERSION_CLAIM, Number.class);
+        return seatId != null && seatVersion != null
+                && holds(tokenStates.getSeat(seatId.longValue()), seatVersion.intValue());
+    }
+
+    private static boolean holds(Optional<TokenState> current, int version) {
+        return current.isPresent() && current.get().active() && current.get().tokenVersion() == version;
     }
 
     private String resolveToken(HttpServletRequest request) {

@@ -133,6 +133,9 @@ public class PepCheckService {
      * the values before this write is what makes the rule hold on every path. A save that touches
      * only the phone number asks nothing new; a scan that fills in a date of birth the form left
      * blank does, even though the node's own field was the one that changed.
+     *
+     * <p>An owner who has had {@code max-checks-per-owner} runs gets no more. The save itself still
+     * goes through; the PEP tab says the result on show is for earlier details.
      */
     @Transactional
     public void onDetailsSaved(OwnershipNode node, BeneficialOwner person) {
@@ -146,7 +149,21 @@ public class PepCheckService {
                 .map(OwnershipStructure::getDealId)
                 .orElse(null);
         if (dealId == null) return;
+        if (limitReached(node.getId())) {
+            log.warn("PEP check not queued for owner {}: it has had all {} checks",
+                    node.getId(), settings.maxChecksPerOwner());
+            return;
+        }
         enqueue(dealId, node, subject.get(), PepTrigger.AUTO, currentUserIdOrNull());
+    }
+
+    /**
+     * Whether an owner has used up its checks. A run still waiting to start is not counted: a new
+     * one replaces it, so the total does not grow.
+     */
+    private boolean limitReached(Long nodeId) {
+        return checks.countByOwnershipNodeIdAndStatusNotIn(nodeId,
+                List.of(PepCheckStatus.SUPERSEDED, PepCheckStatus.PENDING)) >= settings.maxChecksPerOwner();
     }
 
     /**
@@ -202,7 +219,9 @@ public class PepCheckService {
         boolean lost = kept.isEmpty() && auditLog.existsByEntityTypeAndEntityIdAndActionAndCreatedAtLessThanEqual(
                 "OwnershipNode", nodeId, AuditAction.PEP_CHECK_COMPLETED, version.getVerifiedAt());
         return new PepViewDto(settings.enabled(), owner.getNodeType() == NodeType.INDIVIDUAL, List.of(),
-                kept.isEmpty() ? null : kept.get(0), kept, lost);
+                kept.isEmpty() ? null : kept.get(0), kept, lost,
+                // About running another check, which a past version never does.
+                settings.maxChecksPerOwner(), false, false);
     }
 
     /**
@@ -229,6 +248,10 @@ public class PepCheckService {
         boolean inFlight = checks.findFirstByOwnershipNodeIdAndStatusNotOrderByIdDesc(nodeId, PepCheckStatus.SUPERSEDED)
                 .map(c -> c.getStatus().inFlight() && c.asked(subject))
                 .orElse(false);
+        if (!inFlight && limitReached(nodeId)) {
+            throw new BadRequestException("This owner has had all " + settings.maxChecksPerOwner()
+                    + " PEP checks it can have");
+        }
         if (!inFlight) enqueue(deal.getId(), node, subject, PepTrigger.MANUAL, actor.id());
         return viewOf(node);
     }
@@ -333,14 +356,19 @@ public class PepCheckService {
 
     private PepViewDto viewOf(OwnershipNode node) {
         boolean individual = node.getNodeType() == NodeType.INDIVIDUAL;
-        List<String> missing = individual ? PepSubject.missingFor(node, personFor(node)) : List.of();
+        BeneficialOwner person = individual ? personFor(node) : null;
+        List<String> missing = individual ? PepSubject.missingFor(node, person) : List.of();
         List<PepCheck> runs = checks.findAllByOwnershipNodeIdAndStatusNotOrderByIdDesc(
                 node.getId(), PepCheckStatus.SUPERSEDED);
 
         Map<Long, String> names = namesFor(runs);
         List<PepCheckDto> history = runs.stream().map(c -> toDto(c.getId(), c, names)).toList();
+        // A detail cleared since the run counts as a change too, hence the fallback to true.
+        boolean outOfDate = individual && !runs.isEmpty()
+                && PepSubject.of(node, person).map(now -> !runs.get(0).asked(now)).orElse(true);
         return new PepViewDto(settings.enabled(), individual, missing,
-                history.isEmpty() ? null : history.get(0), history, false);
+                history.isEmpty() ? null : history.get(0), history, false,
+                settings.maxChecksPerOwner(), individual && limitReached(node.getId()), outOfDate);
     }
 
     /** Who asked for each run and who cleared it, by user id. */

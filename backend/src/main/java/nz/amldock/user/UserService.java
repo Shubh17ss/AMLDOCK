@@ -2,6 +2,7 @@ package nz.amldock.user;
 
 import nz.amldock.auth.RefreshTokenRepository;
 import nz.amldock.auth.TokenStateCache;
+import nz.amldock.auth.otp.OtpCodeRepository;
 import nz.amldock.common.exception.ApiException;
 import nz.amldock.common.exception.BadRequestException;
 import nz.amldock.common.exception.BulkValidationException;
@@ -46,6 +47,7 @@ public class UserService {
     private final PasswordEncoder encoder;
     private final RefreshTokenRepository refreshTokens;
     private final TokenStateCache tokenStates;
+    private final OtpCodeRepository otpCodes;
     private final FirmMembershipRepository membershipRepo;
     private final MembershipService memberships;
     /** Says an account is about to go — see {@link AccountDeleting}. */
@@ -58,6 +60,7 @@ public class UserService {
                        PasswordEncoder encoder,
                        RefreshTokenRepository refreshTokens,
                        TokenStateCache tokenStates,
+                       OtpCodeRepository otpCodes,
                        FirmMembershipRepository membershipRepo,
                        MembershipService memberships,
                        ApplicationEventPublisher events) {
@@ -67,6 +70,7 @@ public class UserService {
         this.encoder = encoder;
         this.refreshTokens = refreshTokens;
         this.tokenStates = tokenStates;
+        this.otpCodes = otpCodes;
         this.membershipRepo = membershipRepo;
         this.memberships = memberships;
         this.events = events;
@@ -79,9 +83,10 @@ public class UserService {
                        PasswordEncoder encoder,
                        RefreshTokenRepository refreshTokens,
                        TokenStateCache tokenStates,
+                       OtpCodeRepository otpCodes,
                        FirmMembershipRepository membershipRepo,
                        MembershipService memberships) {
-        this(users, firms, branches, encoder, refreshTokens, tokenStates, membershipRepo, memberships,
+        this(users, firms, branches, encoder, refreshTokens, tokenStates, otpCodes, membershipRepo, memberships,
                 event -> { });
     }
 
@@ -491,6 +496,9 @@ public class UserService {
      * The name and address belong to the account, so for someone who also serves another entity
      * only they themselves or ROOT may change them — one entity's officer must not rename a person
      * out from under another.
+     *
+     * <p>Nobody changes their own address here. This path asks for no code, so it would let a
+     * borrowed session walk around the proof {@link UserProfileService} asks for.
      */
     @Transactional
     public Member update(UserPrincipal actor, Long id, Long firmId, UpdateUserRequest req) {
@@ -515,7 +523,12 @@ public class UserService {
         if (req.fullName() != null && !req.fullName().isBlank()) {
             u.setFullName(req.fullName());
         }
-        if (changesEmail(req.email(), u.getEmail())) {
+        boolean emailChanged = changesEmail(req.email(), u.getEmail());
+        if (emailChanged) {
+            if (actor.id().equals(u.getId())) {
+                throw new BadRequestException("Change your own email from your Profile page, where it is"
+                        + " confirmed with a code");
+            }
             // Only a live account claims its address (V78): a switched-off one may share it.
             if (u.isActive() && users.existsActiveByEmailAndIdNot(req.email(), u.getId())) {
                 throw new BadRequestException("Email already in use by another active user");
@@ -523,7 +536,7 @@ public class UserService {
             u.setEmail(req.email().toLowerCase());
         }
 
-        boolean endSessions = false;
+        boolean endSeat = false;
         // Role and branch decide what a user *is* in an entity: ROOT's call anywhere, and level 1's
         // within its own entity (assertCanManage has already held them to it). The entity itself
         // is not edited here: a move between entities is "deactivate there, add here", so the old
@@ -536,7 +549,7 @@ public class UserService {
                     : req.firmBranchId() != null ? req.firmBranchId() : m.getFirmBranchId();
             if (role != m.getRole() || !Objects.equals(branchId, m.getFirmBranchId())) {
                 changeSeat(actor, u, m, role, branchId);
-                endSessions = true;
+                endSeat = true;
             }
         } else if (isRoot && m == null && req.role() != null && req.role() != u.getRole()) {
             throw new BadRequestException(
@@ -561,12 +574,15 @@ public class UserService {
                 if (req.active()) assertScopeActive(m);
                 memberships.setActive(u, m, req.active(), isRoot || actor.role().seesAllFirms());
             }
-            if (!req.active()) endSessions = true;
+            if (!req.active()) endSeat = true;
         }
-        // Sessions are per account, not per entity: switching someone off in one entity ends their
-        // sessions everywhere, and they sign back in to whichever entities they still have.
-        if (endSessions) {
+        // The address is the credential, so a new one ends every session, wherever it is. A change
+        // to a seat ends the sessions in that seat only: one entity must not be able to sign
+        // someone out of another (audit finding 18). ROOT has no seat, only the account.
+        if (emailChanged || (endSeat && m == null)) {
             endSessions(u);
+        } else if (endSeat) {
+            endSeatSessions(m);
         }
         return new Member(u, m);
     }
@@ -602,7 +618,10 @@ public class UserService {
             throw new ForbiddenException("Nobody can be given the " + role + " role here");
         }
         validateFirmLinkage(role, m.getRealEstateFirmId(), branchId);
-        memberships.change(u, m, role, branchId, actor.role().seesAllFirms());
+        // The seats a move up to firm level folds away are gone, and their refresh tokens with them;
+        // their access tokens must go at once too.
+        memberships.change(u, m, role, branchId, actor.role().seesAllFirms())
+                .forEach(removed -> tokenStates.evictSeatAfterCommit(removed.getId()));
     }
 
     private static boolean changes(String requested, String current) {
@@ -653,7 +672,9 @@ public class UserService {
             membershipRepo.delete(m);
             membershipRepo.flush();
             memberships.syncAccount(u);
-            endSessions(u);
+            // The seat's refresh tokens cascaded with it, and with no row to match, its access
+            // tokens are refused. The account's other seats keep their sessions.
+            tokenStates.evictSeatAfterCommit(m.getId());
             return;
         }
         // Once the row is gone, JwtAuthenticationFilter finds no user and refuses their access
@@ -702,9 +723,17 @@ public class UserService {
                 + " administrator can manage users");
     }
 
-    /** Password management applies to ROOT only — all other roles are passwordless (email + OTP). */
+    /**
+     * Password management applies to ROOT only — all other roles are passwordless (email + OTP).
+     *
+     * <p>For another administrator who has lost theirs, never for yourself: this asks for no current
+     * password, so on your own account it would let a borrowed session set one (audit finding 14).
+     */
     @Transactional
-    public void resetPassword(Long id, String newPassword) {
+    public void resetPassword(UserPrincipal actor, Long id, String newPassword) {
+        if (actor.id().equals(id)) {
+            throw new BadRequestException("Change your own password from your Profile page, with your current one");
+        }
         User u = findById(id);
         if (u.getRole() != Role.ROOT) {
             throw new BadRequestException("Only ROOT has a password; other users sign in with email + OTP");
@@ -733,16 +762,30 @@ public class UserService {
      *   <li>bumping the token version kills every access token already issued
      *       (JwtAuthenticationFilter compares it);</li>
      *   <li>revoking the refresh tokens stops any of them being renewed, so a stolen refresh cookie
-     *       can't rotate itself into fresh sessions forever.</li>
+     *       can't rotate itself into fresh sessions forever;</li>
+     *   <li>cancelling the codes already sent stops a sign-in begun under the old address or
+     *       password from being finished under the new one.</li>
      * </ul>
-     * Called on a password change or reset, deactivation, and a role, firm or branch change. The
-     * controller re-issues a session for the caller afterwards when the change was their own, so
+     * Called on a password change or reset, an email change, and when a branch or entity closes. A
+     * change to one seat calls {@link #endSeatSessions} instead. The controller re-issues a session for the caller afterwards when the change was their own, so
      * they are not signed out by it.
      */
     public void endSessions(User u) {
         u.bumpTokenVersion();
         refreshTokens.revokeAllForUser(u.getId(), Instant.now());
+        otpCodes.consumeAllOutstanding(u.getId(), Instant.now());
         tokenStates.evictAfterCommit(u.getId());
+    }
+
+    /**
+     * Ends the sessions held in one seat, leaving the account's sessions in any other seat alone.
+     * Codes are left alone too: cancelling them would let one entity keep a shared member from
+     * signing in to another.
+     */
+    public void endSeatSessions(FirmMembership m) {
+        m.bumpTokenVersion();
+        refreshTokens.revokeAllForMembership(m.getId(), Instant.now());
+        tokenStates.evictSeatAfterCommit(m.getId());
     }
 
     /**

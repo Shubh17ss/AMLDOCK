@@ -16,6 +16,9 @@ import { motion, palette, tokens } from '../theme/theme.js';
  * `onChange` is handed an event-shaped object, the contract every other field in the wizard uses
  * (see MoneyField), so `setField('notes')` can be passed straight in.
  *
+ * Give it `inputProps.maxLength` and dictation stops there too: the browser enforces that limit only
+ * on typing, never on text set from code.
+ *
  * Browser support is Chrome/Edge/Safari via the Web Speech API. Firefox has none, and there the
  * mic is not rendered at all rather than offered and dead. It also needs a secure context —
  * localhost and HTTPS work, a bare LAN IP over http silently will not.
@@ -80,6 +83,9 @@ export function DictationField({ value, onChange, language = 'en-NZ', ...textFie
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
+  const maxLengthRef = useRef(undefined);
+  maxLengthRef.current = textFieldProps.inputProps?.maxLength;
+
   const active = mine && listening;
   // An unrecognised code still gets said out loud — silence is what made this hard to diagnose
   // in the first place. `aborted` maps to null, which reads as "nothing worth reporting".
@@ -100,7 +106,7 @@ export function DictationField({ value, onChange, language = 'en-NZ', ...textFie
     // transcript writes nothing.
     if (!spoken || spoken === lastRef.current) return;
     lastRef.current = spoken;
-    onChangeRef.current?.({ target: { value: joinNote(baseRef.current, spoken) } });
+    onChangeRef.current?.({ target: { value: joinNote(baseRef.current, spoken).slice(0, maxLengthRef.current) } });
   }, [finalTranscript, mine]);
 
   // Session over, however it ended: fold what was said into the anchor and release the

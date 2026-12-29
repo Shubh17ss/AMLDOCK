@@ -4,6 +4,7 @@ import nz.amldock.audit.AuditAction;
 import nz.amldock.audit.AuditService;
 import nz.amldock.common.exception.BadRequestException;
 import nz.amldock.common.exception.NotFoundException;
+import nz.amldock.common.ratelimit.SupportRequestLimit;
 import nz.amldock.email.EmailService;
 import nz.amldock.email.PlatformIssueEmail;
 import nz.amldock.firm.FirmBranch;
@@ -45,10 +46,12 @@ public class PlatformIssueService {
     private final EmailService email;
     private final PlatformIssueEmail issueEmail;
     private final AuditService audit;
+    private final SupportRequestLimit limit;
 
     public PlatformIssueService(PlatformIssueRepository issues, RealEstateFirmRepository firms,
                                 FirmBranchRepository branches, UserRepository users,
-                                EmailService email, PlatformIssueEmail issueEmail, AuditService audit) {
+                                EmailService email, PlatformIssueEmail issueEmail, AuditService audit,
+                                SupportRequestLimit limit) {
         this.issues = issues;
         this.firms = firms;
         this.branches = branches;
@@ -56,6 +59,7 @@ public class PlatformIssueService {
         this.email = email;
         this.issueEmail = issueEmail;
         this.audit = audit;
+        this.limit = limit;
     }
 
     @Transactional
@@ -69,7 +73,9 @@ public class PlatformIssueService {
         String page = pagePath == null || pagePath.isBlank() ? null
                 : pagePath.trim().substring(0, Math.min(pagePath.trim().length(), MAX_PAGE_PATH));
 
-        User reporter = users.findById(actor.id()).orElse(null);
+        // Locked, so parallel reports from one person are counted one after another.
+        User reporter = users.findByIdForUpdate(actor.id()).orElse(null);
+        limit.check(actor.id(), issues.countByRaisedByUserIdAndCreatedAtAfter(actor.id(), limit.windowStart()));
         RealEstateFirm firm = actor.realEstateFirmId() == null ? null
                 : firms.findById(actor.realEstateFirmId()).orElse(null);
         FirmBranch branch = actor.firmBranchId() == null ? null

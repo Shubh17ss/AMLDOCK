@@ -2,6 +2,7 @@ package nz.amldock.compliancedoc;
 
 import nz.amldock.audit.AuditService;
 import nz.amldock.common.exception.ForbiddenException;
+import nz.amldock.common.exception.NotFoundException;
 import nz.amldock.compliancedoc.dto.ComplianceDocumentDto;
 import nz.amldock.document.DocumentStatus;
 import nz.amldock.document.storage.FileStorageService;
@@ -9,6 +10,7 @@ import nz.amldock.firm.FirmBranchRepository;
 import nz.amldock.user.Role;
 import nz.amldock.user.UserPrincipal;
 import nz.amldock.user.UserRepository;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,8 +27,10 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -66,7 +70,7 @@ class ComplianceDocumentConfirmScopeTest {
         document(OTHER_FIRM, DocumentStatus.ACTIVE);
         signedInAs(Role.SENIOR_MANAGER, OWN_FIRM);
 
-        assertThatThrownBy(() -> service.confirmUpload(DOC_ID)).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> service.confirmUpload(DOC_ID)).isInstanceOf(NotFoundException.class);
         verify(storage, never()).promoteUpload(any());
     }
 
@@ -92,12 +96,12 @@ class ComplianceDocumentConfirmScopeTest {
     /** F4: AUDIT reads every firm's register but must not activate an upload in any of them. */
     @Test
     void auditorCannotConfirmAnUpload() {
-        document(OTHER_FIRM, DocumentStatus.PENDING);
-        signedInAs(Role.AUDIT, null);
+        signedInAs(Role.AUDIT, null);   // refused before the row is looked at, whatever the id
 
         assertThatThrownBy(() -> service.confirmUpload(DOC_ID))
                 .isInstanceOf(ForbiddenException.class)
                 .hasMessageContaining("read-only");
+        verify(docs, never()).findById(any());
         verify(storage, never()).promoteUpload(any());
     }
 
@@ -112,7 +116,40 @@ class ComplianceDocumentConfirmScopeTest {
         assertThatThrownBy(() -> service.presignUpload(req))
                 .isInstanceOf(ForbiddenException.class);
         verify(docs, never()).save(any());
-        verify(storage, never()).presignIncomingUpload(any(), any(), any());
+        verify(storage, never()).presignIncomingUpload(any(), any(), anyLong(), any());
+    }
+
+    /**
+     * Live, deleted or never there: from another firm every id gets one answer, so ids can't be
+     * walked to learn what other firms hold.
+     */
+    @Test
+    void everyIdOutOfReachGetsTheSameNotFound() {
+        signedInAs(Role.AML_COMPLIANCE_OFFICER, OWN_FIRM);
+        List<Runnable> rows = List.of(
+                () -> document(OTHER_FIRM, DocumentStatus.ACTIVE),
+                () -> document(OTHER_FIRM, DocumentStatus.PENDING),
+                () -> document(OTHER_FIRM, DocumentStatus.DELETED),
+                () -> when(docs.findById(DOC_ID)).thenReturn(Optional.empty()));
+        for (Runnable row : rows) {
+            row.run();
+            List<ThrowingCallable> calls = List.of(() -> service.presignDownload(DOC_ID),
+                    () -> service.confirmUpload(DOC_ID), () -> service.delete(DOC_ID));
+            for (ThrowingCallable call : calls) {
+                assertThatThrownBy(call).isInstanceOf(NotFoundException.class)
+                        .hasMessage("Document " + DOC_ID + " not found");
+            }
+        }
+        verifyNoInteractions(storage, audit);
+    }
+
+    @Test
+    void ownFirmsAttachmentStillDownloads() {
+        document(OWN_FIRM, DocumentStatus.ACTIVE);
+        signedInAs(Role.AML_COMPLIANCE_OFFICER, OWN_FIRM);
+        when(storage.presignDownload(any(), any(), any())).thenReturn("https://s3.example/get");
+
+        assertThat(service.presignDownload(DOC_ID)).isNotNull();
     }
 
     /** F7: confirm reads the staged upload; with nothing staged the document stays PENDING. */

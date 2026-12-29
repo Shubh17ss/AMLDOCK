@@ -55,6 +55,7 @@ class UserServiceActiveTest {
     @Mock PasswordEncoder encoder;
     @Mock RefreshTokenRepository refreshTokens;
     @Mock TokenStateCache tokenStates;
+    @Mock nz.amldock.auth.otp.OtpCodeRepository otpCodes;
 
     UserService service;
     MembershipFixture memberships;
@@ -71,7 +72,7 @@ class UserServiceActiveTest {
     @BeforeEach
     void setUp() {
         memberships = new MembershipFixture();
-        service = new UserService(users, firms, branches, encoder, refreshTokens, tokenStates,
+        service = new UserService(users, firms, branches, encoder, refreshTokens, tokenStates, otpCodes,
                 memberships.repo, new MembershipService(memberships.repo, users, firms));
 
         // update() finishes with validateFirmLinkage, which re-checks that the firm and branch on
@@ -416,8 +417,7 @@ class UserServiceActiveTest {
         assertThat(seat.getRole()).isEqualTo(Role.SENIOR_MANAGER);
         assertThat(seat.getFirmBranchId()).isNull();
         assertThat(agent.getRole()).isEqualTo(Role.SENIOR_MANAGER);
-        assertThat(agent.getTokenVersion()).isEqualTo(1);
-        verify(refreshTokens).revokeAllForUser(org.mockito.ArgumentMatchers.eq(50L), any());
+        assertOnlyTheSeatsSessionsEnded(agent);
     }
 
     /** Restating the role a user already has is no change, and signs nobody out. */
@@ -439,9 +439,7 @@ class UserServiceActiveTest {
 
         service.update(amlco, 50L, null, setActive(false));
 
-        assertThat(agent.getTokenVersion()).isEqualTo(1);
-        verify(refreshTokens).revokeAllForUser(eq(50L), any());
-        verify(tokenStates).evictAfterCommit(50L);
+        assertOnlyTheSeatsSessionsEnded(agent);
     }
 
     @Test
@@ -462,8 +460,7 @@ class UserServiceActiveTest {
         service.update(root, 50L, null, new UpdateUserRequest(null, null, Role.ADMIN, FIRM_A, BRANCH_10, null));
 
         assertThat(agent.getRole()).isEqualTo(Role.ADMIN);
-        assertThat(agent.getTokenVersion()).isEqualTo(1);
-        verify(refreshTokens).revokeAllForUser(eq(50L), any());
+        assertOnlyTheSeatsSessionsEnded(agent);
     }
 
     @Test
@@ -473,7 +470,7 @@ class UserServiceActiveTest {
         service.update(root, 50L, null, new UpdateUserRequest(null, null, null, null, BRANCH_20, null));
 
         assertThat(agent.getFirmBranchId()).isEqualTo(BRANCH_20);
-        assertThat(agent.getTokenVersion()).isEqualTo(1);
+        assertOnlyTheSeatsSessionsEnded(agent);
     }
 
     @Test
@@ -484,5 +481,49 @@ class UserServiceActiveTest {
 
         assertThat(agent.getTokenVersion()).isZero();
         verifyNoInteractions(refreshTokens, tokenStates);
+    }
+
+    /**
+     * Audit finding 18: the person may serve another entity, so a change to this seat must not touch
+     * the account's own version, its other refresh tokens, or the codes it may be signing in with.
+     */
+    private void assertOnlyTheSeatsSessionsEnded(User u) {
+        FirmMembership seat = memberships.in(u.getId(), FIRM_A).orElseThrow();
+        assertThat(seat.getTokenVersion()).isEqualTo(1);
+        verify(refreshTokens).revokeAllForMembership(eq(seat.getId()), any());
+        verify(tokenStates).evictSeatAfterCommit(seat.getId());
+        assertThat(u.getTokenVersion()).isZero();
+        verify(refreshTokens, org.mockito.Mockito.never()).revokeAllForUser(any(), any());
+        verifyNoInteractions(otpCodes);
+    }
+
+    /* ---------- the address is the credential (audit findings 16, 17, 19) ---------- */
+
+    @Test
+    void anEmailSetByAnOfficerEndsEverySession() {
+        User agent = target(50L, Role.AGENT, FIRM_A, BRANCH_10);
+
+        service.update(amlco, 50L, null, new UpdateUserRequest(null, "moved@x.com", null, null, null, null));
+
+        assertThat(agent.getEmail()).isEqualTo("moved@x.com");
+        assertThat(agent.getTokenVersion()).isEqualTo(1);
+        verify(refreshTokens).revokeAllForUser(eq(50L), any());
+        verify(otpCodes).consumeAllOutstanding(eq(50L), any());
+    }
+
+    /** This path asks for no code, so it would be a way round the two the Profile page asks for. */
+    @Test
+    void nobodyChangesTheirOwnEmailHere() {
+        User self = target(2L, Role.AML_COMPLIANCE_OFFICER, FIRM_A, null);
+
+        assertThatThrownBy(() -> service.update(amlco, 2L, null,
+                new UpdateUserRequest(null, "moved@x.com", null, null, null, null)))
+                .isInstanceOf(nz.amldock.common.exception.BadRequestException.class)
+                .hasMessageContaining("Profile");
+        assertThat(self.getEmail()).isEqualTo("target2@x.com");
+
+        // Saving the form with the address untouched is not a change.
+        service.update(amlco, 2L, null, new UpdateUserRequest("Renamed", "target2@x.com", null, null, null, null));
+        assertThat(self.getFullName()).isEqualTo("Renamed");
     }
 }

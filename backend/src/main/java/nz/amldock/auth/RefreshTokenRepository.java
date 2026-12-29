@@ -14,4 +14,9 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
     @Modifying
     @Query("UPDATE RefreshToken r SET r.revokedAt = :now WHERE r.userId = :userId AND r.revokedAt IS NULL")
     int revokeAllForUser(@Param("userId") Long userId, @Param("now") Instant now);
+
+    /** Only the sessions in one seat; the account's sessions elsewhere carry on. */
+    @Modifying
+    @Query("UPDATE RefreshToken r SET r.revokedAt = :now WHERE r.membershipId = :membershipId AND r.revokedAt IS NULL")
+    int revokeAllForMembership(@Param("membershipId") Long membershipId, @Param("now") Instant now);
 }

@@ -1,7 +1,8 @@
 package nz.amldock.user;
 
 /**
- * The two facts about a user that decide whether an access token issued to them still holds:
- * its {@code tv} claim must equal {@code tokenVersion}, and the user must be active.
+ * The two facts that decide whether an access token still holds: its version claim must equal
+ * {@code tokenVersion}, and the row must be active. Asked twice per token, once of the account
+ * ({@code tv}) and once of the seat the session is in ({@code mv}).
  */
 public record TokenState(int tokenVersion, boolean active) {}

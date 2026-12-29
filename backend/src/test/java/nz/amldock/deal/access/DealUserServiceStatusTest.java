@@ -7,6 +7,11 @@ import nz.amldock.deal.Deal;
 import nz.amldock.deal.DealRepository;
 import nz.amldock.deal.DealService;
 import nz.amldock.deal.DealStatus;
+import nz.amldock.deal.access.dto.DealUserDto;
+import nz.amldock.firm.FirmBranch;
+import nz.amldock.firm.FirmBranchRepository;
+import nz.amldock.user.FirmMembership;
+import nz.amldock.user.FirmMembershipRepository;
 import nz.amldock.user.Role;
 import nz.amldock.user.User;
 import nz.amldock.user.UserPrincipal;
@@ -26,6 +31,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.mockito.Mockito.mock;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -46,6 +52,8 @@ class DealUserServiceStatusTest {
     @Mock DealUserRepository dealUsers;
     @Mock DealRepository deals;
     @Mock UserRepository users;
+    @Mock FirmMembershipRepository memberships;
+    @Mock FirmBranchRepository branches;
     @Mock DealService dealService;
     @Mock AuditService audit;
 
@@ -55,7 +63,7 @@ class DealUserServiceStatusTest {
 
     @BeforeEach
     void setUp() {
-        service = new DealUserService(dealUsers, deals, users, dealService, audit, mock(ScopeStatusGuard.class));
+        service = new DealUserService(dealUsers, deals, users, memberships, branches, dealService, audit, mock(ScopeStatusGuard.class));
 
         deal = new Deal();
         ReflectionTestUtils.setField(deal, "id", DEAL_ID);
@@ -72,6 +80,11 @@ class DealUserServiceStatusTest {
         grantee.setActive(true);
         lenient().when(users.findAllById(any())).thenReturn(List.of(grantee));
         lenient().when(users.findById(GRANTEE_ID)).thenReturn(Optional.of(grantee));
+
+        seatedInBranch(seat(GRANTEE_ID, Role.AGENT, BRANCH_ID, true));
+        FirmBranch branch = new FirmBranch();
+        branch.setRealEstateFirmId(1L);
+        lenient().when(branches.findById(BRANCH_ID)).thenReturn(Optional.of(branch));
 
         UserPrincipal amlco = new UserPrincipal(5L, "amlco@firm.com", null,
                 Role.AML_COMPLIANCE_OFFICER, 1L, BRANCH_ID, true);
@@ -116,6 +129,88 @@ class DealUserServiceStatusTest {
         assertThatThrownBy(() -> service.add(DEAL_ID, Set.of(GRANTEE_ID)))
                 .isInstanceOf(nz.amldock.common.exception.ForbiddenException.class);
         verify(dealUsers, org.mockito.Mockito.never()).save(any(DealUser.class));
+    }
+
+    /**
+     * Audit finding 34. Whoever the id belongs to, and whether it belongs to anyone, the answer is
+     * the same and names only the id.
+     */
+    @Test
+    void anIdThatCannotBeAddedGetsOneAnswerWhateverTheReason() {
+        String refusal = "User " + GRANTEE_ID + " cannot be added to this deal";
+        Set<Long> both = new java.util.LinkedHashSet<>(List.of(9L, GRANTEE_ID));
+        User fine = user(9L, "Fine Agent");
+        List<Runnable> reasons = List.of(
+                () -> when(users.findAllById(any())).thenReturn(List.of(fine)),                  // no such account
+                () -> grantee.setActive(false),                                                  // switched off
+                () -> seatedInBranch(seat(9L, Role.AGENT, BRANCH_ID, true)),                     // seated elsewhere
+                () -> seatedInBranch(seat(9L, Role.AGENT, BRANCH_ID, true),
+                        seat(GRANTEE_ID, Role.AGENT, BRANCH_ID, false)),                         // seat switched off
+                () -> seatedInBranch(seat(9L, Role.AGENT, BRANCH_ID, true),
+                        seat(GRANTEE_ID, Role.SALES_MANAGER, BRANCH_ID, true)));                 // nothing to grant
+        for (Runnable reason : reasons) {
+            grantee.setActive(true);
+            when(users.findAllById(any())).thenReturn(List.of(fine, grantee));
+            seatedInBranch(seat(9L, Role.AGENT, BRANCH_ID, true), seat(GRANTEE_ID, Role.AGENT, BRANCH_ID, true));
+            reason.run();
+
+            assertThatThrownBy(() -> service.add(DEAL_ID, both))
+                    .isInstanceOf(nz.amldock.common.exception.BadRequestException.class)
+                    .hasMessage(refusal);
+        }
+        // Not even the one that could have been added.
+        verify(dealUsers, org.mockito.Mockito.never()).save(any(DealUser.class));
+        org.mockito.Mockito.verifyNoInteractions(audit);
+    }
+
+    /** What counts is a working seat in the deal's branch, not which branch is the account's home. */
+    @Test
+    void anAgentWhoseHomeIsAnotherBranchButIsSeatedHereCanBeAdded() {
+        grantee.setFirmBranchId(11L);
+
+        assertThat(service.candidates(DEAL_ID)).extracting(DealUserDto::userId).containsExactly(GRANTEE_ID);
+        service.add(DEAL_ID, Set.of(GRANTEE_ID));
+
+        verify(dealUsers).save(any(DealUser.class));
+    }
+
+    @Test
+    void theListSaysWhoIsNoLongerInTheBranch() {
+        User author = user(AUTHOR_ID, "Officer Author");
+        when(dealUsers.findAllByDealIdOrderByIdAsc(DEAL_ID)).thenReturn(List.of(new DealUser(DEAL_ID, GRANTEE_ID, 5L)));
+        when(users.findAllById(any())).thenReturn(List.of(author, grantee));
+        // An officer's firm-level seat covers every branch; the agent has moved to another one.
+        when(memberships.findByUserIdIn(any())).thenReturn(List.of(
+                seat(AUTHOR_ID, Role.AML_COMPLIANCE_OFFICER, null, true),
+                seat(GRANTEE_ID, Role.AGENT, BRANCH_ID, false),
+                seat(GRANTEE_ID, Role.AGENT, 11L, true)));
+
+        assertThat(service.list(DEAL_ID)).extracting(DealUserDto::userId, DealUserDto::inBranch)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(AUTHOR_ID, true),
+                        org.assertj.core.groups.Tuple.tuple(GRANTEE_ID, false));
+    }
+
+    private void seatedInBranch(FirmMembership... seats) {
+        lenient().when(memberships.findByFirmBranchIdOrderByUserIdAsc(BRANCH_ID)).thenReturn(List.of(seats));
+    }
+
+    private static FirmMembership seat(Long userId, Role role, Long branchId, boolean active) {
+        FirmMembership m = new FirmMembership();
+        m.setUserId(userId);
+        m.setRealEstateFirmId(1L);
+        m.setFirmBranchId(branchId);
+        m.setRole(role);
+        m.setActive(active);
+        return m;
+    }
+
+    private static User user(Long id, String name) {
+        User u = new User();
+        ReflectionTestUtils.setField(u, "id", id);
+        u.setFullName(name);
+        u.setRole(Role.AGENT);
+        u.setActive(true);
+        return u;
     }
 
     private static void signedInAs(UserPrincipal who) {

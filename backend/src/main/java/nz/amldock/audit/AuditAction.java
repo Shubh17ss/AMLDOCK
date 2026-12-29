@@ -44,6 +44,8 @@ public enum AuditAction {
     DEAL_REOPENED,
     /** A closed deal was taken back to verified so its sale detail could be corrected. */
     DEAL_UNCLOSED,
+    /** A deal was deleted, with everything filed on it. This row is all that is left of it. */
+    DEAL_DELETED,
     DEAL_NOTE_ADDED,
     /** A reviewer added or corrected the note on a move in the deal's transaction monitoring. */
     DEAL_MOVE_NOTE_EDITED,
@@ -93,6 +95,8 @@ public enum AuditAction {
     EDGE_UPDATED,
     EDGE_DELETED,
     STRUCTURE_REORDERED,
+    /** Which owner a structure hangs from was changed, or cleared. */
+    STRUCTURE_ROOT_CHANGED,
     DOCUMENT_UPLOADED,
     DOCUMENT_DOWNLOADED,
     DOCUMENT_DELETED,

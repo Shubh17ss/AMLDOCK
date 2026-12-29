@@ -26,6 +26,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -81,7 +82,7 @@ class SuspiciousActivityReplaceTest {
     void aComplianceOfficerMayReplaceItAndTheReplaceIsAudited() {
         entry(DocumentStatus.ACTIVE, OLD_KEY);
         signedInAs(Role.AML_COMPLIANCE_OFFICER);
-        when(storage.presignIncomingUpload(anyString(), anyString(), any())).thenReturn("https://s3/put");
+        when(storage.presignIncomingUpload(anyString(), anyString(), anyLong(), any())).thenReturn("https://s3/put");
 
         service.presignUpload(ENTRY_ID, req);
 
@@ -93,7 +94,7 @@ class SuspiciousActivityReplaceTest {
     void anUnconfirmedUploadMayBeRestarted() {
         entry(DocumentStatus.PENDING, OLD_KEY);
         signedInAs(Role.SALES_MANAGER);
-        when(storage.presignIncomingUpload(anyString(), anyString(), any())).thenReturn("https://s3/put");
+        when(storage.presignIncomingUpload(anyString(), anyString(), anyLong(), any())).thenReturn("https://s3/put");
 
         service.presignUpload(ENTRY_ID, req);
 

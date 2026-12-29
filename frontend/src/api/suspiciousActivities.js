@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { apiClient } from './client.js';
+import { path } from './path.js';
 
 // Reporting > Suspicious Activity Register. Entries are scoped to the firm and branch
 // selected in the sidebar. The supporting PDF is optional and follows the same presigned S3
@@ -34,24 +35,24 @@ export async function createSuspiciousActivity({
 }
 
 export async function requestSuspiciousActivityUploadUrl(id, { filename, contentType, sizeBytes }) {
-  const { data } = await apiClient.post(`/suspicious-activities/${id}/upload-url`, {
+  const { data } = await apiClient.post(path`/suspicious-activities/${id}/upload-url`, {
     filename, contentType, sizeBytes,
   });
   return data;
 }
 
 export async function confirmSuspiciousActivityUpload(id) {
-  const { data } = await apiClient.post(`/suspicious-activities/${id}/confirm`);
+  const { data } = await apiClient.post(path`/suspicious-activities/${id}/confirm`);
   return data;
 }
 
 export async function fetchSuspiciousActivityDownloadUrl(id) {
-  const { data } = await apiClient.get(`/suspicious-activities/${id}/download-url`);
+  const { data } = await apiClient.get(path`/suspicious-activities/${id}/download-url`);
   return data;
 }
 
 export async function deleteSuspiciousActivity(id) {
-  await apiClient.delete(`/suspicious-activities/${id}`);
+  await apiClient.delete(path`/suspicious-activities/${id}`);
 }
 
 /**

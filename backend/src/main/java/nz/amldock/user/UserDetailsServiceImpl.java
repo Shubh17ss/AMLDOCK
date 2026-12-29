@@ -16,10 +16,12 @@ public class UserDetailsServiceImpl implements UserDetailsService {
 
     @Override
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
-        // The active account on the address; failing that the newest one, so a disabled account is
-        // still found and refused as disabled rather than reported as unknown.
+        // Only an account a password can open. Spring refuses a disabled one with its own message,
+        // and either kind sooner than it can check a password, so finding them here told a stranger
+        // which addresses have an account (audit finding 59). "Not found" costs a dummy password
+        // check and gives the same answer as a wrong password.
         return users.findActiveByEmail(email)
-                .or(() -> users.findAllByEmail(email).stream().reduce((first, second) -> second))
+                .filter(u -> u.getPasswordHash() != null)
                 .map(UserPrincipal::from)
                 .orElseThrow(() -> new UsernameNotFoundException("User not found: " + email));
     }

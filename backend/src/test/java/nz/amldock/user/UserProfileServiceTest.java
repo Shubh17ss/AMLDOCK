@@ -2,7 +2,6 @@ package nz.amldock.user;
 
 import nz.amldock.audit.AuditService;
 import nz.amldock.auth.otp.OtpCode;
-import nz.amldock.auth.otp.OtpPurpose;
 import nz.amldock.auth.otp.OtpService;
 import nz.amldock.common.exception.BadRequestException;
 import nz.amldock.email.EmailChangeNotice;
@@ -29,7 +28,7 @@ import static org.mockito.Mockito.when;
  *
  * <p>The email half is the part with teeth. Sign-in is an address plus a code, so the address is
  * the credential — and the guarantees that make moving it safe are all here rather than in the
- * schema: the code goes to the address being claimed, the address is read back off the code rather
+ * schema: it takes a code from each address, the new address is read back off the code rather
  * than off the request, and uniqueness is re-checked after the ten-minute window has elapsed.
  */
 @ExtendWith(MockitoExtension.class)
@@ -41,19 +40,22 @@ class UserProfileServiceTest {
     @Mock OtpService otp;
     @Mock EmailChangeNotice notice;
     @Mock AuditService audit;
+    @Mock UserService userService;
 
     UserProfileService service;
     User me;
 
     @BeforeEach
     void setUp() {
-        service = new UserProfileService(users, otp, notice, audit);
+        service = new UserProfileService(users, otp, notice, audit,
+                new VerifiedEmailChange(users, userService, audit));
         me = new User();
         ReflectionTestUtils.setField(me, "id", USER_ID);
         me.setEmail("agent@firm.nz");
         me.setFullName("An Agent");
         me.setRole(Role.AGENT);
         lenient().when(users.findById(USER_ID)).thenReturn(Optional.of(me));
+        lenient().when(users.findByIdForUpdate(USER_ID)).thenReturn(Optional.of(me));
     }
 
     private OtpCode codeFor(String targetEmail) {
@@ -76,10 +78,10 @@ class UserProfileServiceTest {
     /* ---------- requesting a change ---------- */
 
     @Test
-    void requestingAChangeMailsTheNewAddressAndMovesNothingYet() {
+    void requestingAChangeSendsTheCodesAndMovesNothingYet() {
         service.requestEmailChange(USER_ID, "New@Elsewhere.NZ");
 
-        verify(otp).issueTo(eq(me), eq(OtpPurpose.EMAIL_CHANGE), eq("new@elsewhere.nz"));
+        verify(otp).issueEmailChange(eq(me), eq("new@elsewhere.nz"));
         assertThat(me.getEmail())
                 .as("the account does not move until the code comes back")
                 .isEqualTo("agent@firm.nz");
@@ -94,7 +96,7 @@ class UserProfileServiceTest {
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("already in use");
 
-        verify(otp, never()).issueTo(any(), any(), any());
+        verify(otp, never()).issueEmailChange(any(), any());
     }
 
     @Test
@@ -103,21 +105,23 @@ class UserProfileServiceTest {
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("already your email");
 
-        verify(otp, never()).issueTo(any(), any(), any());
+        verify(otp, never()).issueEmailChange(any(), any());
     }
 
     /* ---------- verifying ---------- */
 
     @Test
     void aVerifiedCodeMovesTheAccountAndTellsTheOldAddress() {
-        when(otp.verify(me, "123456", OtpPurpose.EMAIL_CHANGE)).thenReturn(codeFor("new@elsewhere.nz"));
+        when(otp.verifyEmailChange(me, "654321", "123456")).thenReturn(codeFor("new@elsewhere.nz"));
 
-        service.verifyEmailChange(USER_ID, "123456");
+        service.verifyEmailChange(USER_ID, "654321", "123456");
 
         assertThat(me.getEmail()).isEqualTo("new@elsewhere.nz");
         // The only signal that reaches somebody who would notice a hijack — everything else about
         // the change goes to whoever made it.
         verify(notice).notifyPreviousAddress("agent@firm.nz", "An Agent", "new@elsewhere.nz");
+        // Whoever signed in with the old address must not stay in.
+        verify(userService).endSessions(me);
     }
 
     /**
@@ -126,9 +130,9 @@ class UserProfileServiceTest {
      */
     @Test
     void theNewAddressComesFromTheCodeNotTheRequest() {
-        when(otp.verify(me, "123456", OtpPurpose.EMAIL_CHANGE)).thenReturn(codeFor("proven@elsewhere.nz"));
+        when(otp.verifyEmailChange(me, "654321", "123456")).thenReturn(codeFor("proven@elsewhere.nz"));
 
-        service.verifyEmailChange(USER_ID, "123456");
+        service.verifyEmailChange(USER_ID, "654321", "123456");
 
         assertThat(me.getEmail()).isEqualTo("proven@elsewhere.nz");
     }
@@ -140,22 +144,23 @@ class UserProfileServiceTest {
      */
     @Test
     void anAddressClaimedDuringTheWindowIsRefusedAtVerify() {
-        when(otp.verify(me, "123456", OtpPurpose.EMAIL_CHANGE)).thenReturn(codeFor("contested@firm.nz"));
+        when(otp.verifyEmailChange(me, "654321", "123456")).thenReturn(codeFor("contested@firm.nz"));
         when(users.existsActiveByEmailAndIdNot("contested@firm.nz", USER_ID)).thenReturn(true);
 
-        assertThatThrownBy(() -> service.verifyEmailChange(USER_ID, "123456"))
+        assertThatThrownBy(() -> service.verifyEmailChange(USER_ID, "654321", "123456"))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("already in use");
 
         assertThat(me.getEmail()).isEqualTo("agent@firm.nz");
+        verify(userService, never()).endSessions(any());
         verify(notice, never()).notifyPreviousAddress(any(), any(), any());
     }
 
     @Test
     void aCodeWithNoAddressBoundToItCannotMoveAnything() {
-        when(otp.verify(me, "123456", OtpPurpose.EMAIL_CHANGE)).thenReturn(codeFor(null));
+        when(otp.verifyEmailChange(me, "654321", "123456")).thenReturn(codeFor(null));
 
-        assertThatThrownBy(() -> service.verifyEmailChange(USER_ID, "123456"))
+        assertThatThrownBy(() -> service.verifyEmailChange(USER_ID, "654321", "123456"))
                 .isInstanceOf(BadRequestException.class);
 
         assertThat(me.getEmail())
@@ -165,13 +170,14 @@ class UserProfileServiceTest {
 
     @Test
     void aRejectedCodeLeavesTheAccountAlone() {
-        when(otp.verify(me, "000000", OtpPurpose.EMAIL_CHANGE))
+        when(otp.verifyEmailChange(me, "000000", "123456"))
                 .thenThrow(new BadRequestException("Invalid or expired code"));
 
-        assertThatThrownBy(() -> service.verifyEmailChange(USER_ID, "000000"))
+        assertThatThrownBy(() -> service.verifyEmailChange(USER_ID, "000000", "123456"))
                 .isInstanceOf(BadRequestException.class);
 
         assertThat(me.getEmail()).isEqualTo("agent@firm.nz");
+        verify(userService, never()).endSessions(any());
         verify(notice, never()).notifyPreviousAddress(any(), any(), any());
     }
 }

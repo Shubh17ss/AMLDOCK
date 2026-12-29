@@ -15,5 +15,10 @@ public record DealUserDto(
         String email,
         Role role,
         /** True for the deal's author. Their access is not a grant and there is nothing to revoke. */
-        boolean creator
+        boolean creator,
+        /**
+         * False when they no longer hold a seat that reaches the deal's branch, so being on this
+         * list lets them do nothing until they are back in it.
+         */
+        boolean inBranch
 ) {}

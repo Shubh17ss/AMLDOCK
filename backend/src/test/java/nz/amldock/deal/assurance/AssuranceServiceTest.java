@@ -79,6 +79,7 @@ class AssuranceServiceTest {
     @Mock UserRepository users;
     @Mock AuditService audit;
 
+    final ScopeStatusGuard scope = mock(ScopeStatusGuard.class);
     AssuranceService service;
     Deal deal;
     DealVersion v1;
@@ -96,7 +97,7 @@ class AssuranceServiceTest {
         lenient().when(dealList.scopeForCurrentUser(any(), any())).thenAnswer(inv ->
                 DealScope.forActor(complianceOfficer, inv.getArgument(0), inv.getArgument(1)));
         service = new AssuranceService(dealList, query, deals, versions, issues,
-                new DealLifecycleService(mock(DealUserRepository.class), mock(ScopeStatusGuard.class)), branches, users, audit);
+                new DealLifecycleService(mock(DealUserRepository.class), scope), branches, users, audit, 50);
 
         FirmBranch branch = new FirmBranch();
         branch.setRealEstateFirmId(FIRM_ID);
@@ -139,6 +140,19 @@ class AssuranceServiceTest {
         verify(audit).record(eq(AuditAction.DEAL_VERSION_ASSURED), eq("Deal"), eq(DEAL_ID), anyString());
     }
 
+    /** Audit finding 35: a deactivated branch's records are read-only, its assurance included. */
+    @Test
+    void aDeactivatedBranchsDealCannotBeAssured() {
+        org.mockito.Mockito.doThrow(new nz.amldock.common.exception.ApiException(
+                org.springframework.http.HttpStatus.CONFLICT, "Branch A is deactivated")).when(scope).assertBranchWritable(BRANCH_ID);
+
+        assertThatThrownBy(() -> service.update(DEAL_ID, 1, assured())).hasMessageContaining("is deactivated");
+
+        assertThat(v1.getAssuranceByUserId()).isNull();
+        org.mockito.Mockito.verifyNoInteractions(issues, audit);
+        verify(versions, never()).save(any());
+    }
+
     @Test
     void actionRequiredStoresEachIssueInOrder() {
         AssuranceVersionDto dto = service.update(DEAL_ID, 1, actionRequired(
@@ -174,6 +188,38 @@ class AssuranceServiceTest {
         AssuranceVersionDto dto = service.update(DEAL_ID, 1, actionRequired(issue("Missed a PEP", "Screen again")));
 
         assertThat(dto.assuranceStatus()).isEqualTo(AssuranceStatus.ACTION_REQUIRED);
+    }
+
+    /** Audit finding 36: one request must not carry any number of rows and audit text. */
+    @Test
+    void theNumberOfIssuesIsLimited() {
+        UpdateAssuranceRequest.Issue one = issue("PEP not screened", "Run the PEP check");
+
+        assertThatThrownBy(() -> service.update(DEAL_ID, 1, new UpdateAssuranceRequest(
+                AssuranceStatus.ACTION_REQUIRED, java.util.Collections.nCopies(51, one))))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("An assurance can list at most 50 issues");
+        org.mockito.Mockito.verifyNoInteractions(deals, versions, issues, audit);
+
+        service.update(DEAL_ID, 1, new UpdateAssuranceRequest(
+                AssuranceStatus.ACTION_REQUIRED, java.util.Collections.nCopies(50, one)));
+        verify(issues, times(50)).save(any());
+    }
+
+    @Test
+    void theAuditEntryQuotesTheStartOfEachIssueAndTheVersionKeepsAllOfIt() {
+        String longIssue = "A".repeat(3999) + "Z";
+
+        AssuranceVersionDto dto = service.update(DEAL_ID, 1, actionRequired(
+                issue(longIssue, "Fix it"), issue("Address proof expired", "Request a current one")));
+
+        assertThat(dto.issues().get(0).issue()).isEqualTo(longIssue);
+        ArgumentCaptor<AssuranceIssue> saved = ArgumentCaptor.forClass(AssuranceIssue.class);
+        verify(issues, times(2)).save(saved.capture());
+        assertThat(saved.getAllValues().get(0).getIssue()).isEqualTo(longIssue);
+        ArgumentCaptor<String> summary = ArgumentCaptor.forClass(String.class);
+        verify(audit).record(eq(AuditAction.DEAL_VERSION_ACTION_REQUIRED), eq("Deal"), eq(DEAL_ID), summary.capture());
+        assertThat(summary.getValue()).contains("A".repeat(200) + "…; Address proof expired").doesNotContain("A".repeat(201));
     }
 
     @Test

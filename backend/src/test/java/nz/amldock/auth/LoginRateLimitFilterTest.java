@@ -80,4 +80,32 @@ class LoginRateLimitFilterTest {
         for (int i = 0; i < 21; i++) send("POST", "/api/auth/otp/request", "10.0.1.3");
         assertThat(send("POST", "/api/contact", "10.0.1.3").getStatus()).isEqualTo(200);
     }
+
+    /** Audit finding 23: a new address for every request is still the same client. */
+    @Test
+    void newAddressesInOneIpv6NetworkShareOneBudget() throws Exception {
+        for (int i = 1; i <= 20; i++) {
+            assertThat(send("POST", "/api/auth/otp/request", "2001:db8:1:1::" + i).getStatus()).isEqualTo(200);
+        }
+        assertThat(send("POST", "/api/auth/otp/request", "2001:db8:1:1:aaaa::1").getStatus()).isEqualTo(429);
+        assertThat(send("POST", "/api/auth/otp/request", "2001:db8:1:2::1").getStatus())
+                .as("the network next door").isEqualTo(200);
+
+        for (int i = 1; i <= 5; i++) {
+            assertThat(send("POST", "/api/contact", "2001:db8:2:1::" + i).getStatus()).isEqualTo(200);
+        }
+        assertThat(send("POST", "/api/contact", "2001:db8:2:1::6").getStatus()).isEqualTo(429);
+    }
+
+    @Test
+    void newNetworksInOneSlashFortyEightRunOutToo() {
+        long t = 1_000_000L;
+        for (int i = 1; i <= 100; i++) assertThat(filter.tryAcquire("2001:db8:3:" + i + "::1", t)).isTrue();
+        assertThat(filter.tryAcquire("2001:db8:3:101::1", t)).isFalse();
+        assertThat(filter.tryAcquire("2001:db8:4:1::1", t)).as("another /48").isTrue();
+        assertThat(filter.tryAcquire("2001:db8:3:101::1", t + 60_000)).isTrue();
+
+        for (int i = 1; i <= 25; i++) assertThat(filter.tryAcquireContact("2001:db8:3:" + i + "::1", t)).isTrue();
+        assertThat(filter.tryAcquireContact("2001:db8:3:26::1", t)).isFalse();
+    }
 }

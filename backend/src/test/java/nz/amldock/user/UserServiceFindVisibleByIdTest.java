@@ -44,6 +44,7 @@ class UserServiceFindVisibleByIdTest {
     @Mock PasswordEncoder encoder;
     @Mock RefreshTokenRepository refreshTokens;
     @Mock TokenStateCache tokenStates;
+    @Mock nz.amldock.auth.otp.OtpCodeRepository otpCodes;
 
     UserService service;
     MembershipFixture memberships;
@@ -51,7 +52,7 @@ class UserServiceFindVisibleByIdTest {
     @BeforeEach
     void setUp() {
         memberships = new MembershipFixture();
-        service = new UserService(users, firms, branches, encoder, refreshTokens, tokenStates,
+        service = new UserService(users, firms, branches, encoder, refreshTokens, tokenStates, otpCodes,
                 memberships.repo, new MembershipService(memberships.repo, users, firms));
         stubUser(AGENT_A10, FIRM_A, BRANCH_10);
         stubUser(AGENT_A11, FIRM_A, BRANCH_11);

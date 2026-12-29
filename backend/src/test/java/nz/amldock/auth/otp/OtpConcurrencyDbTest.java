@@ -50,6 +50,8 @@ import static org.mockito.Mockito.when;
 class OtpConcurrencyDbTest {
 
     private static final int MAX_ATTEMPTS = 5;
+    private static final String HOME = "203.0.113.9";
+    private static final String ELSEWHERE = "198.51.100.7";
 
     @Autowired OtpService otp;
     @Autowired OtpCodeRepository codes;
@@ -58,6 +60,8 @@ class OtpConcurrencyDbTest {
     @MockBean EmailService email;
 
     User user;
+    /** From the last code {@link #issueAndCapture} asked for. */
+    String challenge;
 
     @BeforeEach
     void setUp() {
@@ -119,7 +123,7 @@ class OtpConcurrencyDbTest {
         long started = System.nanoTime();
         List<String> outcomes = race(40, () -> {
             try {
-                auth.verifyLoginOtp(user.getEmail(), wrong, new MockHttpServletResponse());
+                auth.verifyLoginOtp(user.getEmail(), wrong, challenge, new MockHttpServletResponse());
                 return "OK";
             } catch (ApiException ex) {
                 return String.valueOf(ex.getStatus().value());
@@ -160,17 +164,46 @@ class OtpConcurrencyDbTest {
     /** NV-03: the sixth code inside the window is refused. */
     @Test
     void theSixthRequestInsideTheWindowIsRefused() {
-        for (int i = 0; i < 5; i++) otp.issue(user, OtpPurpose.LOGIN);
+        for (int i = 0; i < 5; i++) otp.issueSignIn(user, OtpPurpose.LOGIN, HOME);
 
-        assertThatThrownBy(() -> otp.issue(user, OtpPurpose.LOGIN))
+        assertThatThrownBy(() -> otp.issueSignIn(user, OtpPurpose.LOGIN, HOME))
                 .isInstanceOf(ApiException.class)
                 .satisfies(ex -> assertThat(((ApiException) ex).getStatus()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
+    }
+
+    /* ---------- the lockout (audit findings 1 and 2) ---------- */
+
+    /**
+     * Someone who only knows the address: guesses without the challenge, then asks for all the codes
+     * their network is allowed and spends every guess on them. The owner's code still signs in.
+     */
+    @Test
+    void aStrangerCannotUseUpTheOwnersCodeOrLimits() {
+        String code = issueAndCapture(HOME);
+        String mine = challenge;
+        for (int i = 0; i < 40; i++) {
+            assertThat(verifyOutcome(code, "made-up-" + i)).isEqualTo("Invalid or expired code");
+        }
+        for (int i = 0; i < 5; i++) {
+            String theirs = issueAndCapture(ELSEWHERE);
+            String wrong = theirs.equals("000000") ? "111111" : "000000";
+            for (int g = 0; g < MAX_ATTEMPTS; g++) verifyOutcome(wrong);
+        }
+        assertThatThrownBy(() -> otp.issueSignIn(user, OtpPurpose.LOGIN, ELSEWHERE)).isInstanceOf(ApiException.class);
+
+        assertThat(verifyOutcome(code, mine)).isEqualTo("OK");
+        // And the owner can still ask for another.
+        assertThat(verifyOutcome(issueAndCapture(HOME))).isEqualTo("OK");
     }
 
     /* ---------- helpers ---------- */
 
     private String issueAndCapture() {
-        otp.issue(user, OtpPurpose.LOGIN);
+        return issueAndCapture(HOME);
+    }
+
+    private String issueAndCapture(String network) {
+        challenge = otp.issueSignIn(user, OtpPurpose.LOGIN, network);
         ArgumentCaptor<EmailMessage> sent = ArgumentCaptor.forClass(EmailMessage.class);
         verify(email, atLeastOnce()).send(sent.capture());
         String body = sent.getValue().textBody();
@@ -180,8 +213,12 @@ class OtpConcurrencyDbTest {
     }
 
     private String verifyOutcome(String code) {
+        return verifyOutcome(code, challenge);
+    }
+
+    private String verifyOutcome(String code, String withChallenge) {
         try {
-            otp.verify(user, code, OtpPurpose.LOGIN);
+            otp.verifySignIn(user, code, OtpPurpose.LOGIN, withChallenge);
             return "OK";
         } catch (RuntimeException ex) {
             return ex.getMessage();

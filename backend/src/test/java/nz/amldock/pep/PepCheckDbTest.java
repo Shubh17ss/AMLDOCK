@@ -484,6 +484,34 @@ class PepCheckDbTest {
                 .allSatisfy(x -> assertThat(x.pep()).isNull());
     }
 
+    /**
+     * At the limit the owner still saves, nothing more is queued, and the old pass is marked as
+     * being for earlier details. Replaced runs are free: they never reached the screening service.
+     */
+    @Test
+    void anOwnerPastTheCheckLimitSavesButIsNotScreenedAgain() {
+        Long deal = newDeal();
+        Long owner = unscreened(deal, "Capped " + suffix);
+        for (int i = 0; i < 3; i++) run(owner, "SUPERSEDED");
+        for (int i = 0; i < settings.maxChecksPerOwner() - 1; i++) run(owner, "PASSED");
+        assertThat(pep.view(deal, owner).limitReached()).isFalse();
+        run(owner, "PASSED");
+
+        ownership.updateNode(deal, owner, update(Map.of("person", Map.of("countryOfResidence", "AU"))));
+
+        PepViewDto view = pep.view(deal, owner);
+        assertThat(view.limitReached()).isTrue();
+        assertThat(view.outOfDate()).isTrue();
+        assertThat(view.latest().status()).isEqualTo(PepCheckStatus.PASSED);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pep_check WHERE ownership_node_id = :n AND status = 'PENDING'",
+                Map.of("n", owner), Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT b.country_of_residence FROM beneficial_owner b"
+                + " JOIN ownership_node n ON n.beneficial_owner_id = b.id WHERE n.id = :n",
+                Map.of("n", owner), String.class)).isEqualTo("AU");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> pep.runManual(deal, owner))
+                .hasMessageContaining("PEP checks it can have");
+    }
+
     private static IndividualRowDto rowFor(List<IndividualRowDto> rows, Long nodeId) {
         return rows.stream().filter(r -> r.nodeId().equals(nodeId)).findFirst().orElseThrow();
     }

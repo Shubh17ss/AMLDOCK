@@ -230,6 +230,7 @@ export function DealDetailsForm({
             label="Transaction purpose"
             value={form.transactionPurpose}
             onChange={setField('transactionPurpose')}
+            inputProps={{ maxLength: 4000 }}
             multiline
             minRows={3}
             fullWidth

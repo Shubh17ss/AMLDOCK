@@ -21,7 +21,7 @@ final class PepFixtures {
     static PepSettings settings(boolean enabled, String baseUrl) {
         return new PepSettings(enabled, baseUrl, "test-key", "default", "logic-v2", 0.7, 5,
                 Duration.ofHours(24), Duration.ofDays(7), 3, Duration.ofMinutes(5),
-                Duration.ofSeconds(2), Duration.ofSeconds(5));
+                Duration.ofSeconds(2), Duration.ofSeconds(5), 15);
     }
 
     static OwnershipNode individual(Long id, String name, LocalDate dob) {

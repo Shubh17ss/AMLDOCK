@@ -27,7 +27,7 @@ const LEVEL_1_CAN = [
   'Approve a deal’s risk rating, or override it with a written reason',
   'Mark CDD Assurance on signed-off deals',
   'Delay CDD on a deal before it is verified',
-  'Delete deals and register records: document versions, suspicious activity reports, fund transactions, training courses, providers and sessions',
+  'Delete deals that have never been signed off, and register records: document versions, suspicious activity reports, fund transactions, training courses, providers and sessions',
   'Upload compliance documents, and set and complete their review dates',
   'Record suspicious activity reports and international fund transactions',
   'Add, edit, suspend and remove any user in your reporting entity — Senior Managers, compliance and support officers included',
@@ -43,10 +43,11 @@ const LEVEL_1_CAN = [
 const LEVEL_1_CANNOT = [
   'Change your own role or branch, suspend yourself or delete yourself — a Level 1 colleague does that',
   'Force a deal into a status outside the normal moves — there is no status override',
+  'Delete a deal that has been signed off, even if it was reopened — only AMLDOCK can',
   'Edit or delete AMLDOCK training, or see its answers — it is set by AMLDOCK for every reporting entity',
   'Change a verified or closed deal without taking it back to In review or New first',
   'Edit locked entity details (name, NZBN/ABN, country) yourself — use Contact Support',
-  'Open the Audit Log — that is the platform administrator’s',
+  'Open the Audit Log, or the activity log on compliance documents — those are the platform administrator’s',
 ];
 
 const LEVEL_2_CAN = [
@@ -59,7 +60,7 @@ const LEVEL_2_CAN = [
   'Approve a deal’s risk rating, or override it with a written reason',
   'Mark CDD Assurance on your branch’s signed-off deals',
   'Delay CDD on a branch deal before it is verified',
-  'Delete any deal in your branch',
+  'Delete any deal in your branch that has never been signed off',
   'Grant or revoke an agent’s access to any deal in your branch',
   'Add notes to your branch’s deals',
   'Complete your training in My Training — AMLDOCK training included — and choose your email notifications on your Profile',
@@ -87,6 +88,7 @@ const AGENT_CAN = [
 
 const AGENT_CANNOT = [
   'See another agent’s deals unless they give you access',
+  'Open a branch’s deals once you have left it, including ones you created — if you work in several branches, switch branch to see each one’s deals',
   'Change a deal once it is verified — a branch admin, sales manager or compliance officer can reopen it',
   'Delete a deal that is on hold, verified or closed, or one somebody else created',
   'Verify the owners in the ownership structure — a branch admin, sales manager or compliance officer checks them',

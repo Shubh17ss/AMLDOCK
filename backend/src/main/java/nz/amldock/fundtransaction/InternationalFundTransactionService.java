@@ -125,8 +125,7 @@ public class InternationalFundTransactionService {
         if (!pdfContentType || !pdfExtension) {
             throw new BadRequestException("Only PDF files can be uploaded");
         }
-        InternationalFundTransaction t = transactions.findById(id)
-                .orElseThrow(() -> new NotFoundException("Transaction " + id + " not found"));
+        InternationalFundTransaction t = transactions.findById(id).orElseThrow(() -> notFound(id));
         UserPrincipal actor = currentPrincipal();
         assertSameScope(actor, t);
         scope.assertWritable(t.getRealEstateFirmId(), t.getFirmBranchId());
@@ -151,14 +150,13 @@ public class InternationalFundTransactionService {
         t.setSizeBytes(req.sizeBytes());
         t.setDocumentStatus(DocumentStatus.PENDING);
 
-        String url = storage.presignIncomingUpload(key, req.contentType(), uploadTtl);
+        String url = storage.presignIncomingUpload(key, req.contentType(), req.sizeBytes(), uploadTtl);
         return new UploadUrlResponse(t.getId(), key, url, req.contentType(), (int) uploadTtl.toSeconds());
     }
 
     @Transactional
     public FundTransactionDto confirmUpload(Long id) {
-        InternationalFundTransaction t = transactions.findById(id)
-                .orElseThrow(() -> new NotFoundException("Transaction " + id + " not found"));
+        InternationalFundTransaction t = transactions.findById(id).orElseThrow(() -> notFound(id));
         // Scope first: the idempotent return below must not hand another firm's entry back.
         UserPrincipal actor = currentPrincipal();
         assertSameScope(actor, t);
@@ -187,12 +185,11 @@ public class InternationalFundTransactionService {
     // Not readOnly — writes a DOCUMENT_DOWNLOADED audit row.
     @Transactional
     public DownloadUrlResponse presignDownload(Long id) {
-        InternationalFundTransaction t = transactions.findById(id)
-                .orElseThrow(() -> new NotFoundException("Transaction " + id + " not found"));
+        InternationalFundTransaction t = transactions.findById(id).orElseThrow(() -> notFound(id));
+        assertSameScope(currentPrincipal(), t);
         if (t.getDocumentStatus() != DocumentStatus.ACTIVE || t.getS3Key() == null) {
             throw new NotFoundException("Transaction " + id + " has no attached document");
         }
-        assertSameScope(currentPrincipal(), t);
         String url = storage.presignDownload(t.getS3Key(), t.getOriginalFilename(), downloadTtl);
         audit.record(AuditAction.DOCUMENT_DOWNLOADED, ENTITY_TYPE, t.getId(),
                 "Download URL issued for " + t.getOriginalFilename());
@@ -202,14 +199,13 @@ public class InternationalFundTransactionService {
     /** Deletes are gated by {@link #mayDeleteEntry} — and by @PreAuthorize on the controller. */
     @Transactional
     public void delete(Long id) {
-        InternationalFundTransaction t = transactions.findById(id)
-                .orElseThrow(() -> new NotFoundException("Transaction " + id + " not found"));
+        InternationalFundTransaction t = transactions.findById(id).orElseThrow(() -> notFound(id));
         UserPrincipal actor = currentPrincipal();
+        if (actor.role() != Role.ROOT) assertSameScope(actor, t);
         if (!mayDeleteEntry(actor, t)) {
             throw new ForbiddenException("Only ROOT, a compliance officer, a senior manager, or finance"
                     + " for its own branch's entries, may delete a register entry");
         }
-        if (actor.role() != Role.ROOT) assertSameScope(actor, t);
         scope.assertWritable(t.getRealEstateFirmId(), t.getFirmBranchId());
 
         if (t.getS3Key() != null) {
@@ -242,7 +238,6 @@ public class InternationalFundTransactionService {
         return branch.getId();
     }
 
-    /** A user may only touch entries in their own firm's register (ROOT: any, incl. the firm-less one). */
     /**
      * Who may remove an entry, or replace its confirmed attachment (which destroys the old one):
      * the firm's compliance staff and ROOT ({@link Role#canDeleteRecords()}), and FINANCE for an
@@ -259,16 +254,21 @@ public class InternationalFundTransactionService {
                 && t.getFirmBranchId().equals(actor.firmBranchId());
     }
 
+    private static NotFoundException notFound(Long id) {
+        return new NotFoundException("Transaction " + id + " not found");
+    }
+
+    /**
+     * A user may only touch entries in their own firm's register (ROOT: any). Anything else
+     * answers exactly as an id that doesn't exist: ids are sequential, and a different answer
+     * would show which ones other firms have. So this comes before any check on the row's state.
+     */
     private static void assertSameScope(UserPrincipal actor, InternationalFundTransaction t) {
         boolean sameFirm = actor.realEstateFirmId() == null
                 ? t.getRealEstateFirmId() == null
                 : actor.realEstateFirmId().equals(t.getRealEstateFirmId());
-        if (!sameFirm && !actor.role().seesAllFirms()) {
-            throw new ForbiddenException("This transaction belongs to another firm");
-        }
-        if (!actor.reachesBranch(t.getFirmBranchId())) {
-            throw new ForbiddenException("This transaction belongs to another branch");
-        }
+        if (!sameFirm && !actor.role().seesAllFirms()) throw notFound(t.getId());
+        if (!actor.reachesBranch(t.getFirmBranchId())) throw notFound(t.getId());
     }
 
     private FundTransactionDto toDto(InternationalFundTransaction t) {

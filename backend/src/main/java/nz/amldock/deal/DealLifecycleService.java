@@ -302,7 +302,8 @@ public class DealLifecycleService {
 
     /**
      * Read scope:
-     *   AGENT / AGENT_PA           → own deals, and deals they have been added to
+     *   AGENT / AGENT_PA           → own deals, and deals they have been added to, in the branch
+     *                                they are working in
      *   ADMIN / SALES_MANAGER /
      *     AUDIT                    → any deal in their branch (AUDIT reads only — see AuditReadOnlyFilter)
      *   AML_COMPLIANCE_OFFICER /
@@ -319,10 +320,11 @@ public class DealLifecycleService {
                 if (!actor.id().equals(deal.getCreatedByUserId()) && !isGranted(deal, actor)) {
                     throw new ForbiddenException("Not your deal");
                 }
-                // And only while they still work for the deal's firm. Authorship and grants are
-                // never revoked when a user is moved, so without this an agent moved to another
-                // firm kept reading the old firm's deals (NV-07).
+                // And only while they work in the deal's branch. Authorship and grants are never
+                // revoked when a user is moved, so without this an agent moved to another firm
+                // (NV-07) or another branch (audit finding 31) kept the deals they left behind.
                 assertSameFirm(actor, branchFirmId);
+                assertSameBranch(actor, deal);
             }
             case ADMIN, SALES_MANAGER, AUDIT -> assertSameBranch(actor, deal);
             case AML_COMPLIANCE_OFFICER, AML_SUPPORT_OFFICER, SENIOR_MANAGER -> {
@@ -361,8 +363,9 @@ public class DealLifecycleService {
             if (!actor.id().equals(deal.getCreatedByUserId()) && !isGranted(deal, actor)) {
                 throw new ForbiddenException("Not your deal");
             }
-            // Same firm binding as assertCanRead (NV-07).
+            // Same firm and branch binding as assertCanRead.
             assertSameFirm(actor, dealFirmId);
+            assertSameBranch(actor, deal);
             assertBranchWritable(deal);
             return;
         }

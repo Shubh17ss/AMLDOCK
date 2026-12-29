@@ -22,9 +22,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Reads and writes deal notification preferences, for the signed-in user and — for officers — for
@@ -185,6 +187,7 @@ public class NotificationPreferenceService {
     private NotificationPreferenceGridDto apply(Placement target,
                                                 UpdateNotificationPreferencesRequest req) {
         Long actorId = currentPrincipal().id();
+        assertNoRepeats(req.preferences());
 
         for (UpdateNotificationPreferencesRequest.Entry e : req.preferences()) {
             assertBranchInScope(target, e.firmBranchId());
@@ -212,6 +215,21 @@ public class NotificationPreferenceService {
                 "Updated " + req.preferences().size() + " deal notification preference(s) for "
                         + target.user().getEmail());
         return grid(target);
+    }
+
+    /**
+     * Each branch and event at most once. With every branch also checked against the user's own
+     * below, that holds a request to the size of their grid, however long a list is sent
+     * (audit finding 44) — and leaves no question which of two answers for one toggle wins.
+     */
+    private static void assertNoRepeats(List<UpdateNotificationPreferencesRequest.Entry> entries) {
+        record Toggle(Long branchId, DealNotificationEvent event) {}
+        Set<Toggle> seen = new HashSet<>();
+        for (UpdateNotificationPreferencesRequest.Entry e : entries) {
+            if (!seen.add(new Toggle(e.firmBranchId(), e.eventType()))) {
+                throw new BadRequestException("The same notification setting is listed twice");
+            }
+        }
     }
 
     /* ---------- authorization ---------- */

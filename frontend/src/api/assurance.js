@@ -1,4 +1,5 @@
 import { apiClient } from './client.js';
+import { path } from './path.js';
 import { compact } from './deals.js';
 
 // The assurance register: compliance's second look at deals it has already signed off.
@@ -29,7 +30,7 @@ export async function listAssurance(params = {}) {
  * replaces whatever was recorded before.
  */
 export async function updateAssurance(dealId, versionNo, { status, issues = [] }) {
-  const { data } = await apiClient.put(`/deals/${dealId}/versions/${versionNo}/assurance`, {
+  const { data } = await apiClient.put(path`/deals/${dealId}/versions/${versionNo}/assurance`, {
     status, issues,
   });
   return data;

@@ -34,8 +34,8 @@ public interface DealNotificationPreferenceRepository
      * <p>Preferences are already branch-keyed, so the branch column has done most of the scoping
      * by the time this runs; the agents-hear-only-about-their-deals rule is the one piece that
      * cannot be, and is the last predicate below. "Their deals" means the ones they created or were
-     * added to ({@code deal_user}), exactly as {@code assertCanRead} grants. Added agents are always
-     * from the deal's own branch ({@code DealUserService}), so the branch predicate still holds.
+     * added to ({@code deal_user}), and only while they hold a seat in the deal's branch: the branch
+     * predicate applies to agents too, exactly as {@code assertCanRead} does.
      *
      * <p>Role and placement are the recipient's membership in the deal's entity, not their account's
      * home: an officer serving two entities is mailed about both, each as what they are there.
@@ -62,10 +62,10 @@ public interface DealNotificationPreferenceRepository
              WHERE u.is_active
                AND b.is_active
                AND f.is_active
-               AND m.role IN ('AGENT','AGENT_PA','ADMIN','SALES_MANAGER','AUDIT','FINANCE',
+               AND m.role IN ('AGENT','AGENT_PA','ADMIN','SALES_MANAGER','AUDIT',
                               'AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')
                AND (
-                     (m.role IN ('ADMIN','SALES_MANAGER','AGENT','AGENT_PA','AUDIT','FINANCE')
+                     (m.role IN ('ADMIN','SALES_MANAGER','AGENT','AGENT_PA','AUDIT')
                         AND m.firm_branch_id = b.id)
                   OR m.role IN ('AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')
                    )

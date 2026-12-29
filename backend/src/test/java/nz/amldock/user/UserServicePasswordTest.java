@@ -34,19 +34,20 @@ class UserServicePasswordTest {
     @Mock PasswordEncoder encoder;
     @Mock RefreshTokenRepository refreshTokens;
     @Mock TokenStateCache tokenStates;
+    @Mock nz.amldock.auth.otp.OtpCodeRepository otpCodes;
 
     UserService service;
     User root;
 
     @BeforeEach
     void setUp() {
-        service = new UserService(users, firms, branches, encoder, refreshTokens, tokenStates,
+        service = new UserService(users, firms, branches, encoder, refreshTokens, tokenStates, otpCodes,
                 mock(FirmMembershipRepository.class), mock(MembershipService.class));
         root = new User();
         ReflectionTestUtils.setField(root, "id", 1L);
         root.setRole(Role.ROOT);
         root.setPasswordHash("old-hash");
-        when(users.findById(1L)).thenReturn(Optional.of(root));
+        org.mockito.Mockito.lenient().when(users.findById(1L)).thenReturn(Optional.of(root));
     }
 
     @Test
@@ -73,14 +74,37 @@ class UserServicePasswordTest {
     }
 
     @Test
-    void resetPassword_revokesAllRefreshTokens() {
+    void resettingAnotherAdministratorEndsTheirSessions() {
         when(encoder.encode("new-password")).thenReturn("new-hash");
 
-        service.resetPassword(1L, "new-password");
+        service.resetPassword(actor(2L), 1L, "new-password");
 
         assertThat(root.getPasswordHash()).isEqualTo("new-hash");
         verify(refreshTokens).revokeAllForUser(eq(1L), any());
         assertThat(root.getTokenVersion()).isEqualTo(1);
         verify(tokenStates).evictAfterCommit(1L);
+    }
+
+    /** Audit finding 14: this asks for no current password, so it is never a way to set your own. */
+    @Test
+    void nobodyResetsTheirOwnPassword() {
+        assertThatThrownBy(() -> service.resetPassword(actor(1L), 1L, "new-password"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Profile");
+
+        assertThat(root.getPasswordHash()).isEqualTo("old-hash");
+        assertThat(root.getTokenVersion()).isZero();
+    }
+
+    /** A sign-in begun with the old password must not be finished after it changes. */
+    @Test
+    void endingSessionsCancelsTheCodesAlreadySent() {
+        service.endSessions(root);
+
+        verify(otpCodes).consumeAllOutstanding(eq(1L), any());
+    }
+
+    private static UserPrincipal actor(Long id) {
+        return new UserPrincipal(id, "root" + id + "@amldock.com", null, Role.ROOT, null, null, true);
     }
 }

@@ -1,4 +1,5 @@
 import { apiClient } from './client.js';
+import { path } from './path.js';
 
 // Platform Console › Notify (ROOT sends and manages), and the banner every signed-in user sees.
 
@@ -18,7 +19,7 @@ export async function announcementAudienceCount() {
 }
 
 export async function endAnnouncementBanner(id) {
-  await apiClient.post(`/announcements/${id}/end-banner`);
+  await apiClient.post(path`/announcements/${id}/end-banner`);
 }
 
 export async function activeAnnouncements() {
@@ -27,5 +28,5 @@ export async function activeAnnouncements() {
 }
 
 export async function dismissAnnouncement(id) {
-  await apiClient.post(`/announcements/${id}/dismiss`);
+  await apiClient.post(path`/announcements/${id}/dismiss`);
 }

@@ -142,6 +142,12 @@ public class DealVersionService {
         });
     }
 
+    /** How many times this deal has been signed off. */
+    @Transactional(readOnly = true)
+    public long countOf(Long dealId) {
+        return versions.countByDealId(dealId);
+    }
+
     /* ---------- the copy itself ---------- */
 
     private void snapshot(Deal deal, UserPrincipal actor, String note) {

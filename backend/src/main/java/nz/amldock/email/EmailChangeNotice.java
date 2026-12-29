@@ -87,7 +87,7 @@ public class EmailChangeNotice {
      * plausible or somewhere it should not have. Short local parts are masked entirely rather than
      * padded out to a fixed width, which would leak nothing but suggest a length that is wrong.
      */
-    static String mask(String address) {
+    public static String mask(String address) {
         if (address == null || address.isBlank()) return "a new address";
         int at = address.indexOf('@');
         if (at < 1) return "a new address";

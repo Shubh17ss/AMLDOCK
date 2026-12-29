@@ -142,7 +142,9 @@ export function UsersAdminPage() {
                   // One row per seat: someone in several branches is listed once in each.
                   key={u.membershipId ?? `user-${u.id}`}
                   user={u}
-                  canResetPassword={isRoot && u.role === 'ROOT'}
+                  // For another administrator who lost theirs. Your own is changed on your Profile
+                  // page, with the current one; the server refuses it here.
+                  canResetPassword={isRoot && u.role === 'ROOT' && u.id !== currentUser?.userId}
                   canEdit={canEdit(u)}
                   canDelete={canManage(u)}
                   // Mirrors the server: whoever may manage a user may suspend them, and so may their

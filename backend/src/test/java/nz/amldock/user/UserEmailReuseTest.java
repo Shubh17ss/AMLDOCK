@@ -48,6 +48,7 @@ class UserEmailReuseTest {
     @Mock PasswordEncoder encoder;
     @Mock RefreshTokenRepository refreshTokens;
     @Mock TokenStateCache tokenStates;
+    @Mock nz.amldock.auth.otp.OtpCodeRepository otpCodes;
 
     UserService service;
     MembershipService membershipService;
@@ -63,7 +64,7 @@ class UserEmailReuseTest {
     void setUp() {
         memberships = new MembershipFixture();
         membershipService = new MembershipService(memberships.repo, users, firms);
-        service = new UserService(users, firms, branches, encoder, refreshTokens, tokenStates,
+        service = new UserService(users, firms, branches, encoder, refreshTokens, tokenStates, otpCodes,
                 memberships.repo, membershipService);
 
         for (long firmId : new long[] {1L, 2L}) {
