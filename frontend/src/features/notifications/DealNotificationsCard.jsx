@@ -19,10 +19,13 @@ import { tokens } from '../../theme/theme.js';
 /**
  * The signed-in user's own deal email toggles, for the Profile page.
  *
- * Two shapes from one payload. Branch-level staff have exactly one branch, so they get a switch per
- * event and never see the word "branch". Compliance officers and senior managers have no branch of
- * their own and see deals across the whole firm, so they choose branch by branch — a firm can hold
- * up to a hundred, hence the search box and the select-all row.
+ * Two shapes from one payload. Someone who works in a single branch gets a switch per event and no
+ * table. Everyone else chooses branch by branch: compliance officers and senior managers, who see
+ * deals across the whole firm, and branch staff who hold a seat in more than one branch. A firm can
+ * hold up to a hundred branches, hence the search box and the select-all row.
+ *
+ * Which branches appear is the server's answer, not something read off the session's role: a user
+ * may hold a different role in each branch, and the session names only one of them.
  */
 export function DealNotificationsCard() {
   const { user } = useAuth();
@@ -31,12 +34,11 @@ export function DealNotificationsCard() {
   const [search, setSearch] = useState('');
 
   const eligible = canReceiveDealNotifications(user?.role);
-  const perBranch = choosesNotificationsPerBranch(user?.role);
+  const firmWide = choosesNotificationsPerBranch(user?.role);
 
   const prefsQ = useQuery({
     queryKey: ['notification-preferences', 'me'],
     queryFn: getMyNotificationPreferences,
-    enabled: eligible,
   });
 
   const save = useMutation({
@@ -81,7 +83,15 @@ export function DealNotificationsCard() {
   const toggleAll = (eventType, enabled) =>
     save.mutateAsync(visible.map((b) => ({ firmBranchId: b.id, eventType, enabled })));
 
-  if (!eligible) {
+  if (prefsQ.isLoading) {
+    return <Section><Typography variant="body2" sx={{ color: tokens.muted }}>Loading…</Typography></Section>;
+  }
+
+  if (prefsQ.isError) {
+    return <Section><Alert severity="error">Could not load your notification preferences.</Alert></Section>;
+  }
+
+  if (branches.length === 0 && !eligible) {
     return (
       <Section>
         <Typography variant="body2" sx={{ color: tokens.muted }}>
@@ -90,14 +100,6 @@ export function DealNotificationsCard() {
         </Typography>
       </Section>
     );
-  }
-
-  if (prefsQ.isLoading) {
-    return <Section><Typography variant="body2" sx={{ color: tokens.muted }}>Loading…</Typography></Section>;
-  }
-
-  if (prefsQ.isError) {
-    return <Section><Alert severity="error">Could not load your notification preferences.</Alert></Section>;
   }
 
   if (branches.length === 0) {
@@ -110,8 +112,8 @@ export function DealNotificationsCard() {
     );
   }
 
-  // ── Branch-level staff: one switch per event, no branch dimension to show ──
-  if (!perBranch) {
+  // ── Branch staff in a single branch: one switch per event, no branch dimension to show ──
+  if (!firmWide && branches.length === 1) {
     const only = branches[0];
     return (
       <Section subtitle={`Deals at ${only.name}`}>
@@ -133,9 +135,13 @@ export function DealNotificationsCard() {
     );
   }
 
-  // ── Firm-level staff: a branch × event grid ──
+  // ── Firm-level staff, and branch staff in several branches: a branch × event grid ──
   return (
-    <Section subtitle="You see deals across the whole entity, so choose branch by branch.">
+    <Section
+      subtitle={firmWide
+        ? 'You see deals across the whole entity, so choose branch by branch.'
+        : 'You work in more than one branch, so choose branch by branch.'}
+    >
       <Stack spacing={2}>
         {branches.length > 8 && (
           <SearchField value={search} onChange={setSearch} placeholder="Filter branches…" />
@@ -152,18 +158,19 @@ export function DealNotificationsCard() {
             </TableHead>
             <TableBody>
               {/* Select-all, scoped to what the filter is showing rather than to every branch —
-                  otherwise it would silently change rows the user cannot see. */}
+                  otherwise it would silently change rows the user cannot see. On while any of
+                  them is on, off only once all of them are: turning one branch off must not make
+                  the rest look switched off too. */}
               <TableRow>
                 <TableCell sx={{ color: tokens.muted }}>
                   All {search ? 'matching ' : ''}branches
                 </TableCell>
                 {DEAL_NOTIFICATION_EVENTS.map((e) => {
-                  const on = visible.filter((b) => b.events[e.id]?.enabled).length;
+                  const anyOn = visible.some((b) => b.events[e.id]?.enabled);
                   return (
                     <TableCell key={e.id} align="center">
                       <InstantSwitch
-                        checked={visible.length > 0 && on === visible.length}
-                        indeterminate={on > 0 && on < visible.length}
+                        checked={anyOn}
                         disabled={visible.length === 0}
                         onToggle={(enabled) => toggleAll(e.id, enabled)}
                       />
