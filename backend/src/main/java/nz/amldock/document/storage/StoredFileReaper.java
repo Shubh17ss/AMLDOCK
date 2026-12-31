@@ -37,6 +37,16 @@ public class StoredFileReaper {
              WHERE v.deal_id IN (%1$s)
             """;
 
+    /**
+     * Every vetting document kept on a set of people, in any reporting entity: the rows cascade
+     * with the account. {@code %1$s} is a subquery (or parameter) yielding the user ids.
+     */
+    public static final String VETTING_KEYS_OF_USERS = """
+            SELECT vd.s3_key FROM user_vetting_document vd
+              JOIN user_vetting uv ON uv.id = vd.user_vetting_id
+             WHERE uv.app_user_id IN (%1$s)
+            """;
+
     private final FileStorageService storage;
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -61,7 +71,7 @@ public class StoredFileReaper {
     /** Deletes the objects once the surrounding transaction commits, or now if there is none. */
     public void deleteAfterCommit(Collection<String> keys) {
         if (keys.isEmpty()) return;
-        List<String> snapshot = List.copyOf(keys);
+        List<String> snapshot = keys.stream().distinct().toList();
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
             deleteAll(snapshot);
             return;

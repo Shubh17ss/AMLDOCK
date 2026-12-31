@@ -28,6 +28,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -127,6 +128,13 @@ class FirmOffboardingDbTest {
                 + " document_type, uploaded_by_user_id) VALUES (:d, :k, 'p.pdf', 'application/pdf', 1,"
                 + " 'NZ_PASSPORT', :u)", Map.of("d", deal, "k", key, "u", agent));
 
+        String agentVetting = vettingFile(agent, firm);
+        String officerVetting = vettingFile(officer, firm);
+        // From an entity the agent has since left: goes with their account.
+        String formerVetting = vettingFile(agent, other);
+        // The other entity's own record on someone who stays.
+        String otherVetting = vettingFile(officer, other);
+
         FirmDeletionService.Preview preview = deletion.preview(firm);
         assertThat(preview.eligible()).isTrue();
         assertThat(preview.blockers()).isEmpty();
@@ -141,6 +149,10 @@ class FirmOffboardingDbTest {
         assertThat(jdbc.queryForObject("SELECT real_estate_firm_id FROM app_user WHERE id = :id",
                 Map.of("id", officer), Long.class)).isEqualTo(other);
         verify(storage).delete(key);
+        verify(storage).delete(agentVetting);
+        verify(storage).delete(officerVetting);
+        verify(storage).delete(formerVetting);
+        verify(storage, never()).delete(otherVetting);
     }
 
     @Test
@@ -217,6 +229,18 @@ class FirmOffboardingDbTest {
         p.put("a", active);
         jdbc.update("INSERT INTO firm_membership (app_user_id, real_estate_firm_id, firm_branch_id, role, is_active)"
                 + " VALUES (:u, :f, :b, :r, :a)", p);
+    }
+
+    /** A stored vetting document on {@code userId}, kept by {@code firmId}. Returns its key. */
+    private String vettingFile(Long userId, Long firmId) {
+        Long vetting = insert("INSERT INTO user_vetting (app_user_id, real_estate_firm_id) VALUES (:u, :f) RETURNING id",
+                Map.of("u", userId, "f", firmId));
+        String key = "user-vetting/" + UUID.randomUUID() + ".pdf";
+        insert("INSERT INTO user_vetting_document (user_vetting_id, s3_key, original_filename, content_type,"
+                + " size_bytes, document_status, uploaded_by_user_id)"
+                + " VALUES (:v, :k, 'police.pdf', 'application/pdf', 1, 'ACTIVE', :u) RETURNING id",
+                Map.of("v", vetting, "k", key, "u", officer));
+        return key;
     }
 
     private Long deal(Long branchId, Long creator) {
