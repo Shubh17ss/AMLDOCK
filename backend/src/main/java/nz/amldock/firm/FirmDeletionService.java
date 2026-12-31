@@ -161,7 +161,12 @@ public class FirmDeletionService {
                 UNION SELECT cf.s3_key FROM training_course_file cf
                         JOIN training_course c ON c.id = cf.training_course_id
                        WHERE c.real_estate_firm_id = :f
+                UNION SELECT vd.s3_key FROM user_vetting_document vd
+                        JOIN user_vetting uv ON uv.id = vd.user_vetting_id
+                       WHERE uv.real_estate_firm_id = :f
                 """, f));
+        // And what an entity they had since left kept on the people whose accounts are going.
+        keys.addAll(files.keys(StoredFileReaper.VETTING_KEYS_OF_USERS.formatted(DOOMED_USERS), f));
 
         // 2. People who also belong to another entity keep their account and lose only this
         //    membership. Through the entities, flushed, before any SQL below.

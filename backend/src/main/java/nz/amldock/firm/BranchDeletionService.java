@@ -186,6 +186,7 @@ public class BranchDeletionService {
                         JOIN training_course c ON c.id = f.training_course_id
                        WHERE c.firm_branch_id = :b
                 """, b));
+        keys.addAll(files.keys(StoredFileReaper.VETTING_KEYS_OF_USERS.formatted(DOOMED_USERS), b));
 
         // 2. Members who also belong to another entity keep their account; only this membership
         //    goes. Done through the entities, and flushed, before any SQL below runs.

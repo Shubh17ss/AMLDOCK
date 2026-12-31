@@ -112,6 +112,8 @@ class BranchDeletionDbTest {
                 Map.of("u", officer, "f", firm));
         jdbc.update("INSERT INTO training_course_assignee (training_course_id, user_id) VALUES (:c, :u)",
                 Map.of("c", course, "u", agent));
+        String agentVetting = vettingFile(agent, firm);
+        String moverVetting = vettingFile(mover, firm2);
         Long survivor = deal(otherBranch, user(Role.AGENT, firm, otherBranch));
 
         BranchDeletionService.Preview preview = deletion.preview(branch);
@@ -140,6 +142,8 @@ class BranchDeletionDbTest {
         // Files go after commit, and only this branch's.
         verify(storage).delete(docKey);
         verify(storage).delete(complianceKey);
+        verify(storage).delete(agentVetting);
+        verify(storage, never()).delete(moverVetting);
     }
 
     @Test
@@ -228,6 +232,18 @@ class BranchDeletionDbTest {
         p.put("a", active);
         jdbc.update("INSERT INTO firm_membership (app_user_id, real_estate_firm_id, firm_branch_id, role, is_active)"
                 + " VALUES (:u, :f, :b, :r, :a)", p);
+    }
+
+    /** A stored vetting document on {@code userId}, kept by {@code firmId}. Returns its key. */
+    private String vettingFile(Long userId, Long firmId) {
+        Long vetting = insert("INSERT INTO user_vetting (app_user_id, real_estate_firm_id) VALUES (:u, :f) RETURNING id",
+                Map.of("u", userId, "f", firmId));
+        String key = "user-vetting/" + UUID.randomUUID() + ".pdf";
+        insert("INSERT INTO user_vetting_document (user_vetting_id, s3_key, original_filename, content_type,"
+                + " size_bytes, document_status, uploaded_by_user_id)"
+                + " VALUES (:v, :k, 'police.pdf', 'application/pdf', 1, 'ACTIVE', :u) RETURNING id",
+                Map.of("v", vetting, "k", key, "u", officer));
+        return key;
     }
 
     private Long deal(Long branchId, Long creator) {

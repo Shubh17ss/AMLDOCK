@@ -45,7 +45,7 @@ public class UserController {
      * managers, each within their own reporting entity (UserService holds that line). Mirrored by
      * USER_MANAGER_ROLES in frontend/src/auth/roles.js.
      */
-    private static final String USER_MANAGER_ROLES =
+    public static final String USER_MANAGER_ROLES =
             "hasAnyRole('ROOT','AML_COMPLIANCE_OFFICER','AML_SUPPORT_OFFICER','SENIOR_MANAGER')";
 
     private final UserService users;

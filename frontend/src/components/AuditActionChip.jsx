@@ -11,6 +11,7 @@ const COLOR = {
   USER_WELCOME_EMAIL_SENT: 'success',
   USER_WELCOME_EMAIL_FAILED: 'error',
   ROLE_CHANGED: 'warning',
+  USER_VETTING_UPDATED: 'info',
   DEAL_CREATED: 'info',
   DEAL_SUBMITTED_FOR_REVIEW: 'primary',
   DEAL_PUT_ON_HOLD: 'warning',

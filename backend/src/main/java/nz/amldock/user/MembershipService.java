@@ -358,7 +358,7 @@ public class MembershipService {
     }
 
     /** How a message names an account: the address alone no longer tells two accounts apart. */
-    static String label(User u) {
+    public static String label(User u) {
         return u.getPublicId() == null ? u.getEmail() : u.getEmail() + " (ID " + u.getPublicId() + ")";
     }
 
