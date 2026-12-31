@@ -32,6 +32,7 @@ const LEVEL_1_CAN = [
   'Record suspicious activity reports and international fund transactions',
   'Add, edit, suspend and remove any user in your reporting entity — Senior Managers, compliance and support officers included',
   'Change anyone’s role or branch: moving someone to an Entity Access role covers every branch, moving them to a branch role asks which branch',
+  'Record how each person was vetted — checklist, documents and notes — when editing them in Settings › Users',
   'Run staff training, and complete your own in My Training',
   'See AMLDOCK training in Staff Training, tagged AMLDOCK, and record your own people’s attendance on AMLDOCK sessions',
   'Add branches, up to the number declared for your reporting entity, and edit their details and the entity’s liaison and compliance contacts',

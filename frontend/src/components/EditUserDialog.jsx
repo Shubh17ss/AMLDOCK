@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControl,
+  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, FormControl,
   InputLabel, MenuItem, Select, Stack, TextField, Typography,
 } from '@mui/material';
 import { updateUser } from '../api/users.js';
+import { getUserVetting, saveUserVetting } from '../api/userVetting.js';
 import { listBranches } from '../api/firms.js';
 import { useFirmRef } from '../hooks/useFirmRef.js';
 import {
   assignableRoles, canChangeMemberRole, requiresBranch, roleLabel, roleLevel,
 } from '../auth/roles.js';
+import { VettingTabs } from '../features/vetting/VettingTabs.jsx';
+import { draftChanged, otherUnspecified, toDraft } from '../features/vetting/vettingDraft.js';
 import { emailFieldProps, isBadEmail } from '../utils/email.js';
 import { tokens } from '../theme/theme.js';
 
@@ -21,6 +24,10 @@ import { tokens } from '../theme/theme.js';
  * (UserService.update → MembershipService.change) and signs the person out, since their session
  * claims the old role. What the move will do is said here first, in the person's terms, so the
  * one who makes it is not surprised by it — see {@link impactOf}.
+ *
+ * <p>Below that, how the entity vetted them (features/vetting): one record per person per entity,
+ * so every branch row of theirs opens the same one. Not for ROOT, who belongs to no entity. Save
+ * covers its checklist and note; documents go up as they are picked.
  *
  * Props:
  *   target       the user row being edited (id, fullName, email, role, firmBranchId,
@@ -40,6 +47,10 @@ export function EditUserDialog({ target, firmId, currentUser, onClose }) {
 
   const [form, setForm] = useState({ fullName: '', email: '', role: '', firmBranchId: '' });
   const [error, setError] = useState(null);
+  const [vettingTab, setVettingTab] = useState('details');
+  // Null until the checklist or note is touched; what was loaded is shown until then.
+  const [vettingEdits, setVettingEdits] = useState(null);
+  const [vettingErrors, setVettingErrors] = useState(false);
 
   useEffect(() => {
     if (!target) return;
@@ -50,6 +61,9 @@ export function EditUserDialog({ target, firmId, currentUser, onClose }) {
       firmBranchId: target.firmBranchId ?? '',
     });
     setError(null);
+    setVettingTab('details');
+    setVettingEdits(null);
+    setVettingErrors(false);
     // The row's identity, not the object: a list refetch hands over a new object for the same seat.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target?.id, target?.membershipId]);
@@ -76,14 +90,39 @@ export function EditUserDialog({ target, firmId, currentUser, onClose }) {
     ? impactOf(target, form.role, needsBranch ? branchName(form.firmBranchId) : null, branchChanged)
     : [];
 
+  const hasVetting = Boolean(target) && target.role !== 'ROOT' && entityId != null;
+  const vettingKey = ['userVetting', target?.id ?? null, entityId];
+  const vettingSubject = { userId: target?.id, firmId: entityId, membershipId: target?.membershipId };
+  const vettingQ = useQuery({
+    queryKey: vettingKey,
+    queryFn: () => getUserVetting(vettingSubject),
+    enabled: hasVetting,
+    // Dropped on close: reopening must not start from an old version, which the server would refuse.
+    gcTime: 0,
+  });
+  const vettingDraft = vettingEdits ?? (vettingQ.data ? toDraft(vettingQ.data) : null);
+  const vettingChanged = hasVetting && draftChanged(vettingEdits, vettingQ.data);
+  const editVetting = (patch) => setVettingEdits((e) => ({ ...(e ?? toDraft(vettingQ.data)), ...patch }));
+
+  const accountChanged = Boolean(target)
+    && (form.fullName !== (target.fullName ?? '') || form.email !== (target.email ?? ''));
+
   const mut = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
+      // Vetting first: a change of role can fold away the seat this row names. Each part is sent
+      // only if it changed, so retrying after the second one failed doesn't repeat the first.
+      if (vettingChanged) {
+        const saved = await saveUserVetting(vettingSubject, vettingEdits);
+        qc.setQueryData(vettingKey, saved);
+        setVettingEdits(null);
+      }
+      if (!accountChanged && !seatChanged) return;
       const payload = { fullName: form.fullName, email: form.email };
       if (seatChanged) {
         payload.role = form.role;
         payload.firmBranchId = needsBranch && form.firmBranchId !== '' ? Number(form.firmBranchId) : null;
       }
-      return updateUser(target.id, payload, entityId, target.membershipId);
+      await updateUser(target.id, payload, entityId, target.membershipId);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['users'] });
@@ -100,13 +139,22 @@ export function EditUserDialog({ target, firmId, currentUser, onClose }) {
     // down from one has to pick a branch afresh.
     setForm((f) => ({ ...f, role, firmBranchId: requiresBranch(role) ? (f.firmBranchId ?? '') : '' }));
   };
-  const submit = (e) => { e.preventDefault(); mut.mutate(); };
+  const submit = (e) => {
+    e.preventDefault();
+    if (vettingChanged && otherUnspecified(vettingEdits)) {
+      // Take them to the field that is stopping the save.
+      setVettingErrors(true);
+      setVettingTab('details');
+      return;
+    }
+    mut.mutate();
+  };
 
   const branchMissing = mayChangeRole && needsBranch && (form.firmBranchId === '' || form.firmBranchId == null);
   const savable = form.fullName && form.email && !isBadEmail(form.email) && !branchMissing;
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
       <Box component="form" onSubmit={submit}>
         <DialogTitle>
           Edit user
@@ -181,6 +229,23 @@ export function EditUserDialog({ target, firmId, currentUser, onClose }) {
                   ? ' — your own role is changed by another compliance officer, support officer or senior manager.'
                   : ''}
               </Typography>
+            )}
+
+            {hasVetting && (
+              <>
+                <Divider />
+                <VettingTabs
+                  tab={vettingTab}
+                  onTabChange={setVettingTab}
+                  query={vettingQ}
+                  queryKey={vettingKey}
+                  subject={vettingSubject}
+                  draft={vettingDraft}
+                  onDraftChange={editVetting}
+                  showErrors={vettingErrors}
+                  disabled={mut.isPending}
+                />
+              </>
             )}
 
             {error && <Alert severity="error">{error}</Alert>}

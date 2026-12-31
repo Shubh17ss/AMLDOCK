@@ -28,6 +28,8 @@ public enum AuditAction {
     USER_WELCOME_EMAIL_SENT,
     USER_WELCOME_EMAIL_FAILED,
     ROLE_CHANGED,
+    /** The checklist or note on someone's vetting. Its documents use the DOCUMENT_ actions. */
+    USER_VETTING_UPDATED,
     DEAL_CREATED,
     // The lifecycle verbs. One per DealAction, plus the free-comment case. The column has
     // no DB CHECK, but it is mapped @Enumerated(STRING), so a value dropped from this enum
