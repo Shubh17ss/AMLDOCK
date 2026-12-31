@@ -16,7 +16,7 @@ import java.util.Map;
 
 /**
  * How many paid calls one person may cause in a day (audit findings 65 and 69). It bounds what a
- * stolen session can add to the Textract and OpenSanctions bills, and how much of the queues every
+ * stolen session can add to the AWS and OpenSanctions bills, and how much of the queues every
  * firm shares it can fill.
  *
  * <p>Follows the account across all its firms and branches. The day is New Zealand's, so it turns
@@ -38,13 +38,15 @@ public class BilledUsageLimit {
     public BilledUsageLimit(JdbcTemplate jdbc,
                             @Value("${amldock.ocr.scans-per-day:${OCR_SCANS_PER_DAY:200}}") int scans,
                             @Value("${amldock.pep.checks-per-day:${PEP_CHECKS_PER_DAY:200}}") int checks,
-                            @Value("${amldock.pep.lookups-per-day:${PEP_LOOKUPS_PER_DAY:200}}") int lookups) {
-        this(jdbc, scans, checks, lookups, Clock.systemUTC());
+                            @Value("${amldock.pep.lookups-per-day:${PEP_LOOKUPS_PER_DAY:200}}") int lookups,
+                            @Value("${amldock.eiv.links-per-day:${EIV_LINKS_PER_DAY:50}}") int eivLinks) {
+        this(jdbc, scans, checks, lookups, eivLinks, Clock.systemUTC());
     }
 
-    BilledUsageLimit(JdbcTemplate jdbc, int scans, int checks, int lookups, Clock clock) {
+    BilledUsageLimit(JdbcTemplate jdbc, int scans, int checks, int lookups, int eivLinks, Clock clock) {
         this.jdbc = jdbc;
-        this.perDay = Map.of(BilledCall.ID_SCAN, scans, BilledCall.PEP_CHECK, checks, BilledCall.PEP_LOOKUP, lookups);
+        this.perDay = Map.of(BilledCall.ID_SCAN, scans, BilledCall.PEP_CHECK, checks,
+                BilledCall.PEP_LOOKUP, lookups, BilledCall.EIV_LINK, eivLinks);
         this.clock = clock;
     }
 

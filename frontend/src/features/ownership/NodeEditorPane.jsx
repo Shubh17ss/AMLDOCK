@@ -8,7 +8,6 @@ import { ACCEPTED_DOCUMENT_TYPES } from '../../api/ownership.js';
 import { NodeFormFields, buildNodePayload } from './NodeFormFields.jsx';
 import { DocumentUploader } from '../../components/DocumentUploader.jsx';
 import { useToast } from '../../components/ToastProvider.jsx';
-import { ParkedPanel } from '../deal/review/ParkedPanel.jsx';
 import { isVerified } from './verificationDisplay.js';
 
 /**
@@ -278,13 +277,6 @@ export function NodeEditorPane({
             canMoveToProperty={!versionNodeDocs && !onCounterparty}
           />
         </Stack>
-      )}
-
-      {/* PEP has its own tab component, drawn by NodeDrawer. */}
-      {tab === 'echecks' && (
-        <ParkedPanel title="Electronic checks">
-          Identity and address verification against external registers will run from here, with each result kept against this node as evidence.
-        </ParkedPanel>
       )}
 
     </Box>

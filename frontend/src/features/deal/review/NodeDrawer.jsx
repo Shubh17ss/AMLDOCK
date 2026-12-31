@@ -6,16 +6,14 @@ import {
 import CloseIcon from '@mui/icons-material/Close';
 import { NodeEditorPane } from '../../ownership/NodeEditorPane.jsx';
 import { NodeVerificationTab } from '../../ownership/NodeVerificationTab.jsx';
+import { NodeEchecksTab } from '../../ownership/NodeEchecksTab.jsx';
 import { NodePepFooter, NodePepTab } from '../../ownership/NodePepTab.jsx';
 import { isVerified } from '../../ownership/verificationDisplay.js';
 import { useToast } from '../../../components/ToastProvider.jsx';
 import { nodeTypeLabel } from '../../../api/ownership.js';
 import { tokens, fonts, motion } from '../../../theme/theme.js';
 
-/**
- * The five faces of one owner. `echecks` is parked — labelled, reachable, and honest about having
- * nothing behind it yet.
- */
+/** The five faces of one owner. */
 const TABS = [
   { value: 'details', label: 'Details' },
   { value: 'documents', label: 'Documents' },
@@ -250,7 +248,11 @@ export function NodeDrawer({ open, node, tree, useTree, dealId, onClose, onReque
           />
         )}
 
-        {node && tab !== 'verification' && tab !== 'pep' && (
+        {node && tab === 'echecks' && (
+          <NodeEchecksTab dealId={dealId} node={node} version={version} />
+        )}
+
+        {node && (tab === 'details' || tab === 'documents') && (
           <NodeEditorPane
             readOnly={readOnly}
             canUpload={canUpload}
