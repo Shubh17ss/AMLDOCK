@@ -5,6 +5,7 @@ import nz.amldock.audit.AuditService;
 import nz.amldock.common.exception.BadRequestException;
 import nz.amldock.firm.FirmBranch;
 import nz.amldock.firm.FirmBranchRepository;
+import nz.amldock.notification.dto.NotificationPreferenceDto;
 import nz.amldock.notification.dto.UpdateNotificationPreferencesRequest;
 import nz.amldock.notification.dto.UpdateNotificationPreferencesRequest.Entry;
 import nz.amldock.user.FirmMembership;
@@ -27,18 +28,25 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
-/** Audit finding 44: a request can be no longer than the user's own grid of branches and events. */
+/**
+ * Audit finding 44: a request can be no longer than the user's own grid of branches and events. And
+ * that grid covers every branch the user holds a seat in, not only the session's.
+ */
 @ExtendWith(MockitoExtension.class)
 class NotificationPreferenceServiceTest {
 
@@ -70,6 +78,7 @@ class NotificationPreferenceServiceTest {
             FirmBranch b = new FirmBranch();
             ReflectionTestUtils.setField(b, "id", inv.getArgument(0));
             b.setRealEstateFirmId(FIRM);
+            b.setName("Branch " + inv.getArgument(0));
             return Optional.of(b);
         });
         UserPrincipal p = new UserPrincipal(OFFICER, "officer@firm.com", null, Role.AML_COMPLIANCE_OFFICER, FIRM, null, true);
@@ -105,5 +114,60 @@ class NotificationPreferenceServiceTest {
         verify(preferences, times(entries.size())).save(any());
         verify(audit, times(1)).record(eq(AuditAction.NOTIFICATION_PREFERENCE_UPDATED), eq("User"), eq(OFFICER), anyString());
         verify(audit, never()).recordFailure(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void anAgentInTwoBranchesChoosesForBoth() {
+        signInToFirstOf(seat(10L, Role.AGENT), seat(11L, Role.AGENT));
+
+        assertThat(service.forCurrentUser().preferences())
+                .extracting(NotificationPreferenceDto::firmBranchId, NotificationPreferenceDto::eventType)
+                .containsExactlyInAnyOrder(
+                        tuple(10L, DealNotificationEvent.DEAL_CREATED),
+                        tuple(10L, DealNotificationEvent.DEAL_STATUS_CHANGED),
+                        tuple(11L, DealNotificationEvent.DEAL_CREATED),
+                        tuple(11L, DealNotificationEvent.DEAL_STATUS_CHANGED));
+    }
+
+    @Test
+    void anAgentMayChangeABranchOtherThanTheSessions() {
+        signInToFirstOf(seat(10L, Role.AGENT), seat(11L, Role.AGENT));
+
+        service.updateForCurrentUser(new UpdateNotificationPreferencesRequest(
+                List.of(new Entry(11L, DealNotificationEvent.DEAL_CREATED, false))));
+
+        verify(preferences).save(argThat(p -> p.getFirmBranchId().equals(11L) && !p.isEnabled()));
+    }
+
+    @Test
+    void aFinanceSessionStillListsTheBranchTheUserIsAnAgentIn() {
+        signInToFirstOf(seat(10L, Role.FINANCE), seat(11L, Role.AGENT));
+
+        assertThat(service.forCurrentUser().preferences())
+                .isNotEmpty()
+                .allMatch(p -> p.firmBranchId().equals(11L));
+    }
+
+    /** Gives the user these branch seats, with the session in the first of them. */
+    private void signInToFirstOf(FirmMembership... seats) {
+        when(memberships.findByUserIdAndRealEstateFirmIdOrderByIdAsc(OFFICER, FIRM)).thenReturn(List.of(seats));
+        when(branches.findAllById(any())).thenAnswer(inv -> {
+            List<FirmBranch> found = new ArrayList<>();
+            for (Long id : inv.<Iterable<Long>>getArgument(0)) found.add(branches.findById(id).orElseThrow());
+            return found;
+        });
+        UserPrincipal p = new UserPrincipal(OFFICER, "officer@firm.com", null, seats[0].getRole(), FIRM,
+                seats[0].getFirmBranchId(), true);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(p, null, p.getAuthorities()));
+    }
+
+    private static FirmMembership seat(Long branchId, Role role) {
+        FirmMembership m = new FirmMembership();
+        m.setUserId(OFFICER);
+        m.setRealEstateFirmId(FIRM);
+        m.setFirmBranchId(branchId);
+        m.setRole(role);
+        return m;
     }
 }

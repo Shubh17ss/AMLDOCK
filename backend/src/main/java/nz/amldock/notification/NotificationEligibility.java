@@ -58,7 +58,8 @@ public final class NotificationEligibility {
 
     /**
      * Scoped to a firm rather than one branch, so their subscription is per branch: one toggle for
-     * each branch of their firm, rather than the single toggle branch-level staff get.
+     * each branch of their firm, rather than one for each branch they hold a seat in, as
+     * branch-level staff get.
      */
     public static boolean isFirmWide(Role role) {
         return switch (role) {
