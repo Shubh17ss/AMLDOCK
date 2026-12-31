@@ -220,7 +220,10 @@ export const NOTIFIABLE_ROLES = [
   'SENIOR_MANAGER', 'AUDIT',
 ];
 export const canReceiveDealNotifications = (role) => NOTIFIABLE_ROLES.includes(role);
-/** Firm-level staff have no branch of their own, so they choose branch by branch. */
+/**
+ * Firm-level staff have no branch of their own, so they always choose branch by branch. Branch staff
+ * do too once they hold a seat in more than one branch, which the role alone cannot say.
+ */
 export const choosesNotificationsPerBranch = (role) => isFirmLevel(role);
 
 // Labels for nz.amldock.notification.DealNotificationEvent, in the order the columns render.
