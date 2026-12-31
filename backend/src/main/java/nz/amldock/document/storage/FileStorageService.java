@@ -4,8 +4,8 @@ import java.time.Duration;
 import java.util.OptionalLong;
 
 /**
- * Storage abstraction over S3 (or any object store). All file bytes flow client-to-S3
- * via presigned URLs — the backend never streams bytes.
+ * Storage abstraction over S3 (or any object store). Uploaded file bytes flow client-to-S3 via
+ * presigned URLs. The backend only sends bytes for a file it holds itself ({@link #put}).
  *
  * <p><b>Uploads go through a staging key (security scan F7).</b> A presigned PUT stays usable
  * until it expires, confirm or no confirm. So the URL is signed for {@link #incomingKey}, never
@@ -41,6 +41,9 @@ public interface FileStorageService {
      * to slip bytes past the copy.
      */
     OptionalLong promoteUpload(String key);
+
+    /** Stores a file the backend holds itself, replacing any object at {@code key}. */
+    void put(String key, String contentType, byte[] content);
 
     /** Returns a presigned GET URL the client downloads from. */
     String presignDownload(String key, String originalFilename, Duration ttl);
