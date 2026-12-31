@@ -94,7 +94,7 @@ class BilledUsageLimitDbTest {
     }
 
     private BilledUsageLimit at(String now, int max) {
-        return new BilledUsageLimit(jdbc, max, max, max, Clock.fixed(Instant.parse(now), ZoneOffset.UTC));
+        return new BilledUsageLimit(jdbc, max, max, max, max, Clock.fixed(Instant.parse(now), ZoneOffset.UTC));
     }
 
     private Long user() {

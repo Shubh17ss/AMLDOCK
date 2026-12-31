@@ -7,5 +7,7 @@ public enum BilledCall {
     /** Screening an owner with OpenSanctions {@code /match}. */
     PEP_CHECK,
     /** Fetching the record behind a match with OpenSanctions {@code /entities}. */
-    PEP_LOOKUP
+    PEP_LOOKUP,
+    /** A remote identity check. AWS bills its face video and ID reading. */
+    EIV_LINK
 }
