@@ -101,6 +101,11 @@ public enum AuditAction {
     STRUCTURE_ROOT_CHANGED,
     DOCUMENT_UPLOADED,
     DOCUMENT_DOWNLOADED,
+    /** A customer sent a file through a deal's upload link. Recorded under whoever made the link. */
+    DOCUMENT_RECEIVED,
+    UPLOAD_LINK_CREATED,
+    UPLOAD_LINK_STOPPED,
+    UPLOAD_LINK_EMAILED,
     DOCUMENT_DELETED,
     /** A document filed on one owner was moved to another owner on the same deal. */
     DOCUMENT_MOVED,
@@ -134,6 +139,7 @@ public enum AuditAction {
     PEP_CHECK_FAILED,
     PEP_CHECK_OVERRIDDEN,
     EIV_LINK_CREATED,
+    EIV_LINK_EMAILED,
     EIV_CHECK_COMPLETED,
     EIV_CHECK_EXPIRED,
     EIV_CHECK_CANCELLED,

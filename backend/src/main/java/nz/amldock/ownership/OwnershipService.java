@@ -486,6 +486,27 @@ public class OwnershipService {
     }
 
     /**
+     * Saves a new email address on the person behind an owner, and nothing else. Under the same rules
+     * as an edit on the Details form, so a verification that vouched for the old address is cleared.
+     *
+     * <p>Not a partial {@link #updateNode}: that clears the share of the property when it is not sent.
+     *
+     * @return whether the address changed
+     */
+    @Transactional
+    public boolean savePersonEmail(Long dealId, Long nodeId, String email) {
+        Deal deal = assertWritableOnEitherSide(dealId);
+        OwnershipNode n = mustLoadNodeForDeal(deal, nodeId);
+        assertWritable(deal, n);
+        BeneficialOwner person = personFor(n);
+        if (person == null || Objects.equals(person.getEmail(), emptyToNull(email))) return false;
+        assertSameFirm(person, deal);
+        person.setEmail(emptyToNull(email));
+        verificationReset.clearIfVerified(n, "details changed");
+        return true;
+    }
+
+    /**
      * Grants a verification on one owner, or replaces the one it already has.
      *
      * <p>Its own verb rather than a field on the patch above, because the whole value of the

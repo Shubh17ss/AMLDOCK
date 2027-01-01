@@ -35,6 +35,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>The public contact form ({@link #CONTACT_PATH}) is throttled here too, in a bucket of its own
  * with a lower limit, so neither eats into the other's budget.
+ *
+ * <p>So is everything under {@link #GUEST_PREFIX}, the customer upload page. Reads count there too,
+ * since each one looks up whatever link it is given.
  */
 @Component
 public class LoginRateLimitFilter extends OncePerRequestFilter {
@@ -44,33 +47,44 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
             "/api/auth/admin/login", "/api/auth/admin/verify",
             "/api/auth/mobile/otp/verify");
     static final String CONTACT_PATH = "/api/contact";
+    static final String GUEST_PREFIX = "/api/public/";
 
     private static final long WINDOW_MILLIS = 60_000;
     private static final int SITE_FACTOR = 5;
 
     private final int limitPerMinute;
     private final int contactLimitPerMinute;
+    private final int guestLimitPerMinute;
     private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
 
     private record Window(long startedAt, AtomicInteger count) {}
 
     @Autowired
     public LoginRateLimitFilter(@Value("${LOGIN_RATE_LIMIT_PER_MINUTE:20}") int limitPerMinute,
-                                @Value("${CONTACT_RATE_LIMIT_PER_MINUTE:5}") int contactLimitPerMinute) {
+                                @Value("${CONTACT_RATE_LIMIT_PER_MINUTE:5}") int contactLimitPerMinute,
+                                @Value("${amldock.upload-links.rate-limit-per-minute:${UPLOAD_LINK_RATE_LIMIT_PER_MINUTE:60}}")
+                                int guestLimitPerMinute) {
         this.limitPerMinute = limitPerMinute;
         this.contactLimitPerMinute = contactLimitPerMinute;
+        this.guestLimitPerMinute = guestLimitPerMinute;
     }
 
     LoginRateLimitFilter(int limitPerMinute) {
-        this(limitPerMinute, 5);
+        this(limitPerMinute, 5, 60);
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
-        if ("POST".equals(request.getMethod())) {
-            String path = request.getServletPath();
-            String refusal = null;
+        String path = request.getServletPath();
+        String refusal = null;
+        if (path.startsWith(GUEST_PREFIX)) {
+            // OPTIONS is the browser's own preflight, and reaches nothing.
+            if (!"OPTIONS".equals(request.getMethod())
+                    && !acquire("guest:", request.getRemoteAddr(), System.currentTimeMillis(), guestLimitPerMinute)) {
+                refusal = "Too many requests — wait a minute and try again";
+            }
+        } else if ("POST".equals(request.getMethod())) {
             if (LIMITED_PATHS.contains(path)
                     && !tryAcquire(request.getRemoteAddr(), System.currentTimeMillis())) {
                 refusal = "Too many sign-in attempts — wait a minute and try again";
@@ -78,18 +92,18 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
                     && !tryAcquireContact(request.getRemoteAddr(), System.currentTimeMillis())) {
                 refusal = "Too many messages — wait a minute and try again";
             }
-            if (refusal != null) {
-                response.setStatus(429);
-                response.setHeader("Retry-After", "60");
-                response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-                response.setCharacterEncoding("UTF-8");
-                // Fixed text only, so nothing here needs escaping. Same shape as ApiError.
-                response.getWriter().write("{\"timestamp\":\"" + Instant.now()
-                        + "\",\"status\":429,\"error\":\"Too Many Requests\","
-                        + "\"message\":\"" + refusal + "\","
-                        + "\"fieldErrors\":[]}");
-                return;
-            }
+        }
+        if (refusal != null) {
+            response.setStatus(429);
+            response.setHeader("Retry-After", "60");
+            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+            response.setCharacterEncoding("UTF-8");
+            // Fixed text only, so nothing here needs escaping. Same shape as ApiError.
+            response.getWriter().write("{\"timestamp\":\"" + Instant.now()
+                    + "\",\"status\":429,\"error\":\"Too Many Requests\","
+                    + "\"message\":\"" + refusal + "\","
+                    + "\"fieldErrors\":[]}");
+            return;
         }
         chain.doFilter(request, response);
     }

@@ -17,3 +17,14 @@ export async function createEivLink(dealId, nodeId) {
   const { data } = await apiClient.post(path`/deals/${dealId}/ownership/nodes/${nodeId}/eiv/link`);
   return data;
 }
+
+/**
+ * Emails one link to the person it was made for. Each link can be emailed once, and the address is
+ * saved on the person's record. Returns the refreshed view.
+ */
+export async function emailEivLink(dealId, nodeId, checkId, email) {
+  const { data } = await apiClient.post(
+    path`/deals/${dealId}/ownership/nodes/${nodeId}/eiv/${checkId}/email`, { email },
+  );
+  return data;
+}

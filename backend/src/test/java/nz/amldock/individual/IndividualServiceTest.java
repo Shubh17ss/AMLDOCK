@@ -296,7 +296,7 @@ class IndividualServiceTest {
                 DEAL_ID, NODE_ID, PERSON_ID, IdSide.FRONT,
                 3L, "agent@example.com", "Agent Smith",
                 OcrStatus.DONE, "textract", null, null, Instant.now(),
-                Instant.now(), Instant.now());
+                Instant.now(), Instant.now(), false);
     }
 
     private static BeneficialOwner person() {

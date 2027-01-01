@@ -62,6 +62,13 @@ public abstract class DocumentFields extends BaseEntity {
     @Column(name = "uploaded_by_user_id", nullable = false)
     private Long uploadedByUserId;
 
+    /**
+     * The customer upload link this file came through (V96), or null for one staff uploaded.
+     * {@link #uploadedByUserId} is then whoever made the link, not whoever sent the file.
+     */
+    @Column(name = "upload_link_id")
+    private Long uploadLinkId;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "ocr_status", nullable = false, length = 32)
     private OcrStatus ocrStatus = OcrStatus.NOT_APPLICABLE;
@@ -120,6 +127,8 @@ public abstract class DocumentFields extends BaseEntity {
     public void setIdSide(IdSide v) { this.idSide = v; }
     public Long getUploadedByUserId() { return uploadedByUserId; }
     public void setUploadedByUserId(Long v) { this.uploadedByUserId = v; }
+    public Long getUploadLinkId() { return uploadLinkId; }
+    public void setUploadLinkId(Long v) { this.uploadLinkId = v; }
     public OcrStatus getOcrStatus() { return ocrStatus; }
     public void setOcrStatus(OcrStatus v) { this.ocrStatus = v; }
     public String getOcrProvider() { return ocrProvider; }

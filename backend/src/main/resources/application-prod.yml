@@ -140,6 +140,15 @@ amldock:
     # No default: a secret, the same value as the EIV service's own. A SecureString in SSM.
     api-key: ${EIV_API_KEY:}
     links-per-day: ${EIV_LINKS_PER_DAY:50}
+  upload-links:
+    # Links a customer uploads documents to a deal with: how long one works, the files it takes, the
+    # uploads it may start (finished or not), and how many one person may make in 24 hours.
+    ttl: ${UPLOAD_LINK_TTL:PT6H}
+    max-files: ${UPLOAD_LINK_MAX_FILES:10}
+    max-attempts: ${UPLOAD_LINK_MAX_ATTEMPTS:30}
+    links-per-user-per-day: ${UPLOAD_LINKS_PER_DAY:50}
+    # Requests one network may make to the customer's page in a minute.
+    rate-limit-per-minute: ${UPLOAD_LINK_RATE_LIMIT_PER_MINUTE:60}
   notifications:
     enabled: ${NOTIFICATIONS_ENABLED:true}
     transport: ${NOTIFICATIONS_TRANSPORT:ses}

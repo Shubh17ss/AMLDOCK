@@ -9,10 +9,13 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.ResponseBytes;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
@@ -135,5 +138,15 @@ class S3FileStorageServiceTest {
 
         assertThat(storage.promoteUpload(KEY)).hasValue(MAX);
         verify(client, never()).deleteObject(argThat((DeleteObjectRequest r) -> KEY.equals(r.key())));
+    }
+
+    /** Only the start is fetched, however large the file. */
+    @Test
+    void readingTheHeadAsksForNoMoreThanThat() {
+        when(client.getObjectAsBytes(any(GetObjectRequest.class)))
+                .thenReturn(ResponseBytes.fromByteArray(GetObjectResponse.builder().build(), new byte[]{1, 2}));
+        assertThat(storage.readHead(KEY, 1024)).containsExactly(1, 2);
+        verify(client).getObjectAsBytes(argThat((GetObjectRequest r) ->
+                KEY.equals(r.key()) && "bytes=0-1023".equals(r.range())));
     }
 }

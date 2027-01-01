@@ -31,7 +31,9 @@ public record DocumentDto(
         BigDecimal ocrConfidence,
         Instant ocrCompletedAt,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        /** Sent by a customer through an upload link; the uploader is then whoever made the link. */
+        boolean receivedByLink
 ) {
     /** {@code uploader} may be null — a deleted user, or a system-created document. */
     public static DocumentDto from(DocumentFields d, User uploader) {
@@ -42,6 +44,7 @@ public record DocumentDto(
                 uploader == null ? null : uploader.getEmail(),
                 uploader == null ? null : uploader.getFullName(),
                 d.getOcrStatus(), d.getOcrProvider(), d.getOcrFields(), d.getOcrConfidence(),
-                d.getOcrCompletedAt(), d.getCreatedAt(), d.getUpdatedAt());
+                d.getOcrCompletedAt(), d.getCreatedAt(), d.getUpdatedAt(),
+                d.getUploadLinkId() != null);
     }
 }

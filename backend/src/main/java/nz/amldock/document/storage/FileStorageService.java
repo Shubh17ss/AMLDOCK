@@ -54,6 +54,9 @@ public interface FileStorageService {
     /** Object size in bytes; throws if the object doesn't exist. */
     long size(String key);
 
+    /** The object's first {@code maxBytes} bytes, or all of it if it is shorter. */
+    byte[] readHead(String key, int maxBytes);
+
     /**
      * Copies an object to a second key, leaving the source untouched.
      *
