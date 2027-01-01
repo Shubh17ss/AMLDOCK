@@ -13,12 +13,12 @@ import { useToast } from '../../../components/ToastProvider.jsx';
 import { nodeTypeLabel } from '../../../api/ownership.js';
 import { tokens, fonts, motion } from '../../../theme/theme.js';
 
-/** The five faces of one owner. */
+/** The faces of one owner. Only a person can be identified remotely or screened as a PEP. */
 const TABS = [
   { value: 'details', label: 'Details' },
   { value: 'documents', label: 'Documents' },
-  { value: 'echecks', label: 'eChecks' },
-  { value: 'pep', label: 'PEP' },
+  { value: 'echecks', label: 'eChecks', individualOnly: true },
+  { value: 'pep', label: 'PEP', individualOnly: true },
   { value: 'verification', label: 'Verification' },
 ];
 
@@ -36,7 +36,10 @@ const TABS = [
 export function NodeDrawer({ open, node, tree, useTree, dealId, onClose, onRequestDelete,
                             readOnly = false, canVerify: mayVerify = true, canUpload, version = null,
                             onCounterparty = false }) {
-  const [tab, setTab] = useState('details');
+  const [chosenTab, setTab] = useState('details');
+  const tabs = TABS.filter((t) => !t.individualOnly || node?.nodeType === 'INDIVIDUAL');
+  // The chosen tab can be one this owner doesn't have, for the render before a new owner resets it.
+  const tab = tabs.some((t) => t.value === chosenTab) ? chosenTab : 'details';
   const { showToast } = useToast();
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -199,7 +202,7 @@ export function NodeDrawer({ open, node, tree, useTree, dealId, onClose, onReque
           },
         }}
       >
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <Tab key={t.value} value={t.value} label={t.label} id={`node-tab-${t.value}`} />
         ))}
       </Tabs>

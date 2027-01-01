@@ -10,6 +10,7 @@ import java.util.List;
  * @param outcome        MATCH, REVIEW, NO_MATCH or ALTERNATIVE_REQUESTED, once completed
  * @param idVerification always PENDING: nothing checks the ID with its issuer yet
  * @param documentId     the report, unless it has been deleted since
+ * @param emailedTo      where AMLDOCK emailed the link, or null if it has not
  */
 public record EivCheckDto(
         Long id,
@@ -28,4 +29,6 @@ public record EivCheckDto(
         String faceMatchBand,
         Instant consentedAt,
         String idVerification,
-        Long documentId) {}
+        Long documentId,
+        String emailedTo,
+        Instant emailedAt) {}

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { createEivLink, getEiv } from '../../api/eiv.js';
+import { createEivLink, emailEivLink, getEiv } from '../../api/eiv.js';
 
 const eivKey = (dealId, nodeId) => ['eiv', dealId, nodeId];
 
@@ -36,5 +36,20 @@ export function useCreateEivLink(dealId, nodeId) {
   return useMutation({
     mutationFn: () => createEivLink(dealId, nodeId),
     onSuccess: (view) => qc.setQueryData(eivKey(dealId, nodeId), view),
+  });
+}
+
+export function useEmailEivLink(dealId, nodeId) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ checkId, email }) => emailEivLink(dealId, nodeId, checkId, email),
+    onSuccess: (view) => {
+      qc.setQueryData(eivKey(dealId, nodeId), view);
+      qc.invalidateQueries({ queryKey: ['individuals'] });
+      qc.invalidateQueries({ queryKey: ['verificationTrail'] });
+      // Waited for: the address was saved on the person, and a Details form opened on the old
+      // structure would put the previous one back.
+      return qc.invalidateQueries({ queryKey: ['ownership', dealId] });
+    },
   });
 }

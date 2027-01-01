@@ -50,7 +50,10 @@ export function DocumentCard({ doc, onDownload, onMove = null, onDelete = null, 
   const details = [
     ['Type', documentTypeLabel(doc.documentType)],
     ['Size', formatBytes(doc.sizeBytes)],
-    ['Uploaded by', doc.uploadedByName || doc.uploadedByEmail || '—'],
+    // Through a link the uploader on record is whoever made the link, not whoever sent the file.
+    ['Uploaded by', doc.receivedByLink
+      ? `Customer, via link from ${doc.uploadedByName || doc.uploadedByEmail || 'a former user'}`
+      : doc.uploadedByName || doc.uploadedByEmail || '—'],
     ['Uploaded', formatDateTime(doc.createdAt) ?? '—'],
     ...(doc.idSide ? [['Side', doc.idSide === 'BACK' ? 'Back' : 'Front']] : []),
   ];

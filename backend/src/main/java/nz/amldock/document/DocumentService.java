@@ -582,7 +582,8 @@ public class DocumentService {
         return DocumentDto.from(d, uploader);
     }
 
-    private String buildKey(Long dealId, Long nodeId, String filename) {
+    /** A new object key for a file on a deal, filed on a node or (null) on the deal itself. */
+    public static String buildKey(Long dealId, Long nodeId, String filename) {
         String sanitised = filename.replaceAll("[^A-Za-z0-9._-]", "_");
         String prefix = nodeId == null
                 ? "deals/" + dealId

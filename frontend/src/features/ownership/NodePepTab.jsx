@@ -22,7 +22,7 @@ import {
 import { pepInFlight, useOverridePep, usePepView, useRunPep } from './usePep.js';
 
 /**
- * PEP screening for one owner.
+ * PEP screening for one individual.
  *
  * <p>The server screens an individual against OpenSanctions on its own, as soon as their name,
  * date of birth and country of residence are all on record and again whenever one changes. This
@@ -36,19 +36,11 @@ import { pepInFlight, useOverridePep, usePepView, useRunPep } from './usePep.js'
  */
 export function NodePepTab({ dealId, node, canAct = false, versionNo = null }) {
   const past = versionNo != null;
-  const q = usePepView(dealId, node?.id, { enabled: node?.nodeType === 'INDIVIDUAL', versionNo });
+  const q = usePepView(dealId, node?.id, { versionNo });
   const [overriding, setOverriding] = useState(false);
   const override = useOverridePep(dealId, node?.id);
   const { showToast } = useToast();
 
-  if (node?.nodeType !== 'INDIVIDUAL') {
-    return (
-      <Note>
-        PEP screening applies to individuals. Each person in this owner&apos;s structure is screened
-        on their own record.
-      </Note>
-    );
-  }
   if (q.isLoading) return <Loading />;
   if (q.isError) {
     return <Alert severity="error">Could not load the PEP check for this owner. Try again shortly.</Alert>;
@@ -150,15 +142,14 @@ export function NodePepTab({ dealId, node, canAct = false, versionNo = null }) {
  * stays put while the body scrolls.
  */
 export function NodePepFooter({ dealId, node, canAct, onClose }) {
-  const isIndividual = node?.nodeType === 'INDIVIDUAL';
   // Only for the Run button: without it there is nothing to ask, and on a past version the owner may
   // no longer be on the deal to ask about.
-  const q = usePepView(dealId, node?.id, { enabled: isIndividual && canAct });
+  const q = usePepView(dealId, node?.id, { enabled: canAct });
   const run = useRunPep(dealId, node?.id);
   const { showToast } = useToast();
 
   const view = q.data;
-  const ready = isIndividual && view?.enabled && !view?.limitReached && (view?.missingFields?.length ?? 1) === 0;
+  const ready = view?.enabled && !view?.limitReached && (view?.missingFields?.length ?? 1) === 0;
   const busy = run.isPending || pepInFlight(view);
 
   const submit = async () => {
@@ -170,7 +161,7 @@ export function NodePepFooter({ dealId, node, canAct, onClose }) {
     }
   };
 
-  if (!canAct || !isIndividual) {
+  if (!canAct) {
     return <Button fullWidth variant="outlined" onClick={onClose}>Close</Button>;
   }
   return (

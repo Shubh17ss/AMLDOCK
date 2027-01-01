@@ -81,6 +81,18 @@ class LoginRateLimitFilterTest {
         assertThat(send("POST", "/api/contact", "10.0.1.3").getStatus()).isEqualTo(200);
     }
 
+    /** Customer upload links: reads count as well as writes, in a budget of their own. */
+    @Test
+    void theCustomerUploadPageHasItsOwnBudget() throws Exception {
+        for (int i = 0; i < 30; i++) {
+            assertThat(send("GET", "/api/public/upload-link", "10.0.2.1").getStatus()).isEqualTo(200);
+            assertThat(send("POST", "/api/public/upload-link/files/" + i + "/confirm", "10.0.2.1").getStatus()).isEqualTo(200);
+            send("OPTIONS", "/api/public/upload-link", "10.0.2.1");
+        }
+        assertThat(send("GET", "/api/public/upload-link", "10.0.2.1").getStatus()).isEqualTo(429);
+        assertThat(send("POST", "/api/auth/otp/request", "10.0.2.1").getStatus()).isEqualTo(200);
+    }
+
     /** Audit finding 23: a new address for every request is still the same client. */
     @Test
     void newAddressesInOneIpv6NetworkShareOneBudget() throws Exception {

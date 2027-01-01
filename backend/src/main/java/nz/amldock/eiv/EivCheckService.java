@@ -13,18 +13,26 @@ import nz.amldock.common.ratelimit.BilledUsageLimit;
 import nz.amldock.deal.Deal;
 import nz.amldock.deal.DealLifecycleService;
 import nz.amldock.deal.DealRepository;
+import nz.amldock.deal.DealService;
 import nz.amldock.document.DocumentRepository;
 import nz.amldock.document.DocumentStatus;
 import nz.amldock.eiv.dto.EivCheckDto;
 import nz.amldock.eiv.dto.EivViewDto;
+import nz.amldock.email.EivLinkEmail;
+import nz.amldock.email.EmailMessage;
+import nz.amldock.email.EmailService;
 import nz.amldock.firm.FirmBranch;
 import nz.amldock.firm.FirmBranchRepository;
+import nz.amldock.firm.RealEstateFirm;
+import nz.amldock.firm.RealEstateFirmRepository;
 import nz.amldock.ownership.NodeType;
 import nz.amldock.ownership.OwnershipNode;
 import nz.amldock.ownership.OwnershipNodeRepository;
+import nz.amldock.ownership.OwnershipService;
 import nz.amldock.ownership.OwnershipStructure;
 import nz.amldock.ownership.OwnershipStructureRepository;
 import nz.amldock.ownership.StructureSide;
+import nz.amldock.property.PropertyRepository;
 import nz.amldock.user.User;
 import nz.amldock.user.UserPrincipal;
 import nz.amldock.user.UserRepository;
@@ -42,6 +50,10 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 /**
@@ -52,6 +64,8 @@ import java.util.stream.Collectors;
 public class EivCheckService {
 
     private static final Logger log = LoggerFactory.getLogger(EivCheckService.class);
+    /** How long someone is kept waiting to hear that the email went. */
+    private static final long SEND_TIMEOUT_SECONDS = 15;
 
     private final EivCheckRepository checks;
     private final EivClient client;
@@ -66,6 +80,11 @@ public class EivCheckService {
     private final UserRepository users;
     private final BilledUsageLimit billedUsage;
     private final AuditService audit;
+    private final OwnershipService ownership;
+    private final PropertyRepository properties;
+    private final RealEstateFirmRepository firms;
+    private final EivLinkEmail linkEmail;
+    private final EmailService email;
     private final TransactionTemplate tx;
 
     public EivCheckService(EivCheckRepository checks,
@@ -81,6 +100,11 @@ public class EivCheckService {
                            UserRepository users,
                            BilledUsageLimit billedUsage,
                            AuditService audit,
+                           OwnershipService ownership,
+                           PropertyRepository properties,
+                           RealEstateFirmRepository firms,
+                           EivLinkEmail linkEmail,
+                           EmailService email,
                            PlatformTransactionManager transactions) {
         this.checks = checks;
         this.client = client;
@@ -95,6 +119,11 @@ public class EivCheckService {
         this.users = users;
         this.billedUsage = billedUsage;
         this.audit = audit;
+        this.ownership = ownership;
+        this.properties = properties;
+        this.firms = firms;
+        this.linkEmail = linkEmail;
+        this.email = email;
         this.tx = new TransactionTemplate(transactions);
     }
 
@@ -162,6 +191,95 @@ public class EivCheckService {
         return viewOf(deal, node);
     }
 
+    /**
+     * Emails a working link to the person it was made for, once. The address is saved on their record.
+     *
+     * <p>The link is marked as emailed before the message is handed over, under the owner's lock, so
+     * two people sending at once send one. Like {@link #createLink}, no transaction is open while it goes.
+     */
+    public EivViewDto emailLink(Long dealId, Long nodeId, Long checkId, String to) {
+        UserPrincipal actor = currentPrincipal();
+        EmailMessage message = tx.execute(t -> claimEmail(dealId, nodeId, checkId, to, actor.id()));
+        boolean sent;
+        try {
+            sent = deliver(message, nodeId, checkId, actor).get(SEND_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            // Still queued. It counts as sent unless it fails later, which undoes the mark.
+            sent = true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            sent = true;
+        } catch (ExecutionException e) {
+            log.error("Could not finish emailing EIV check {}", checkId, e);
+            sent = false;
+        }
+        if (!sent) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY,
+                    "Could not send the email. Try again in a moment, or copy the link and send it yourself.");
+        }
+        return tx.execute(t -> {
+            Deal deal = mustLoadDeal(dealId);
+            return viewOf(deal, mustLoadNodeForDeal(deal, nodeId));
+        });
+    }
+
+    private EmailMessage claimEmail(Long dealId, Long nodeId, Long checkId, String to, Long userId) {
+        checks.lockOwner(nodeId).orElseThrow(() -> new NotFoundException("Node " + nodeId + " not found"));
+        Deal deal = mustLoadDeal(dealId);
+        OwnershipNode node = assertMayCreate(deal, nodeId);
+        EivCheck check = checks.findLocked(checkId).filter(c -> c.getOwnershipNodeId().equals(nodeId))
+                .orElseThrow(() -> new NotFoundException("Identity check " + checkId + " not found"));
+        Instant now = Instant.now();
+        if (check.getStatus() != EivCheckStatus.PENDING || !check.getLinkExpiresAt().isAfter(now)) {
+            throw new ApiException(HttpStatus.CONFLICT, "This link no longer works. Create a new one to send.");
+        }
+        if (check.getEmailedAt() != null) {
+            throw new ApiException(HttpStatus.CONFLICT, "This link has already been emailed to "
+                    + check.getEmailedTo() + ". Create a new one to send another.");
+        }
+        check.emailed(to, now);
+        if (ownership.savePersonEmail(dealId, nodeId, to)) {
+            audit.record(AuditAction.NODE_UPDATED, "OwnershipNode", nodeId,
+                    "Updated the email address of \"" + node.getDisplayName() + "\"");
+        }
+        RealEstateFirm firm = firms.findById(firmIdFor(deal))
+                .orElseThrow(() -> new NotFoundException("Reporting entity not found"));
+        String address = deal.getPropertyId() == null ? null
+                : properties.findById(deal.getPropertyId()).map(DealService::formatAddress).orElse(null);
+        String sender = users.findById(userId).map(EivCheckService::nameOf)
+                .orElseThrow(() -> new NotFoundException("User not found"));
+        return linkEmail.render(to, check.getSubjectName(), sender, firm.getName(), address,
+                check.getLinkUrl(), check.getLinkExpiresAt(), firm.getCountry());
+    }
+
+    /** Sends, then audits it or takes the mark off again. That runs even if nobody is still waiting. */
+    private CompletableFuture<Boolean> deliver(EmailMessage message, Long nodeId, Long checkId, UserPrincipal actor) {
+        CompletableFuture<Boolean> sending;
+        try {
+            sending = email.send(message);
+        } catch (RuntimeException e) {
+            sending = CompletableFuture.failedFuture(e);
+        }
+        return sending.handle((ok, failure) -> {
+            boolean sent = failure == null && Boolean.TRUE.equals(ok);
+            if (!sent) log.warn("The link for EIV check {} could not be emailed", checkId, failure);
+            try {
+                tx.executeWithoutResult(t -> checks.findLocked(checkId).ifPresent(c -> {
+                    if (sent) {
+                        audit.recordForUser(actor.id(), actor.email(), AuditAction.EIV_LINK_EMAILED, "OwnershipNode",
+                                nodeId, "Emailed the remote identity check link for \"" + c.getSubjectName()
+                                        + "\" to " + message.to());
+                    } else {
+                        c.notEmailed();
+                    }
+                }));
+            } catch (RuntimeException e) {
+                log.error("Could not record that emailing EIV check {} {}", checkId, sent ? "worked" : "failed", e);
+            }
+            return sent;
+        });
+    }
+
     private OwnershipNode assertMayCreate(Deal deal, Long nodeId) {
         lifecycle.assertEditable(deal, currentPrincipal(), firmIdFor(deal));
         OwnershipNode node = mustLoadNodeForDeal(deal, nodeId);
@@ -195,7 +313,8 @@ public class EivCheckService {
                 c.getReasons() == null ? List.of() : c.getReasons(), c.getDetectedIdType(),
                 c.getLivenessScore(), c.getFaceMatchScore(), c.getFaceMatchBand(), c.getConsentedAt(),
                 c.getIdVerification(),
-                c.getDocumentId() != null && reports.contains(c.getDocumentId()) ? c.getDocumentId() : null)).toList();
+                c.getDocumentId() != null && reports.contains(c.getDocumentId()) ? c.getDocumentId() : null,
+                c.getEmailedTo(), c.getEmailedAt())).toList();
         return new EivViewDto(settings.enabled(), mayCreate, history.isEmpty() ? null : history.getFirst(), history);
     }
 

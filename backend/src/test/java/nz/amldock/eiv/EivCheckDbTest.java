@@ -14,6 +14,9 @@ import nz.amldock.deal.version.DealVersionService;
 import nz.amldock.document.storage.FileStorageService;
 import nz.amldock.eiv.dto.EivCheckDto;
 import nz.amldock.eiv.dto.EivViewDto;
+import nz.amldock.common.exception.NotFoundException;
+import nz.amldock.eiv.dto.EmailEivLinkRequest;
+import nz.amldock.email.EmailMessage;
 import nz.amldock.email.EmailService;
 import nz.amldock.firm.FirmPublicIds;
 import nz.amldock.ownership.NodeType;
@@ -26,6 +29,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -47,7 +51,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -59,6 +65,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * A link's whole life against a real database and a stand-in EIV service.
@@ -158,7 +165,8 @@ class EivCheckDbTest {
     void setUp() {
         REMOTE.clear();
         failWith = 0;
-        reset(storage);
+        reset(storage, email);
+        mailWorks(true);
         firm = newFirm();
         signIn(firm, Role.AML_COMPLIANCE_OFFICER);
         deal = newDeal();
@@ -242,6 +250,114 @@ class EivCheckDbTest {
         failWith = 502;
         assertThatThrownBy(() -> eiv.createLink(deal, owner)).hasMessageContaining("Could not create the link");
         assertThat(eiv.view(deal, owner).latest().linkUrl()).isEqualTo(link);
+    }
+
+    // --- Emailing the link ---
+
+    @Test
+    void aLinkIsEmailedOnceAndTheAddressSavedOnThePerson() {
+        jdbc.update("UPDATE ownership_node SET property_percentage = 40, verification_status = 'VERIFIED',"
+                + " verified_at = now() WHERE id = :n", Map.of("n", owner));
+        EivCheckDto made = eiv.createLink(deal, owner).latest();
+        assertThat(made.emailedAt()).isNull();
+
+        EivCheckDto sent = eiv.emailLink(deal, owner, made.id(), "jane@test.invalid").latest();
+        assertThat(sent.emailedTo()).isEqualTo("jane@test.invalid");
+        assertThat(sent.emailedAt()).isNotNull();
+        assertThat(sent.linkUrl()).isEqualTo(made.linkUrl());
+
+        ArgumentCaptor<EmailMessage> message = ArgumentCaptor.forClass(EmailMessage.class);
+        verify(email).send(message.capture());
+        assertThat(message.getValue().to()).isEqualTo("jane@test.invalid");
+        assertThat(message.getValue().textBody()).contains("Jane Tāne", "Eiv test", "12 Queen St", made.linkUrl());
+
+        assertThat(personEmail()).isEqualTo("jane@test.invalid");
+        // As an edit on the Details form would: the verification never saw this address.
+        assertThat(ownerRow()).containsEntry("verification_status", "NOT_STARTED");
+        assertThat((java.math.BigDecimal) ownerRow().get("property_percentage")).isEqualByComparingTo("40");
+        assertThat(audits()).containsExactly("EIV_LINK_CREATED", "EIV_LINK_EMAILED");
+        assertThat(jdbc.queryForList("SELECT summary FROM audit_log WHERE entity_type = 'OwnershipNode' AND entity_id = :n",
+                Map.of("n", owner), String.class)).noneMatch(line -> line.contains("eiv.test"));
+
+        assertThatThrownBy(() -> eiv.emailLink(deal, owner, made.id(), "other@test.invalid"))
+                .hasMessageContaining("already been emailed to jane@test.invalid");
+        verify(email, times(1)).send(any());
+
+        // A new link can go out again, and an address already on record leaves the verification alone.
+        jdbc.update("UPDATE ownership_node SET verification_status = 'VERIFIED' WHERE id = :n", Map.of("n", owner));
+        EivCheckDto next = eiv.createLink(deal, owner).latest();
+        assertThat(next.emailedAt()).isNull();
+        eiv.emailLink(deal, owner, next.id(), "jane@test.invalid");
+        verify(email, times(2)).send(any());
+        assertThat(ownerRow()).containsEntry("verification_status", "VERIFIED");
+    }
+
+    @Test
+    void twoPeopleSendingAtOnceSendOneEmail() {
+        Long id = eiv.createLink(deal, owner).latest().id();
+        var signedIn = SecurityContextHolder.getContext().getAuthentication();
+        AtomicInteger refused = new AtomicInteger();
+        Runnable send = () -> {
+            var context = SecurityContextHolder.createEmptyContext();
+            context.setAuthentication(signedIn);
+            SecurityContextHolder.setContext(context);
+            try {
+                eiv.emailLink(deal, owner, id, "jane@test.invalid");
+            } catch (ApiException e) {
+                refused.incrementAndGet();
+            }
+        };
+        Thread one = Thread.ofPlatform().start(send);
+        Thread two = Thread.ofPlatform().start(send);
+        join(one);
+        join(two);
+        assertThat(refused).hasValue(1);
+        verify(email, times(1)).send(any());
+    }
+
+    @Test
+    void anEmailThatCouldNotBeSentCanBeTriedAgain() {
+        Long id = eiv.createLink(deal, owner).latest().id();
+        mailWorks(false);
+        assertThatThrownBy(() -> eiv.emailLink(deal, owner, id, "jane@test.invalid"))
+                .hasMessageContaining("Could not send the email");
+        assertThat(eiv.view(deal, owner).latest().emailedAt()).isNull();
+        when(email.send(any())).thenThrow(new IllegalStateException("queue full"));
+        assertThatThrownBy(() -> eiv.emailLink(deal, owner, id, "jane@test.invalid"))
+                .hasMessageContaining("Could not send the email");
+        assertThat(audits()).containsExactly("EIV_LINK_CREATED");
+
+        reset(email);
+        mailWorks(true);
+        assertThat(eiv.emailLink(deal, owner, id, "jane@test.invalid").latest().emailedAt()).isNotNull();
+    }
+
+    @Test
+    void onlyAWorkingLinkIsEmailedByThoseWhoMayMakeOne() {
+        Long replaced = eiv.createLink(deal, owner).latest().id();
+        Long id = eiv.createLink(deal, owner).latest().id();
+        assertThatThrownBy(() -> eiv.emailLink(deal, owner, replaced, "a@test.invalid"))
+                .hasMessageContaining("no longer works");
+
+        Long other = ownership.createNode(deal, null, node(NodeType.INDIVIDUAL, "Someone Else", Map.of())).id();
+        assertThatThrownBy(() -> eiv.emailLink(deal, other, id, "a@test.invalid")).isInstanceOf(NotFoundException.class);
+
+        setStatus("VERIFIED");
+        assertThatThrownBy(() -> eiv.emailLink(deal, owner, id, "a@test.invalid")).hasMessageContaining("cannot be edited");
+        setStatus("REVIEW");
+
+        jdbc.update("UPDATE eiv_check SET link_expires_at = now() - interval '1 minute' WHERE id = :c", Map.of("c", id));
+        assertThatThrownBy(() -> eiv.emailLink(deal, owner, id, "a@test.invalid")).hasMessageContaining("no longer works");
+        jdbc.update("UPDATE eiv_check SET link_expires_at = now() + interval '1 hour' WHERE id = :c", Map.of("c", id));
+
+        signIn(newFirm(), Role.AML_COMPLIANCE_OFFICER);
+        assertThatThrownBy(() -> eiv.emailLink(deal, owner, id, "a@test.invalid")).isInstanceOf(ForbiddenException.class);
+        signIn(null, Role.ROOT);
+        assertThatThrownBy(() -> controller.emailLink(deal, owner, id, new EmailEivLinkRequest("a@test.invalid")))
+                .isInstanceOf(AccessDeniedException.class);
+
+        verify(email, never()).send(any());
+        assertThat(personEmail()).isNull();
     }
 
     // --- The result ---
@@ -392,6 +508,19 @@ class EivCheckDbTest {
     private static String remoteId(EivViewDto view) {
         String link = view.latest().linkUrl();
         return link.substring(link.indexOf('#') + 1);
+    }
+
+    private void mailWorks(boolean works) {
+        when(email.send(any())).thenReturn(CompletableFuture.completedFuture(works));
+    }
+
+    private Map<String, Object> ownerRow() {
+        return jdbc.queryForMap("SELECT * FROM ownership_node WHERE id = :n", Map.of("n", owner));
+    }
+
+    private String personEmail() {
+        return jdbc.queryForObject("SELECT b.email FROM beneficial_owner b JOIN ownership_node n"
+                + " ON n.beneficial_owner_id = b.id WHERE n.id = :n", Map.of("n", owner), String.class);
     }
 
     private void due() {

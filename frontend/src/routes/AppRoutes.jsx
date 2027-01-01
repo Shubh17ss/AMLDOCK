@@ -18,6 +18,7 @@ import { PlatformPage } from '../pages/PlatformPage.jsx';
 import { SecurityPage } from '../pages/SecurityPage.jsx';
 import { AboutPage } from '../pages/AboutPage.jsx';
 import { PrivacyPage, TermsPage } from '../pages/LegalPages.jsx';
+import { CustomerUploadPage } from '../pages/CustomerUploadPage.jsx';
 import { LoginPage } from '../pages/LoginPage.jsx';
 import { AdminLoginPage } from '../pages/AdminLoginPage.jsx';
 import { ProfilePage } from '../pages/ProfilePage.jsx';
@@ -107,6 +108,8 @@ export function AppRoutes() {
       <Route path="/terms" element={<TermsPage />} />
       <Route path="/pricing" element={<PricingPage />} />
       <Route path="/contact" element={<ContactPage />} />
+      {/* A customer's upload link, its secret after the #. Never behind a sign-in. */}
+      <Route path="/upload" element={<CustomerUploadPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/admin-login" element={<AdminLoginPage />} />
 

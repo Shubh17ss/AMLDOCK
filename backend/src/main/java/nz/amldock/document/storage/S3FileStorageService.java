@@ -138,6 +138,12 @@ public class S3FileStorageService implements FileStorageService {
     }
 
     @Override
+    public byte[] readHead(String key, int maxBytes) {
+        return client.getObjectAsBytes(GetObjectRequest.builder()
+                .bucket(bucket).key(key).range("bytes=0-" + (maxBytes - 1)).build()).asByteArray();
+    }
+
+    @Override
     public void copy(String sourceKey, String destinationKey) {
         // Server-side: S3 does the work and the bytes never enter this JVM, so the cost is the
         // same whether the file is 50 KB or 50 MB. Failures are thrown, not logged and swallowed
