@@ -23,6 +23,10 @@ public interface DocumentRepository extends JpaRepository<Document, Long> {
     List<Document> findAllByOwnershipNodeIdIn(Collection<Long> nodeIds);
     Optional<Document> findByS3Key(String s3Key);
 
+    /** A file only as the upload link it came through may see it. */
+    Optional<Document> findByIdAndUploadLinkId(Long id, Long uploadLinkId);
+    long countByUploadLinkIdAndStatusAndCreatedAtAfter(Long uploadLinkId, DocumentStatus status, Instant after);
+
     /** The images making up one person's identity document — at most a front and a back. */
     List<Document> findAllByBeneficialOwnerIdAndStatus(Long beneficialOwnerId, DocumentStatus status);
 

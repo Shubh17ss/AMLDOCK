@@ -63,7 +63,10 @@ public class SecurityConfig {
                                 "/api/auth/mobile/otp/verify", "/api/auth/mobile/refresh",
                                 "/api/auth/mobile/logout",
                                 // The public website's contact form; throttled per IP.
-                                "/api/contact").permitAll()
+                                "/api/contact",
+                                // A customer's upload link. The link is the proof, checked by
+                                // GuestUploadService; throttled per IP.
+                                "/api/public/upload-link", "/api/public/upload-link/**").permitAll()
                         // Load-balancer probes, plus the Prometheus scrape. Prometheus is exposed only
                         // by profiles that also move actuator to a separate management port, which
                         // is reachable inside the VPC/compose network only, never via the ALB.

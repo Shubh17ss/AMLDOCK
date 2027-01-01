@@ -1,6 +1,7 @@
 import { Stack, Typography } from '@mui/material';
 import { DEAL_DOCUMENT_TYPES } from '../../../api/documents.js';
 import { DocumentUploader } from '../../../components/DocumentUploader.jsx';
+import { UploadLinkCard } from './UploadLinkCard.jsx';
 import { tokens } from '../../../theme/theme.js';
 
 /**
@@ -23,18 +24,22 @@ import { tokens } from '../../../theme/theme.js';
  *                  add evidence to a deal they cannot otherwise change). Defaults to !readOnly.
  */
 export function DealDocumentsPanel({ dealId, readOnly = false, canUpload, version = null, owners = [] }) {
+  const mayUpload = canUpload ?? !readOnly;
   return (
-    <Stack spacing={1.5}>
+    <Stack spacing={2.5}>
       {/* <Typography variant="caption" sx={{ color: tokens.muted }}>
         Files that belong to the deal itself rather than to any one party. A party's own evidence
         is filed against them, in the ownership structure.
       </Typography> */}
 
+      {/* Not on a version: a link adds to the live deal. */}
+      {mayUpload && !version && <UploadLinkCard dealId={dealId} />}
+
       <DocumentUploader
         dealId={dealId}
         dealOnly
         allowedTypes={DEAL_DOCUMENT_TYPES}
-        canUpload={canUpload ?? !readOnly}
+        canUpload={mayUpload}
         // `dealOnly` narrows this the same way it narrows the live list, so a version shows the
         // deal's own files rather than the whole snapshot.
         frozenDocuments={version?.documents ?? null}

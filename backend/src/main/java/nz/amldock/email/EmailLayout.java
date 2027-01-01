@@ -1,5 +1,10 @@
 package nz.amldock.email;
 
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
+
 /**
  * The one look AMLDOCK's account emails share: a blue heading and ink body text, centred on a white
  * card. No images.
@@ -20,6 +25,9 @@ public final class EmailLayout {
 
     /** Where the web app serves the logo (frontend/public/email), for emails already sent. */
     private static final String LOGO_PATH = "/email/amldock-logo.png";
+
+    private static final DateTimeFormatter EXPIRY =
+            DateTimeFormatter.ofPattern("h:mm a 'on' d MMMM yyyy", Locale.ENGLISH);
 
     private EmailLayout() {}
 
@@ -85,6 +93,22 @@ public final class EmailLayout {
                        letter-spacing:8px; color:%s;">%s</td></tr>
                 </table>
                 """.formatted(CODE_BG, BLUE, escape(code));
+    }
+
+    /**
+     * When a link stops working, in words. NZ and AU are the only countries a firm can be in, and
+     * {@code country} (an ISO code) decides the time zone it is written in.
+     */
+    static String expiry(Instant at, String country) {
+        boolean au = "AU".equals(country);
+        ZoneId zone = ZoneId.of(au ? "Australia/Sydney" : "Pacific/Auckland");
+        return EXPIRY.format(at.atZone(zone)).replace("AM", "am").replace("PM", "pm")
+                + (au ? " (Sydney time)" : " (New Zealand time)");
+    }
+
+    /** For a value that reaches the subject header or reads as one line of text: no line breaks. */
+    static String oneLine(String s) {
+        return s == null ? "" : s.replaceAll("\\s+", " ").trim();
     }
 
     /** HTML-escapes a value from outside the email — a name, an address, a role. */

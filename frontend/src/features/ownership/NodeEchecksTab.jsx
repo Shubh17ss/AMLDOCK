@@ -5,37 +5,32 @@ import {
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import DownloadIcon from '@mui/icons-material/Download';
 import LinkIcon from '@mui/icons-material/Link';
+import SendIcon from '@mui/icons-material/Send';
 import { fetchDownloadUrl } from '../../api/documents.js';
 import { DocumentUploader } from '../../components/DocumentUploader.jsx';
 import { useToast } from '../../components/ToastProvider.jsx';
 import { tokens, fonts } from '../../theme/theme.js';
+import { emailFieldProps, isValidEmail } from '../../utils/email.js';
 import { formatDateTime } from '../../utils/formatters.js';
 import { eivDisplay, eivLines } from './eivDisplay.js';
-import { useCreateEivLink, useEivView } from './useEiv.js';
+import { useCreateEivLink, useEivView, useEmailEivLink } from './useEiv.js';
 
 /**
- * Remote identity checks for one owner: send a link, and read the result that comes back.
+ * Remote identity checks for one individual: send a link, and read the result that comes back.
  *
  * <p>On a past version of the deal it lists the reports that version was signed off with, which are
  * kept with its documents. Nothing about links is shown there.
  */
 export function NodeEchecksTab({ dealId, node, version = null }) {
-  const individual = node?.nodeType === 'INDIVIDUAL';
-  const q = useEivView(dealId, node?.id, { enabled: individual && !version });
+  const q = useEivView(dealId, node?.id, { enabled: !version });
 
-  if (!individual) {
-    return (
-      <Note>
-        Remote identity checks are for individuals. Open a person in this owner&apos;s structure to
-        send them a link.
-      </Note>
-    );
-  }
   if (version) return <VersionReports node={node} version={version} />;
   if (q.isLoading) return <Stack alignItems="center" sx={{ py: 3 }}><CircularProgress size={22} /></Stack>;
   if (q.isError) return <Alert severity="error">Could not load the identity checks for this owner. Try again shortly.</Alert>;
 
   const { enabled, canCreateLink, latest, history } = q.data;
+  // A replaced link never led to anything, so it says nothing about this person.
+  const earlier = history.slice(1).filter((c) => c.status !== 'CANCELLED');
   return (
     <Stack spacing={3} sx={{ minWidth: 0 }}>
       {!enabled && <Note>Remote identity checks are not switched on for this environment.</Note>}
@@ -50,14 +45,14 @@ export function NodeEchecksTab({ dealId, node, version = null }) {
         </Box>
       )}
 
-      {latest && <CheckCard check={latest} />}
+      {latest && <CheckCard check={latest} dealId={dealId} node={node} />}
       {canCreateLink && <CreateLink dealId={dealId} node={node} latest={latest} />}
 
-      {history.length > 1 && (
+      {earlier.length > 0 && (
         <Box>
           <Typography sx={{ fontSize: '0.9rem', fontWeight: 600, color: tokens.ink, mb: 1 }}>Earlier checks</Typography>
           <Stack spacing={1}>
-            {history.slice(1).map((c) => <PastCheck key={c.id} check={c} />)}
+            {earlier.map((c) => <PastCheck key={c.id} check={c} />)}
           </Stack>
         </Box>
       )}
@@ -65,7 +60,7 @@ export function NodeEchecksTab({ dealId, node, version = null }) {
   );
 }
 
-function CheckCard({ check }) {
+function CheckCard({ check, dealId, node }) {
   useTickAt(check.status === 'PENDING' ? check.linkExpiresAt : null);
   const d = eivDisplay(check);
   const done = check.status === 'COMPLETED' && check.outcome !== 'ALTERNATIVE_REQUESTED';
@@ -76,6 +71,8 @@ function CheckCard({ check }) {
         {d.detail && <Typography variant="body2" sx={{ color: tokens.ink }}>{d.detail}</Typography>}
 
         {check.linkUrl && <CopyLink url={check.linkUrl} expiresAt={check.linkExpiresAt} />}
+        {/* Keyed on the check: a new link starts from the person's address again. */}
+        {check.linkUrl && <EmailLink key={check.id} check={check} dealId={dealId} node={node} />}
 
         {done && (
           <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: 'minmax(110px, auto) 1fr', columnGap: 2, rowGap: 0.5 }}>
@@ -115,6 +112,44 @@ function CopyLink({ url, expiresAt }) {
       <Typography variant="caption" sx={{ color: tokens.muted }}>
         They need to finish by {formatDateTime(expiresAt)}. Send it only to this person: anyone with the link can use it.
       </Typography>
+    </Stack>
+  );
+}
+
+/** Sends the link to the person from AMLDOCK. Once per link: after that only a new link can be sent. */
+function EmailLink({ check, dealId, node }) {
+  const saved = node.person?.email ?? '';
+  const [typed, setTyped] = useState(saved);
+  const send = useEmailEivLink(dealId, node.id);
+  const { showToast } = useToast();
+  const sent = Boolean(check.emailedAt);
+  const email = sent ? check.emailedTo : typed;
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (sent || send.isPending || !isValidEmail(typed)) return;
+    try {
+      await send.mutateAsync({ checkId: check.id, email: typed.trim() });
+      showToast({ severity: 'success', message: `Link emailed to ${typed.trim()}` });
+    } catch (err) {
+      showToast({ severity: 'error', message: err.response?.data?.message || 'Could not send the email' });
+    }
+  };
+
+  const hint = sent
+    ? `Sent ${formatDateTime(check.emailedAt)}. Create a new link to send another.`
+    : typed.trim() && typed.trim() !== saved
+      ? 'This address will also be saved to their details.'
+      : 'AMLDOCK can email each link once.';
+  return (
+    <Stack component="form" noValidate direction="row" spacing={1} alignItems="flex-start" onSubmit={submit} sx={{ pt: 1 }}>
+      <TextField size="small" fullWidth label="Email address" type="email" value={email}
+        disabled={sent || send.isPending} onChange={(e) => setTyped(e.target.value)}
+        {...emailFieldProps(email, hint)} />
+      <Button type="submit" variant="contained" startIcon={<SendIcon />} sx={{ flexShrink: 0 }}
+        disabled={sent || send.isPending || !isValidEmail(typed)}>
+        {sent ? 'Email sent' : send.isPending ? 'Sending…' : 'Send email'}
+      </Button>
     </Stack>
   );
 }
@@ -189,7 +224,7 @@ function VersionReports({ node, version }) {
 
 function byline(check) {
   return [
-    check.requestedBy && `Link sent by ${check.requestedBy}`,
+    check.requestedBy && `Link created by ${check.requestedBy}`,
     `${check.completedAt ? 'finished' : 'created'} ${formatDateTime(check.completedAt ?? check.createdAt)}`,
   ].filter(Boolean).join(' · ');
 }

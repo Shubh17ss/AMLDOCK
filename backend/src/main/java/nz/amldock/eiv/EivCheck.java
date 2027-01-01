@@ -16,7 +16,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
-/** One remote identity check link for one owner, and what came of it. See V93. */
+/** One remote identity check link for one owner, and what came of it. See V93 and V95. */
 @Entity
 @Table(name = "eiv_check")
 public class EivCheck {
@@ -90,6 +90,12 @@ public class EivCheck {
     @Column(name = "completed_at")
     private Instant completedAt;
 
+    @Column(name = "emailed_to", length = 320)
+    private String emailedTo;
+
+    @Column(name = "emailed_at")
+    private Instant emailedAt;
+
     @Column(name = "remote_open", nullable = false)
     private boolean remoteOpen = true;
 
@@ -135,6 +141,17 @@ public class EivCheck {
         failedPolls = 0;
     }
 
+    void emailed(String to, Instant at) {
+        emailedTo = to;
+        emailedAt = at;
+    }
+
+    /** The message never went, so the link may be emailed again. */
+    void notEmailed() {
+        emailedTo = null;
+        emailedAt = null;
+    }
+
     void erasedRemotely() { remoteOpen = false; }
     void setDocumentId(Long documentId) { this.documentId = documentId; }
     void setNextPollAt(Instant at) { this.nextPollAt = at; }
@@ -162,6 +179,8 @@ public class EivCheck {
     public Long getDocumentId() { return documentId; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getCompletedAt() { return completedAt; }
+    public String getEmailedTo() { return emailedTo; }
+    public Instant getEmailedAt() { return emailedAt; }
     public boolean isRemoteOpen() { return remoteOpen; }
     public Instant getNextPollAt() { return nextPollAt; }
     public int getFailedPolls() { return failedPolls; }
