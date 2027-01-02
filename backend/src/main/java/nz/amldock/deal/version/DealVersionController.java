@@ -4,6 +4,7 @@ import nz.amldock.deal.DealRef;
 import nz.amldock.deal.version.dto.DealVersionDto;
 import nz.amldock.deal.version.dto.DealVersionSummaryDto;
 import nz.amldock.document.dto.DownloadUrlResponse;
+import nz.amldock.document.dto.ViewUrlResponse;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -65,5 +66,13 @@ public class DealVersionController {
                                         @PathVariable Integer versionNo,
                                         @PathVariable Long documentId) {
         return versions.presignDownload(dealId, versionNo, documentId);
+    }
+
+    /** The same document, opened in a browser tab instead of saved. */
+    @GetMapping("/{versionNo}/documents/{documentId}/view")
+    public ViewUrlResponse view(@DealRef Long dealId,
+                                @PathVariable Integer versionNo,
+                                @PathVariable Long documentId) {
+        return versions.presignView(dealId, versionNo, documentId);
     }
 }

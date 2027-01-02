@@ -320,13 +320,29 @@ class DocumentServiceNodeScopeTest {
             when(documents.findById(9L)).thenReturn(status == null ? Optional.empty() : Optional.of(doc));
 
             List<org.assertj.core.api.ThrowableAssert.ThrowingCallable> calls = List.of(
-                    () -> service.get(9L), () -> service.presignDownload(9L), () -> service.confirmUpload(9L),
+                    () -> service.get(9L), () -> service.presignDownload(9L), () -> service.presignView(9L),
+                    () -> service.confirmUpload(9L),
                     () -> service.delete(9L), () -> service.move(9L, null));
             for (var call : calls) {
                 assertThatThrownBy(call).isInstanceOf(NotFoundException.class).hasMessage("Document 9 not found");
             }
         }
-        verifyNoInteractions(storage);
+        verifyNoInteractions(storage, audit);
+    }
+
+    @Test
+    void aViewIsRecordedAsAViewNotADownload() {
+        Document doc = doc(9L, "passport.jpg", Instant.now());
+        doc.setContentType("image/jpeg");
+        when(documents.findById(9L)).thenReturn(Optional.of(doc));
+        when(storage.presignView(any(), any(), org.mockito.ArgumentMatchers.eq("image/jpeg"), any()))
+                .thenReturn("https://files.test/view");
+
+        assertThat(service.presignView(9L).viewUrl()).isEqualTo("https://files.test/view");
+
+        verify(audit).record(nz.amldock.audit.AuditAction.DOCUMENT_VIEWED, "Document", 9L,
+                "View URL issued for passport.jpg");
+        org.mockito.Mockito.verifyNoMoreInteractions(audit);
     }
 
     @Test

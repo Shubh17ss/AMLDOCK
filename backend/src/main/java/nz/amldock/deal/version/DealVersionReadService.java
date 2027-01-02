@@ -15,6 +15,7 @@ import nz.amldock.document.DocumentStatus;
 import nz.amldock.document.dto.DocumentDto;
 import nz.amldock.document.storage.FileStorageService;
 import nz.amldock.document.dto.DownloadUrlResponse;
+import nz.amldock.document.dto.ViewUrlResponse;
 import nz.amldock.firm.FirmBranch;
 import nz.amldock.firm.FirmBranchRepository;
 import nz.amldock.audit.AuditAction;
@@ -170,17 +171,32 @@ public class DealVersionReadService {
     @Transactional
     public DownloadUrlResponse presignDownload(Long dealId, Integer versionNo, Long documentId) {
         Deal live = mustReadDeal(dealId);
-        DealVersion v = mustFind(dealId, versionNo);
-        DealVersionDocument d = versionDocuments
-                .findByDealVersionIdAndSourceDocumentId(v.getId(), documentId)
-                .orElseThrow(() -> new NotFoundException(
-                        "Document " + documentId + " is not part of version " + versionNo));
-
+        DealVersionDocument d = mustFindDocument(dealId, versionNo, documentId);
         String url = storage.presignDownload(d.getS3Key(), d.getOriginalFilename(), downloadTtl);
         audit.record(AuditAction.DOCUMENT_DOWNLOADED, "Document", documentId,
                 "Download URL issued for " + d.getOriginalFilename() + " from version " + versionNo
                         + " of deal " + live.getPublicId());
         return new DownloadUrlResponse(url, (int) downloadTtl.toSeconds());
+    }
+
+    /** As {@link #presignDownload}, for opening the document in a browser tab. */
+    // Not readOnly — writes a DOCUMENT_VIEWED audit row.
+    @Transactional
+    public ViewUrlResponse presignView(Long dealId, Integer versionNo, Long documentId) {
+        Deal live = mustReadDeal(dealId);
+        DealVersionDocument d = mustFindDocument(dealId, versionNo, documentId);
+        String url = storage.presignView(d.getS3Key(), d.getOriginalFilename(), d.getContentType(), downloadTtl);
+        audit.record(AuditAction.DOCUMENT_VIEWED, "Document", documentId,
+                "View URL issued for " + d.getOriginalFilename() + " from version " + versionNo
+                        + " of deal " + live.getPublicId());
+        return new ViewUrlResponse(url, (int) downloadTtl.toSeconds());
+    }
+
+    private DealVersionDocument mustFindDocument(Long dealId, Integer versionNo, Long documentId) {
+        return versionDocuments
+                .findByDealVersionIdAndSourceDocumentId(mustFind(dealId, versionNo).getId(), documentId)
+                .orElseThrow(() -> new NotFoundException(
+                        "Document " + documentId + " is not part of version " + versionNo));
     }
 
     /* ---------- assembling the payloads ---------- */

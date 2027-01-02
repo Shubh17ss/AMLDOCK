@@ -8,6 +8,7 @@ import nz.amldock.document.dto.MoveDocumentRequest;
 import nz.amldock.document.dto.PresignUploadBody;
 import nz.amldock.deal.DealRefResolver;
 import nz.amldock.document.dto.UploadUrlResponse;
+import nz.amldock.document.dto.ViewUrlResponse;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -60,6 +61,12 @@ public class DocumentController {
     @GetMapping("/{id}/download-url")
     public DownloadUrlResponse downloadUrl(@PathVariable Long id) {
         return documents.presignDownload(id);
+    }
+
+    /** Like the download URL, but the browser opens the file in a tab instead of saving it. */
+    @GetMapping("/{id}/view-url")
+    public ViewUrlResponse viewUrl(@PathVariable Long id) {
+        return documents.presignView(id);
     }
 
     /**

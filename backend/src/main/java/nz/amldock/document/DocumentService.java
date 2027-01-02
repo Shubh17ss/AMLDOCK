@@ -16,6 +16,7 @@ import nz.amldock.document.dto.DocumentDto;
 import nz.amldock.document.dto.DownloadUrlResponse;
 import nz.amldock.document.dto.UploadUrlRequest;
 import nz.amldock.document.dto.UploadUrlResponse;
+import nz.amldock.document.dto.ViewUrlResponse;
 import nz.amldock.document.storage.FileStorageService;
 import nz.amldock.firm.FirmBranch;
 import nz.amldock.firm.FirmBranchRepository;
@@ -286,6 +287,16 @@ public class DocumentService {
         audit.record(AuditAction.DOCUMENT_DOWNLOADED, "Document", d.getId(),
                 "Download URL issued for " + d.getOriginalFilename());
         return new DownloadUrlResponse(url, (int) downloadTtl.toSeconds());
+    }
+
+    // Not readOnly — writes a DOCUMENT_VIEWED audit row.
+    @Transactional
+    public ViewUrlResponse presignView(Long id) {
+        Document d = mustLoadActiveForRead(id);
+        String url = storage.presignView(d.getS3Key(), d.getOriginalFilename(), d.getContentType(), downloadTtl);
+        audit.record(AuditAction.DOCUMENT_VIEWED, "Document", d.getId(),
+                "View URL issued for " + d.getOriginalFilename());
+        return new ViewUrlResponse(url, (int) downloadTtl.toSeconds());
     }
 
     /**

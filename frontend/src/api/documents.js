@@ -163,6 +163,12 @@ export async function fetchDownloadUrl(id) {
   return data;
 }
 
+/** A short-lived link straight to the file, which opens in the browser instead of saving. */
+export async function fetchViewUrl(id) {
+  const { data } = await apiClient.get(path`/documents/${id}/view-url`);
+  return data;
+}
+
 export async function deleteDocument(id) {
   await apiClient.delete(path`/documents/${id}`);
 }

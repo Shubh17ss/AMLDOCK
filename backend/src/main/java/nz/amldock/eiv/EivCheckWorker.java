@@ -46,6 +46,9 @@ public class EivCheckWorker {
     /** The EIV service keeps uncollected photos for a day. After that there is nothing to wait for. */
     private static final Duration GIVE_UP_AFTER = Duration.ofHours(25);
 
+    /** Most people do the check soon after getting the link. One left for later is asked about less. */
+    private static final Duration POLL_OFTEN_FOR = Duration.ofHours(1);
+
     private final EivCheckRepository checks;
     private final EivClient client;
     private final EivSettings settings;
@@ -117,7 +120,9 @@ public class EivCheckWorker {
                     .filter(c -> c.getStatus() == EivCheckStatus.PENDING)
                     .ifPresent(c -> {
                         c.setFailedPolls(0);
-                        c.setNextPollAt(Instant.now().plus(settings.pollEvery()));
+                        Instant now = Instant.now();
+                        c.setNextPollAt(now.plus(now.isBefore(c.getCreatedAt().plus(POLL_OFTEN_FOR))
+                                ? settings.pollEvery() : settings.pollLaterEvery()));
                     }));
         }
     }

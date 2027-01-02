@@ -48,6 +48,12 @@ public interface FileStorageService {
     /** Returns a presigned GET URL the client downloads from. */
     String presignDownload(String key, String originalFilename, Duration ttl);
 
+    /**
+     * A presigned GET URL that opens in the browser instead of saving. Refuses any type not in
+     * {@link nz.amldock.document.ViewableTypes}, and serves the rest as the type listed there.
+     */
+    String presignView(String key, String originalFilename, String contentType, Duration ttl);
+
     /** True if the object exists in S3 right now. */
     boolean exists(String key);
 

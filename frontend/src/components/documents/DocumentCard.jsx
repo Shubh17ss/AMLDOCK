@@ -6,6 +6,7 @@ import GraphicEqIcon from '@mui/icons-material/GraphicEq';
 import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import DownloadIcon from '@mui/icons-material/Download';
+import VisibilityOutlinedIcon from '@mui/icons-material/VisibilityOutlined';
 import DriveFileMoveOutlinedIcon from '@mui/icons-material/DriveFileMoveOutlined';
 import { documentTypeLabel } from '../../api/documents.js';
 import { formatBytes, formatDateTime } from '../../utils/formatters.js';
@@ -40,10 +41,11 @@ const sideLabel = (side) => (side === 'BACK' ? 'back' : 'front');
  * One attached document. The header answers "what is it, and when did it arrive"; everything
  * else — what it was filed as, who added it, and what can be done with it — opens below.
  *
+ * @param onView   null when a browser can't show this kind of file
  * @param onMove   null when this document cannot be moved from here
  * @param onDelete null when this viewer may not delete it
  */
-export function DocumentCard({ doc, onDownload, onMove = null, onDelete = null, deleting = false }) {
+export function DocumentCard({ doc, onDownload, onView = null, onMove = null, onDelete = null, deleting = false }) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
 
@@ -152,6 +154,11 @@ export function DocumentCard({ doc, onDownload, onMove = null, onDelete = null, 
             </Box>
 
             <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 2, flexWrap: 'wrap', rowGap: 1 }}>
+              {onView && (
+                <Button size="small" variant="outlined" startIcon={<VisibilityOutlinedIcon />} onClick={onView}>
+                  View
+                </Button>
+              )}
               <Button size="small" variant="outlined" startIcon={<DownloadIcon />} onClick={onDownload}>
                 Download
               </Button>

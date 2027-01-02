@@ -20,6 +20,7 @@ import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.model.PutObjectPresignRequest;
 
@@ -119,6 +120,35 @@ class S3FileStorageServiceTest {
 
             assertThat(url).contains("X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost");
         }
+    }
+
+    /** What opens in a tab is served as a type we chose, never as the one the uploader claimed. */
+    @Test
+    void theViewUrlOpensInTheBrowserAsASafeType() {
+        try (S3Presigner real = S3Presigner.builder().region(Region.AP_SOUTHEAST_2)
+                .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create("id", "secret")))
+                .build()) {
+            S3FileStorageService signing = new S3FileStorageService(client, real, "bucket", MAX);
+
+            assertThat(signing.presignView(KEY, "pass\"port.jpg", "IMAGE/JPG; charset=x", Duration.ofMinutes(5)))
+                    .contains("response-content-disposition=inline%3B%20filename%3D%22pass_port.jpg%22")
+                    .contains("response-content-type=image%2Fjpeg")
+                    .contains("response-cache-control=private%2C%20no-store")
+                    .contains("X-Amz-Expires=300");
+            assertThat(signing.presignDownload(KEY, "passport.jpg", Duration.ofMinutes(5)))
+                    .contains("response-content-disposition=attachment%3B")
+                    .doesNotContain("response-content-type");
+        }
+    }
+
+    @Test
+    void aFileThatCouldRunScriptOrCannotBeShownIsNotViewable() {
+        for (String type : new String[]{"text/html", "image/svg+xml", "application/xhtml+xml", "image/heic",
+                "application/octet-stream", "", null}) {
+            assertThatThrownBy(() -> storage.presignView(KEY, "file", type, Duration.ofMinutes(5)))
+                    .as(String.valueOf(type)).isInstanceOf(BadRequestException.class);
+        }
+        verify(presigner, never()).presignGetObject(any(GetObjectPresignRequest.class));
     }
 
     @Test

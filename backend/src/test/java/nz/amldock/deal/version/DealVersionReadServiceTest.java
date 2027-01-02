@@ -32,6 +32,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 /** Audit finding 37: a document taken from a past version leaves the same record as one from the live deal. */
 @ExtendWith(MockitoExtension.class)
@@ -63,6 +64,7 @@ class DealVersionReadServiceTest {
         DealVersionDocument d = new DealVersionDocument();
         d.setS3Key("deals/1/passport.pdf");
         d.setOriginalFilename("passport.pdf");
+        d.setContentType("application/pdf");
         lenient().when(versionDocuments.findByDealVersionIdAndSourceDocumentId(70L, 30L)).thenReturn(Optional.of(d));
         lenient().when(storage.presignDownload(any(), any(), any())).thenReturn("https://files.test/passport.pdf");
         UserPrincipal agent = new UserPrincipal(7L, "agent@firm.com", null, Role.AGENT, 1L, 10L, true);
@@ -85,16 +87,29 @@ class DealVersionReadServiceTest {
     }
 
     @Test
+    void aViewIsRecordedOnceNamingTheVersion() {
+        when(storage.presignView(eq("deals/1/passport.pdf"), eq("passport.pdf"), eq("application/pdf"), any()))
+                .thenReturn("https://files.test/view");
+        assertThat(service.presignView(1L, 2, 30L).viewUrl()).isEqualTo("https://files.test/view");
+
+        verify(audit).record(eq(AuditAction.DOCUMENT_VIEWED), eq("Document"), eq(30L),
+                eq("View URL issued for passport.pdf from version 2 of deal abcdefghjkmn"));
+        verifyNoMoreInteractions(audit);
+    }
+
+    @Test
     void nothingIsIssuedOrRecordedForSomeoneWhoMayNotReadTheDeal() {
         doThrow(new ForbiddenException("Not your deal")).when(lifecycle).assertCanRead(any(), any(), any());
 
         assertThatThrownBy(() -> service.presignDownload(1L, 2, 30L)).isInstanceOf(ForbiddenException.class);
+        assertThatThrownBy(() -> service.presignView(1L, 2, 30L)).isInstanceOf(ForbiddenException.class);
         verifyNoInteractions(storage, audit);
     }
 
     @Test
     void norForADocumentTheVersionDoesNotHave() {
         assertThatThrownBy(() -> service.presignDownload(1L, 2, 31L)).isInstanceOf(NotFoundException.class);
+        assertThatThrownBy(() -> service.presignView(1L, 2, 31L)).isInstanceOf(NotFoundException.class);
         verifyNoInteractions(storage, audit);
     }
 }
