@@ -61,6 +61,7 @@ public class AuthService {
     private final FirmBranchRepository branches;
     private final MembershipService memberships;
     private final Duration refreshTtl;
+    private final Duration sessionMax;
     private final SecureRandom rng = new SecureRandom();
 
     private final boolean secureCookies;
@@ -76,6 +77,7 @@ public class AuthService {
                        FirmBranchRepository branches,
                        MembershipService memberships,
                        @Value("${JWT_REFRESH_TTL_DAYS:7}") long refreshTtlDays,
+                       @Value("${amldock.jwt.session-max-days:3}") long sessionMaxDays,
                        @Value("${COOKIE_SECURE:true}") boolean secureCookies,
                        @Value("${COOKIE_SAME_SITE:Lax}") String sameSite) {
         this.authManager = authManager;
@@ -90,6 +92,10 @@ public class AuthService {
         this.branches = branches;
         this.memberships = memberships;
         this.refreshTtl = Duration.ofDays(refreshTtlDays);
+        if (sessionMaxDays < 1) {
+            throw new IllegalStateException("SESSION_MAX_DAYS must be at least 1");
+        }
+        this.sessionMax = Duration.ofDays(sessionMaxDays);
     }
 
     /* ---------- email + OTP login (all roles except ROOT) ---------- */
@@ -141,7 +147,7 @@ public class AuthService {
     public AuthResponse verifyLoginOtp(String email, String code, String challenge, HttpServletResponse response) {
         User u = checkLoginOtp(email, code, challenge);
         FirmMembership m = sessionStart(u);
-        issueCookies(u, m, response);
+        issueCookies(u, m, Instant.now(), response);
         audit.recordForUser(u.getId(), u.getEmail(), AuditAction.USER_LOGIN, "User", u.getId(),
                 "User " + u.getEmail() + " logged in via OTP");
         return toAuthResponse(u, m);
@@ -153,7 +159,7 @@ public class AuthService {
      */
     public MobileAuthResponse verifyLoginOtpMobile(String email, String code, String challenge) {
         User u = checkLoginOtp(email, code, challenge);
-        MobileAuthResponse tokens = mintMobileTokens(u, sessionStart(u));
+        MobileAuthResponse tokens = mintMobileTokens(u, sessionStart(u), Instant.now());
         audit.recordForUser(u.getId(), u.getEmail(), AuditAction.USER_LOGIN, "User", u.getId(),
                 "User " + u.getEmail() + " logged in via OTP (mobile app)");
         return tokens;
@@ -236,7 +242,7 @@ public class AuthService {
                     "Admin OTP verification failed for " + u.getEmail());
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Invalid or expired code");
         }
-        issueCookies(u, null, response);
+        issueCookies(u, null, Instant.now(), response);
         audit.recordForUser(u.getId(), u.getEmail(), AuditAction.USER_LOGIN, "User", u.getId(),
                 "ROOT " + u.getEmail() + " logged in via password + OTP");
         return toAuthResponse(u, null);
@@ -254,7 +260,7 @@ public class AuthService {
     @Transactional
     public AuthResponse refresh(String rawRefresh, HttpServletResponse response) {
         Session s = rotateRefresh(rawRefresh);
-        issueCookies(s.user(), s.membership(), response);
+        issueCookies(s.user(), s.membership(), s.signedInAt(), response);
         return toAuthResponse(s.user(), s.membership());
     }
 
@@ -262,7 +268,7 @@ public class AuthService {
     @Transactional
     public MobileAuthResponse refreshMobile(String rawRefresh) {
         Session s = rotateRefresh(rawRefresh);
-        return mintMobileTokens(s.user(), s.membership());
+        return mintMobileTokens(s.user(), s.membership(), s.signedInAt());
     }
 
     /* ---------- moving a session between reporting entities ---------- */
@@ -277,7 +283,7 @@ public class AuthService {
     public AuthResponse switchEntity(UserPrincipal principal, Long membershipId, String rawRefresh,
                                      HttpServletResponse response) {
         Session s = switchTo(principal, membershipId, rawRefresh);
-        issueCookies(s.user(), s.membership(), response);
+        issueCookies(s.user(), s.membership(), s.signedInAt(), response);
         return toAuthResponse(s.user(), s.membership());
     }
 
@@ -285,7 +291,7 @@ public class AuthService {
     @Transactional
     public MobileAuthResponse switchEntityMobile(UserPrincipal principal, Long membershipId, String rawRefresh) {
         Session s = switchTo(principal, membershipId, rawRefresh);
-        return mintMobileTokens(s.user(), s.membership());
+        return mintMobileTokens(s.user(), s.membership(), s.signedInAt());
     }
 
     private Session switchTo(UserPrincipal principal, Long membershipId, String rawRefresh) {
@@ -306,7 +312,7 @@ public class AuthService {
         memberships.makeHome(u, m);
         audit.recordForUser(u.getId(), u.getEmail(), AuditAction.ENTITY_SWITCHED, "User", u.getId(),
                 "Switched to reporting entity " + m.getRealEstateFirmId() + " as " + m.getRole());
-        return new Session(u, m);
+        return new Session(u, m, signedInAt(principal));
     }
 
     /**
@@ -334,8 +340,8 @@ public class AuthService {
         }
     }
 
-    /** A session: the account, and the membership it is in (null for ROOT). */
-    private record Session(User user, FirmMembership membership) {}
+    /** A session: the account, the membership it is in (null for ROOT), and when it was signed in to. */
+    private record Session(User user, FirmMembership membership, Instant signedInAt) {}
 
     /**
      * Validates and revokes a refresh token, returning its active owner and the entity the session
@@ -365,7 +371,7 @@ public class AuthService {
         }
         // rotate
         rt.setRevokedAt(Instant.now());
-        return new Session(u, m);
+        return new Session(u, m, rt.getSignedInAt());
     }
 
     /** The session's own entity, from the token — not the account's home, which another device may have moved. */
@@ -388,12 +394,13 @@ public class AuthService {
      *
      * <p>An email or password change also ends every session the account holds
      * ({@code UserService.endSessions}). Called after that, this keeps the browser the change was
-     * made in signed in, and only that one.
+     * made in signed in, and only that one. It is still the same session, so it ends when it was
+     * always going to.
      */
     @Transactional
     public AuthResponse reissueSession(User u, UserPrincipal current, HttpServletResponse response) {
         FirmMembership m = sessionIn(u, current.realEstateFirmId(), current.firmBranchId());
-        issueCookies(u, m, response);
+        issueCookies(u, m, signedInAt(current), response);
         return toAuthResponse(u, m);
     }
 
@@ -421,41 +428,62 @@ public class AuthService {
         }
     }
 
-    private record TokenPair(String access, String refresh) {}
+    /** When the caller's session began. Every principal built from a token has one. */
+    private static Instant signedInAt(UserPrincipal principal) {
+        return principal.signedInAt() == null ? Instant.now() : principal.signedInAt();
+    }
+
+    private record TokenPair(String access, Duration accessTtl, String refresh, Duration refreshTtl) {}
 
     /**
      * Signs an access token and stores a new hashed refresh token for the user. Role, firm and
      * branch come from the membership the session is in, so every check downstream — the
      * {@code @PreAuthorize} roles, DealScope, the firm and branch guards — answers for that entity.
      * ROOT has no membership and is described by its account.
+     *
+     * <p>Every token is minted here, so this is where a session's maximum length is held: neither
+     * token outlives {@code signedInAt} plus the maximum, and past that none are issued.
      */
-    private TokenPair mintTokens(User u, FirmMembership m) {
+    private TokenPair mintTokens(User u, FirmMembership m, Instant signedInAt) {
+        Instant now = Instant.now();
+        Duration left = Duration.between(now, signedInAt.plus(sessionMax));
+        if (!left.isPositive()) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "Your session has ended. Please sign in again.");
+        }
+        Duration accessFor = shorter(jwt.accessTtl(), left);
+        Duration refreshFor = shorter(refreshTtl, left);
         Role role = m == null ? u.getRole() : m.getRole();
         Long firmId = m == null ? u.getRealEstateFirmId() : m.getRealEstateFirmId();
         Long branchId = m == null ? u.getFirmBranchId() : m.getFirmBranchId();
         String access = jwt.generateAccessToken(u.getId(), u.getEmail(), role, firmId, branchId,
-                u.getTokenVersion(), m == null ? null : m.getId(), m == null ? 0 : m.getTokenVersion());
+                u.getTokenVersion(), m == null ? null : m.getId(), m == null ? 0 : m.getTokenVersion(),
+                signedInAt, accessFor);
         String rawRefresh = newRandomToken();
         RefreshToken rt = new RefreshToken();
         rt.setUserId(u.getId());
         rt.setMembershipId(m == null ? null : m.getId());
         rt.setTokenHash(sha256(rawRefresh));
-        rt.setExpiresAt(Instant.now().plus(refreshTtl));
+        rt.setSignedInAt(signedInAt);
+        rt.setExpiresAt(now.plus(refreshFor));
         refreshRepo.save(rt);
-        return new TokenPair(access, rawRefresh);
+        return new TokenPair(access, accessFor, rawRefresh, refreshFor);
     }
 
-    private void issueCookies(User u, FirmMembership m, HttpServletResponse response) {
-        TokenPair t = mintTokens(u, m);
+    private static Duration shorter(Duration a, Duration b) {
+        return a.compareTo(b) <= 0 ? a : b;
+    }
+
+    private void issueCookies(User u, FirmMembership m, Instant signedInAt, HttpServletResponse response) {
+        TokenPair t = mintTokens(u, m, signedInAt);
         addCookie(response, JwtAuthenticationFilter.ACCESS_COOKIE, t.access(),
-                (int) jwt.accessTtl().toSeconds(), "/");
+                (int) t.accessTtl().toSeconds(), "/");
         addCookie(response, REFRESH_COOKIE, t.refresh(),
-                (int) refreshTtl.toSeconds(), "/api/auth");
+                (int) t.refreshTtl().toSeconds(), "/api/auth");
     }
 
-    private MobileAuthResponse mintMobileTokens(User u, FirmMembership m) {
-        TokenPair t = mintTokens(u, m);
-        return new MobileAuthResponse(t.access(), t.refresh(), jwt.accessTtl().toSeconds(), toAuthResponse(u, m));
+    private MobileAuthResponse mintMobileTokens(User u, FirmMembership m, Instant signedInAt) {
+        TokenPair t = mintTokens(u, m, signedInAt);
+        return new MobileAuthResponse(t.access(), t.refresh(), t.accessTtl().toSeconds(), toAuthResponse(u, m));
     }
 
     private void clearCookies(HttpServletResponse response) {

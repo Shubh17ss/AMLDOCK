@@ -8,6 +8,8 @@ import nz.amldock.user.Role;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Date;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -51,7 +53,8 @@ class JwtServiceTest {
     void aConfiguredSecretSignsAndVerifies() {
         JwtService jwt = new JwtService(SECRET, 15);
 
-        String token = jwt.generateAccessToken(7L, "a@firm.nz", Role.AGENT, 100L, 10L, 3, 55L, 4);
+        String token = jwt.generateAccessToken(7L, "a@firm.nz", Role.AGENT, 100L, 10L, 3, 55L, 4,
+                Instant.ofEpochSecond(1_800_000_000L), Duration.ofMinutes(5));
         Claims claims = jwt.parse(token);
 
         assertThat(claims.getSubject()).isEqualTo("7");
@@ -59,6 +62,9 @@ class JwtServiceTest {
         assertThat(claims.get(JwtService.TOKEN_VERSION_CLAIM, Integer.class)).isEqualTo(3);
         assertThat(claims.get(JwtService.SEAT_CLAIM, Long.class)).isEqualTo(55L);
         assertThat(claims.get(JwtService.SEAT_VERSION_CLAIM, Integer.class)).isEqualTo(4);
+        assertThat(claims.get(JwtService.SIGNED_IN_CLAIM, Long.class)).isEqualTo(1_800_000_000L);
+        assertThat(claims.getExpiration().getTime() - claims.getIssuedAt().getTime())
+                .as("the lifetime asked for, not the usual one").isEqualTo(Duration.ofMinutes(5).toMillis());
     }
 
     @Test

@@ -88,6 +88,8 @@ amldock:
     secret: ${JWT_SECRET}
     access-ttl-minutes: 15
     refresh-ttl-days: 7
+    # Days after signing in that a session ends, however active it has been. Applies to everyone.
+    session-max-days: ${SESSION_MAX_DAYS:3}
   cors:
     allowed-origins: ${CORS_ORIGINS}
   seed:

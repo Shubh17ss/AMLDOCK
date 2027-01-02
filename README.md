@@ -70,6 +70,8 @@ The backend starts on `http://localhost:8080`. On first start, Flyway creates th
 
 Session cookies are `Secure` by default (`COOKIE_SECURE=true`). Chrome, Edge and Firefox accept them on `http://localhost`. Set `COOKIE_SECURE=false` only for local dev in Safari or on a plain-HTTP host that is not localhost; never in production.
 
+Everyone must sign in again 3 days after signing in, however active they have been. Set `SESSION_MAX_DAYS` to change that (whole days, at least 1). It applies to existing sessions too, from the next time each one renews.
+
 The bucket must allow PUT and GET from your dev machine's IP for the presigned URLs to work (default S3 permissions are fine if the credentials' IAM user has `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`, `s3:HeadObject` on the bucket). CORS on the bucket must allow `PUT` from `http://localhost:5173` — see `infra/s3-cors.example.json`.
 
 ### 3. Run frontend

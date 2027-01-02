@@ -57,7 +57,7 @@ class AuthServiceMobileTest {
     void setUp() {
         service = new AuthService(authManager, users, jwt, refreshRepo, audit, otp,
                 org.mockito.Mockito.mock(nz.amldock.firm.RealEstateFirmRepository.class), org.mockito.Mockito.mock(nz.amldock.firm.FirmBranchRepository.class),
-                memberships(), 7, false, "Lax");
+                memberships(), 7, 3, false, "Lax");
     }
 
     private User agent() {
@@ -70,7 +70,7 @@ class AuthServiceMobileTest {
     }
 
     private void stubJwt() {
-        when(jwt.generateAccessToken(anyLong(), anyString(), any(), any(), any(), anyInt(), any(), anyInt()))
+        when(jwt.generateAccessToken(anyLong(), anyString(), any(), any(), any(), anyInt(), any(), anyInt(), any(), any()))
                 .thenReturn("access-jwt");
         when(jwt.accessTtl()).thenReturn(Duration.ofMinutes(15));
     }

@@ -54,7 +54,7 @@ class AuthServiceLoginOtpTest {
     void setUp() {
         service = new AuthService(authManager, users, jwt, refreshRepo, audit, otp,
                 org.mockito.Mockito.mock(nz.amldock.firm.RealEstateFirmRepository.class), org.mockito.Mockito.mock(nz.amldock.firm.FirmBranchRepository.class),
-                memberships(), 7, false, "Lax");
+                memberships(), 7, 3, false, "Lax");
     }
 
     private User user(Role role, boolean active) {

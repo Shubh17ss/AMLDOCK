@@ -1,5 +1,7 @@
 package nz.amldock.auth;
 
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
 import nz.amldock.user.Role;
 import nz.amldock.user.TokenState;
 import nz.amldock.user.UserPrincipal;
@@ -15,6 +17,9 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Date;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,6 +35,7 @@ class JwtAuthenticationFilterTest {
     static final String SECRET = "test-only-secret-test-only-secret-0123456789";
 
     static final Long SEAT = 55L;
+    static final Instant SIGNED_IN = Instant.ofEpochSecond(1_800_000_000L);
 
     @Mock TokenStateCache tokenStates;
 
@@ -66,7 +72,8 @@ class JwtAuthenticationFilterTest {
     }
 
     private String tokenInSeat(int tv, int seatVersion) {
-        return jwt.generateAccessToken(7L, "a@firm.nz", Role.AGENT, 1L, 10L, tv, SEAT, seatVersion);
+        return jwt.generateAccessToken(7L, "a@firm.nz", Role.AGENT, 1L, 10L, tv, SEAT, seatVersion,
+                SIGNED_IN, jwt.accessTtl());
     }
 
     private void seatIs(TokenState state) {
@@ -81,6 +88,7 @@ class JwtAuthenticationFilterTest {
 
         assertThat(auth).isNotNull();
         assertThat(((UserPrincipal) auth.getPrincipal()).role()).isEqualTo(Role.AGENT);
+        assertThat(((UserPrincipal) auth.getPrincipal()).signedInAt()).isEqualTo(SIGNED_IN);
     }
 
     @Test
@@ -126,14 +134,33 @@ class JwtAuthenticationFilterTest {
     void aTokenThatNamesNoSeatIsRefused() throws Exception {
         when(tokenStates.get(7L)).thenReturn(Optional.of(new TokenState(0, true)));
 
-        assertThat(run(jwt.generateAccessToken(7L, "a@firm.nz", Role.AGENT, 1L, 10L, 0, null, 0))).isNull();
+        assertThat(run(jwt.generateAccessToken(7L, "a@firm.nz", Role.AGENT, 1L, 10L, 0, null, 0,
+                SIGNED_IN, jwt.accessTtl()))).isNull();
     }
 
     @Test
     void rootHasNoSeatAndNeedsNone() throws Exception {
         when(tokenStates.get(7L)).thenReturn(Optional.of(new TokenState(2, true)));
 
-        assertThat(run(jwt.generateAccessToken(7L, "root@amldock.com", Role.ROOT, null, null, 2, null, 0)))
+        assertThat(run(jwt.generateAccessToken(7L, "root@amldock.com", Role.ROOT, null, null, 2, null, 0,
+                SIGNED_IN, jwt.accessTtl())))
                 .isNotNull();
+    }
+
+    /** Also the shape of a token from before a deploy: good in every way but the missing sign-in time. */
+    @Test
+    void aTokenThatDoesNotSayWhenItsSessionBeganIsRefused() throws Exception {
+        when(tokenStates.get(7L)).thenReturn(Optional.of(new TokenState(2, true)));
+        String token = Jwts.builder()
+                .subject("7")
+                .claim("role", "AGENT")
+                .claim(JwtService.TOKEN_VERSION_CLAIM, 2)
+                .claim(JwtService.SEAT_CLAIM, SEAT)
+                .claim(JwtService.SEAT_VERSION_CLAIM, 0)
+                .expiration(new Date(System.currentTimeMillis() + 60_000))
+                .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8)), Jwts.SIG.HS256)
+                .compact();
+
+        assertThat(run(token)).isNull();
     }
 }
