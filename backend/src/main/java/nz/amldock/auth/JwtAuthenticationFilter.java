@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.Optional;
 
 @Component
@@ -52,14 +53,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 Number tvNum = claims.get(JwtService.TOKEN_VERSION_CLAIM, Number.class);
                 int tokenVersion = tvNum == null ? 0 : tvNum.intValue();
 
+                // A token from before this claim existed is refused, as for the seat below: letting it
+                // through would let it re-issue a session with no known start.
+                Number signedIn = claims.get(JwtService.SIGNED_IN_CLAIM, Number.class);
+
                 // The claims are trusted as signed, except for whether they still hold: a user
                 // deactivated, deleted, re-scoped or re-roled since issue is refused here (F6).
                 // An empty context means 401; the client's refresh then fails too, because the
                 // same change revoked the refresh tokens.
                 Optional<TokenState> current = tokenStates.get(userId);
-                if (holds(current, tokenVersion) && seatHolds(claims, role)) {
+                if (signedIn != null && holds(current, tokenVersion) && seatHolds(claims, role)) {
                     UserPrincipal principal =
-                            new UserPrincipal(userId, email, null, role, firmId, branchId, true);
+                            new UserPrincipal(userId, email, null, role, firmId, branchId, true,
+                                    Instant.ofEpochSecond(signedIn.longValue()));
                     UsernamePasswordAuthenticationToken auth =
                             new UsernamePasswordAuthenticationToken(principal, null, principal.getAuthorities());
                     auth.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));

@@ -4,9 +4,11 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 
+/** {@code signedInAt} is when the session began; null when the principal did not come from a token. */
 public record UserPrincipal(
         Long id,
         String email,
@@ -14,8 +16,15 @@ public record UserPrincipal(
         Role role,
         Long realEstateFirmId,
         Long firmBranchId,
-        boolean active
+        boolean active,
+        Instant signedInAt
 ) implements UserDetails {
+
+    /** A principal outside any session. */
+    public UserPrincipal(Long id, String email, String passwordHash, Role role,
+                         Long realEstateFirmId, Long firmBranchId, boolean active) {
+        this(id, email, passwordHash, role, realEstateFirmId, firmBranchId, active, null);
+    }
 
     public static UserPrincipal from(User u) {
         return new UserPrincipal(u.getId(), u.getEmail(), u.getPasswordHash(), u.getRole(),

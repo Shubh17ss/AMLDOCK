@@ -33,6 +33,13 @@ public class RefreshToken {
     @Column(name = "issued_at", nullable = false)
     private Instant issuedAt = Instant.now();
 
+    /**
+     * When the person signed in. Unlike {@code issuedAt} it survives renewal: each token copies it
+     * from the one it replaces, and the session ends a fixed time after it.
+     */
+    @Column(name = "signed_in_at", nullable = false)
+    private Instant signedInAt = Instant.now();
+
     @Column(name = "expires_at", nullable = false)
     private Instant expiresAt;
 
@@ -48,6 +55,8 @@ public class RefreshToken {
     public void setTokenHash(String tokenHash) { this.tokenHash = tokenHash; }
     public Instant getIssuedAt() { return issuedAt; }
     public void setIssuedAt(Instant issuedAt) { this.issuedAt = issuedAt; }
+    public Instant getSignedInAt() { return signedInAt; }
+    public void setSignedInAt(Instant signedInAt) { this.signedInAt = signedInAt; }
     public Instant getExpiresAt() { return expiresAt; }
     public void setExpiresAt(Instant expiresAt) { this.expiresAt = expiresAt; }
     public Instant getRevokedAt() { return revokedAt; }

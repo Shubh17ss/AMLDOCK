@@ -62,17 +62,28 @@ public class JwtService {
     public static final String SEAT_CLAIM = "mid";
     public static final String SEAT_VERSION_CLAIM = "mv";
 
-    /** {@code seatId} is null only for ROOT, who has no seat; {@code seatVersion} is then ignored. */
+    /**
+     * When the person signed in, in epoch seconds (the OpenID Connect name for it). Carried here as
+     * well as on the refresh token because some requests that re-issue a session never see that one.
+     */
+    public static final String SIGNED_IN_CLAIM = "auth_time";
+
+    /**
+     * {@code seatId} is null only for ROOT, who has no seat; {@code seatVersion} is then ignored.
+     * {@code ttl} is {@link #accessTtl()}, or less when the session ends sooner.
+     */
     public String generateAccessToken(Long userId, String email, Role role, Long firmId, Long branchId,
-                                      int tokenVersion, Long seatId, int seatVersion) {
+                                      int tokenVersion, Long seatId, int seatVersion,
+                                      Instant signedInAt, Duration ttl) {
         Instant now = Instant.now();
         var builder = Jwts.builder()
                 .subject(String.valueOf(userId))
                 .claim("email", email)
                 .claim("role", role.name())
                 .claim(TOKEN_VERSION_CLAIM, tokenVersion)
+                .claim(SIGNED_IN_CLAIM, signedInAt.getEpochSecond())
                 .issuedAt(Date.from(now))
-                .expiration(Date.from(now.plus(accessTtl)))
+                .expiration(Date.from(now.plus(ttl)))
                 .signWith(key, Jwts.SIG.HS256);
         if (seatId != null) {
             builder.claim(SEAT_CLAIM, seatId).claim(SEAT_VERSION_CLAIM, seatVersion);

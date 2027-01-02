@@ -108,6 +108,27 @@ class SeatSessionsDbTest {
         assertThatThrownBy(() -> auth.refreshMobile(inB.refreshToken())).isInstanceOf(ApiException.class);
     }
 
+    /** The maximum session length, against the stored column: renewing carries the sign-in time over. */
+    @Test
+    void aSessionEndsThreeDaysAfterSigningInHoweverOftenItIsRenewed() {
+        signedInDaysAgo(2);
+        inA = auth.refreshMobile(inA.refreshToken());
+        assertThat(works(inA)).as("two days in").isTrue();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM refresh_token WHERE user_id = :u "
+                        + "AND revoked_at IS NULL AND signed_in_at < NOW() - INTERVAL '47 hours' "
+                        + "AND expires_at < NOW() + INTERVAL '25 hours'",
+                Map.of("u", shared), Integer.class)).as("the renewed token").isEqualTo(1);
+
+        signedInDaysAgo(4);
+        assertThatThrownBy(() -> auth.refreshMobile(inA.refreshToken()))
+                .isInstanceOf(ApiException.class).hasMessageContaining("sign in again");
+    }
+
+    private void signedInDaysAgo(int days) {
+        jdbc.update("UPDATE refresh_token SET signed_in_at = NOW() - make_interval(days => :d) WHERE user_id = :u",
+                Map.of("d", days, "u", shared));
+    }
+
     private void assertEndedInAOnly() {
         assertThat(works(inA)).as("the session in A").isFalse();
         assertThatThrownBy(() -> auth.refreshMobile(inA.refreshToken())).isInstanceOf(ApiException.class);
