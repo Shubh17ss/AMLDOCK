@@ -32,6 +32,7 @@ const COLOR = {
   STRUCTURE_REORDERED: 'default',
   STRUCTURE_ROOT_CHANGED: 'default',
   DOCUMENT_UPLOADED: 'info',
+  DOCUMENT_VIEWED: 'default',
   DOCUMENT_DOWNLOADED: 'default',
   DOCUMENT_RECEIVED: 'info',
   UPLOAD_LINK_CREATED: 'info',

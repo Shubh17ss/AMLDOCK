@@ -5,6 +5,7 @@ import nz.amldock.document.DocumentStatus;
 import nz.amldock.document.DocumentType;
 import nz.amldock.document.IdSide;
 import nz.amldock.document.OcrStatus;
+import nz.amldock.document.ViewableTypes;
 import nz.amldock.user.User;
 
 import java.math.BigDecimal;
@@ -35,6 +36,12 @@ public record DocumentDto(
         /** Sent by a customer through an upload link; the uploader is then whoever made the link. */
         boolean receivedByLink
 ) {
+    /** Whether a browser can open it in a tab; otherwise it can only be downloaded. */
+    @com.fasterxml.jackson.annotation.JsonProperty("viewable")
+    public boolean viewable() {
+        return ViewableTypes.servedAs(contentType).isPresent();
+    }
+
     /** {@code uploader} may be null — a deleted user, or a system-created document. */
     public static DocumentDto from(DocumentFields d, User uploader) {
         return new DocumentDto(d.getDocumentId(), d.getOriginalFilename(), d.getContentType(), d.getSizeBytes(),

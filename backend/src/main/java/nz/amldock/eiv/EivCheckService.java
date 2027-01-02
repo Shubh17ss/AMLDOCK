@@ -163,7 +163,7 @@ public class EivCheckService {
         try {
             return tx.execute(t -> save(dealId, nodeId, link, actor.id()));
         } catch (RuntimeException e) {
-            // Nobody will ever see this link. If this fails too, it runs out within the hour.
+            // Nobody will ever see this link. If this fails too, it runs out by itself.
             try {
                 client.delete(link.id());
             } catch (EivException ignored) {

@@ -5,11 +5,11 @@ import {
 } from '@mui/material';
 import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import {
-  AUDIO_DOCUMENT_TYPES, DEAL_DOCUMENT_TYPES, DOCUMENT_TYPES, deleteDocument, documentTypeLabel, fetchDownloadUrl,
+  AUDIO_DOCUMENT_TYPES, DEAL_DOCUMENT_TYPES, DOCUMENT_TYPES, deleteDocument, documentTypeLabel, fetchDownloadUrl, fetchViewUrl,
   listDealDocuments, listNodeDocuments, moveDocument, uploadToS3,
 } from '../api/documents.js';
 import { ACCEPTED_DOCUMENT_TYPES } from '../api/ownership.js';
-import { presignVersionDocumentDownload } from '../api/dealVersions.js';
+import { presignVersionDocumentDownload, presignVersionDocumentView } from '../api/dealVersions.js';
 import { getDeal } from '../api/deals.js';
 import { formatPropertyAddressShort } from '../data/addressFinderMeta.js';
 import { useToast } from './ToastProvider.jsx';
@@ -217,6 +217,25 @@ export function DocumentUploader({
     }
   };
 
+  const handleView = async (id) => {
+    // Opened during the click itself: a tab opened after the request is one a popup blocker stops.
+    const tab = window.open('', '_blank');
+    if (!tab) {
+      setError('Your browser blocked the new tab. Allow pop-ups for this site, then try again.');
+      return;
+    }
+    tab.opener = null;
+    try {
+      const { viewUrl } = version
+        ? await presignVersionDocumentView(version.dealId, version.versionNo, id)
+        : await fetchViewUrl(id);
+      tab.location.replace(viewUrl);
+    } catch (e) {
+      tab.close();
+      setError(e.response?.data?.message || 'Could not open the document');
+    }
+  };
+
   return (
     <Stack spacing={5}>
 
@@ -291,6 +310,7 @@ export function DocumentUploader({
               <DocumentCard
                 key={d.id}
                 doc={d}
+                onView={d.viewable ? () => handleView(d.id) : null}
                 onDownload={() => handleDownload(d.id)}
                 onMove={mayUpload && isMovableHere(d) && targetsFor(d).length > 0
                   ? () => setMoving(d) : null}

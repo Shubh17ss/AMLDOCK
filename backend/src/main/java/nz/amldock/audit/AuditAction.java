@@ -101,6 +101,8 @@ public enum AuditAction {
     STRUCTURE_ROOT_CHANGED,
     DOCUMENT_UPLOADED,
     DOCUMENT_DOWNLOADED,
+    /** Opened in a browser tab rather than saved. */
+    DOCUMENT_VIEWED,
     /** A customer sent a file through a deal's upload link. Recorded under whoever made the link. */
     DOCUMENT_RECEIVED,
     UPLOAD_LINK_CREATED,

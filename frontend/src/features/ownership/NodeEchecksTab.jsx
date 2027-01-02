@@ -160,8 +160,8 @@ function CreateLink({ dealId, node, latest }) {
   const replaces = latest?.status === 'PENDING' && latest.linkUrl;
   const submit = async () => {
     try {
-      await create.mutateAsync();
-      showToast({ severity: 'success', message: 'Link created. It works for one hour.' });
+      const { latest: made } = await create.mutateAsync();
+      showToast({ severity: 'success', message: `Link created. It works until ${formatDateTime(made.linkExpiresAt)}.` });
     } catch (err) {
       showToast({ severity: 'error', message: err.response?.data?.message || 'Could not create the link' });
     }

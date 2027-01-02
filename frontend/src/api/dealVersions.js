@@ -32,3 +32,10 @@ export async function presignVersionDocumentDownload(dealId, versionNo, document
     path`/deals/${dealId}/versions/${versionNo}/documents/${documentId}/download`);
   return data;
 }
+
+/** The same, for opening the document in a tab instead of saving it. */
+export async function presignVersionDocumentView(dealId, versionNo, documentId) {
+  const { data } = await apiClient.get(
+    path`/deals/${dealId}/versions/${versionNo}/documents/${documentId}/view`);
+  return data;
+}

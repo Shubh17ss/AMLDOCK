@@ -445,6 +445,20 @@ class EivCheckDbTest {
         assertThat(audits()).contains("EIV_CHECK_EXPIRED");
     }
 
+    /** A link lasts a day, so one nobody has opened yet mustn't be asked about every few seconds. */
+    @Test
+    void anOlderLinkIsAskedAboutLessOften() {
+        eiv.createLink(deal, owner);
+        dispatcher.pump();
+        assertThat(secondsToNextPoll()).isBetween(1.0, 10.0);
+
+        jdbc.update("UPDATE eiv_check SET created_at = now() - interval '61 minutes' WHERE deal_id = :d",
+                Map.of("d", deal));
+        due();
+        dispatcher.pump();
+        assertThat(secondsToNextPoll()).isBetween(45.0, 60.0);
+    }
+
     @Test
     void someoneWhoAskedForAnotherWayHasNoReport() {
         String remote = remoteId(eiv.createLink(deal, owner));
@@ -521,6 +535,11 @@ class EivCheckDbTest {
     private String personEmail() {
         return jdbc.queryForObject("SELECT b.email FROM beneficial_owner b JOIN ownership_node n"
                 + " ON n.beneficial_owner_id = b.id WHERE n.id = :n", Map.of("n", owner), String.class);
+    }
+
+    private double secondsToNextPoll() {
+        return jdbc.queryForObject("SELECT extract(epoch FROM next_poll_at - now()) FROM eiv_check WHERE deal_id = :d",
+                Map.of("d", deal), Double.class);
     }
 
     private void due() {

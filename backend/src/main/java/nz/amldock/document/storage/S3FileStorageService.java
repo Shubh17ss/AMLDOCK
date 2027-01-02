@@ -1,6 +1,7 @@
 package nz.amldock.document.storage;
 
 import nz.amldock.common.exception.BadRequestException;
+import nz.amldock.document.ViewableTypes;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -104,12 +105,27 @@ public class S3FileStorageService implements FileStorageService {
 
     @Override
     public String presignDownload(String key, String originalFilename, Duration ttl) {
-        String disposition = originalFilename == null ? null
-                : "attachment; filename=\"" + sanitizeForHeader(originalFilename) + "\"";
         GetObjectRequest.Builder get = GetObjectRequest.builder()
                 .bucket(bucket)
                 .key(key);
-        if (disposition != null) get.responseContentDisposition(disposition);
+        if (originalFilename != null) get.responseContentDisposition(disposition("attachment", originalFilename));
+        return presignGet(get, ttl);
+    }
+
+    @Override
+    public String presignView(String key, String originalFilename, String contentType, Duration ttl) {
+        String servedAs = ViewableTypes.servedAs(contentType).orElseThrow(() ->
+                new BadRequestException("This type of file can't be opened in the browser. Download it instead."));
+        // no-store: these are identity documents, and the computer may be shared.
+        return presignGet(GetObjectRequest.builder()
+                .bucket(bucket)
+                .key(key)
+                .responseContentDisposition(originalFilename == null ? "inline" : disposition("inline", originalFilename))
+                .responseContentType(servedAs)
+                .responseCacheControl("private, no-store"), ttl);
+    }
+
+    private String presignGet(GetObjectRequest.Builder get, Duration ttl) {
         GetObjectPresignRequest req = GetObjectPresignRequest.builder()
                 .signatureDuration(ttl)
                 .getObjectRequest(get.build())
@@ -162,6 +178,10 @@ public class S3FileStorageService implements FileStorageService {
         } catch (S3Exception e) {
             log.warn("S3 delete failed for key={} status={}: {}", key, e.statusCode(), e.getMessage());
         }
+    }
+
+    private static String disposition(String kind, String filename) {
+        return kind + "; filename=\"" + sanitizeForHeader(filename) + "\"";
     }
 
     private static String sanitizeForHeader(String filename) {
